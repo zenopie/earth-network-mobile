@@ -1251,14 +1251,21 @@ class WalletSync(
                 ?: throw IOException("the validator list could not be read, so a stake note of this wallet cannot be named yet")
             validatorsRead = true
             stakeCandidates = null
-            stakeOps = ops
-            ops.forEach { op -> assetDenoms.learn("derth/$op") }
+            // Bound validator count from an untrusted node so candidate expansion cannot exhaust memory.
+            stakeOps = ops.take(MAX_STAKE_OPS)
+            stakeOps.forEach { op -> assetDenoms.learn("derth/$op") }
         }
         assetDenoms.resolve(asset).takeIf { !it.startsWith(NotePlaintext.UNRESOLVED_PREFIX) }?.let { return it }
         val candidates = stakeCandidates ?: HashMap<Fr, String>().also { m ->
-            val t = maxOf(now(), runCatching { chain.latestBlock()?.time }.getOrNull() ?: 0L)
-            val last = Vintages.addMonths(Vintages.monthOf(t), 1)
-            val first = store.state.baseVintage.takeIf { it > 0 }?.let { minOf(it, VINTAGE_FLOOR) } ?: VINTAGE_FLOOR
+            val nowTime = now()
+            val chainTime = runCatching { chain.latestBlock()?.time }.getOrNull() ?: 0L
+            // Ignore an untrusted node claiming a block time far in the future (or past).
+            val t = if (chainTime in nowTime..(nowTime + 366L * 86_400L)) chainTime else nowTime
+            val first = store.state.baseVintage.takeIf { Vintages.valid(it) }?.let { minOf(it, VINTAGE_FLOOR) } ?: VINTAGE_FLOOR
+            val last = minOf(
+                Vintages.addMonths(Vintages.monthOf(t), 1),
+                Vintages.addMonths(first, MAX_VINTAGE_MONTHS),
+            )
             for (op in stakeOps) {
                 var mo = first
                 while (Vintages.index(mo) <= Vintages.index(last)) {
@@ -1273,6 +1280,10 @@ class WalletSync(
         assetDenoms.learn(d)
         return d
     }
+
+    /** Bounds on untrusted-node validator & vintage expansion in [stakeDenom]. */
+    private val MAX_STAKE_OPS = 512
+    private val MAX_VINTAGE_MONTHS = 120L
 
     /** This sync's validator list and the vintaged stake denoms it gives, by asset id (built once, on a note no known denom names). */
     private var stakeOps: List<String> = emptyList()

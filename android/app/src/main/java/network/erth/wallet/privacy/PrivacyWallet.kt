@@ -473,6 +473,7 @@ class PrivacyWallet(
         store.save()
     }
 
+    @Synchronized
     fun identityStatus(): WalletSync.IdentityStatus = WalletSync(indexer, store, keys, chainId, roots, now).identityStatus()
 
     /** A committed registration whose leaf is not matched yet (null: none), and why, if it failed. */
@@ -722,6 +723,7 @@ class PrivacyWallet(
      * activated_at <= [maxActivation], predecessor_at <= [maxPredecessor]
      * (Privacy.NO_BOUND: none).
      */
+    @Synchronized
     private fun membership(scope: Fr, excludedDsc: Fr, excludedCountry: Fr, maxActivation: Long, maxPredecessor: Long): MembershipWitnessSpec {
         val id = identity()
         if (id.activatedAt > maxActivation) {
@@ -1122,12 +1124,14 @@ class PrivacyWallet(
         return first.takeIf { it <= day }
     }
 
+    @Synchronized
     private fun claimAnmlDays(first: Long, day: Long, submitted: (Boolean) -> Unit): TxResult {
+        require(first >= 2) { "claim day out of range" }
         require(day - first + 1 in 1..CLAIM_WINDOW_DAYS.toLong()) { "a claim takes 1 to $CLAIM_WINDOW_DAYS days" }
         // Chain-minted: a v2 ciphertext, opened against the mint's public amount (one ANML a day).
         val anml = mint("uanml")
-        // One bound for the run: its first day's, which bounds each later day too.
-        val maxActivation = (first - 1) * SECONDS_PER_DAY
+        // One bound for the run: strictly before the day before first_day began.
+        val maxActivation = (first - 1) * SECONDS_PER_DAY - 1
         val id = identity()
         if (id.activatedAt > maxActivation) throw NotYet(id.activatedAt - maxActivation)
         val tree = store.identityTree
@@ -1176,6 +1180,7 @@ class PrivacyWallet(
     }
 
     /** Today's ANML, as MsgClaimAnml: only on a chain before v1.4.0, which retired it. Opens once the identity was activated before yesterday began. */
+    @Synchronized
     fun claimAnmlDay(day: Long = today()): TxResult {
         require(day >= 1) { "no claim day before day 1" }
         // Chain-minted: a v2 ciphertext, opened against the mint's public amount.
@@ -1337,6 +1342,7 @@ class PrivacyWallet(
      * percent. Nothing refreshes it on its own: it lapses at expires_at
      * unless its owner casts again (the app reminds them).
      */
+    @Synchronized
     fun setCaretaker(split: Map<Long, Long>): TxResult {
         check(!store.state.caretakerMovedOut || split.isEmpty()) { "this identity moved its caretaker vote to another; it cannot cast one again" }
         check(store.state.pendingMoves.none { !it.incoming && it.kind == PendingMove.CARETAKER && !it.confirmed }) {
@@ -1720,6 +1726,7 @@ class PrivacyWallet(
      * predecessor by the longest lease; a renewal or change does not.
      * Nothing renews on its own: the app reminds the owner before expiry.
      */
+    @Synchronized
     fun bindHandle(handle: String, address: ShieldedAddress = keys.address, renewOnly: Boolean = false): TxResult {
         require(Handles.valid(handle)) { "\"$handle\" is not a handle: 3-32 of a-z, 0-9 and -, no dash at either end" }
         // A renewal binds only the handle held (or, holding none, one this
@@ -1925,6 +1932,7 @@ class PrivacyWallet(
      * tree's root before the first note (the chain records it at its first
      * block, and a first delegation pads its input against it).
      */
+    @Synchronized
     private fun stakeAnchor(): Fr = store.stakeTree.root()
 
     /** Stake notes of [denom] this wallet can spend now. */
@@ -2157,6 +2165,8 @@ class PrivacyWallet(
          */
         val retiring: Boolean = false,
         val withdrawFrom: Long = 0,
+        /** For a retired vintage, its pro-rata uerth value from VintageBooks (null when live, retiring, or unread). */
+        val retiredValue: Long? = null,
     ) {
         /** Its check-in is due: within [Vintages.CHECK_IN_LEAD_SECONDS] of its retirement (and not retired, nor the current month's). */
         fun checkInDue(now: Long): Boolean = !retired && retiresAt > 0 && now >= retiresAt - Vintages.CHECK_IN_LEAD_SECONDS
@@ -2181,10 +2191,15 @@ class PrivacyWallet(
         return notes.groupBy { it.denom }.toSortedMap().map { (denom, ns) ->
             val open = ns.mapNotNull { it.label }.filter { view == null || !view.clearable(it) }
             val m = ctx?.monthOf(denom) ?: 0
-            val isRetiring = m > 0 && (parseDerth(denom) to m) in retiring
+            val v = parseDerth(denom)
+            val totalDerth = Amounts.satSum(ns) { it.amount }
+            val isRetiring = m > 0 && (v to m) in retiring
+            val retiredVal = if (m > 0 && ctx!!.retired(m) && !isRetiring) {
+                books?.of(v, m)?.retired?.payout(totalDerth)?.min(java.math.BigInteger.valueOf(Long.MAX_VALUE))?.toLong()
+            } else null
             StakeHolding(
-                validator = parseDerth(denom),
-                derth = Amounts.satSum(ns) { it.amount },
+                validator = v,
+                derth = totalDerth,
                 free = Amounts.satSum(ns) { n -> view?.let { freeOf(n, it) } ?: (n.amount - (n.label?.exposed ?: 0L)) },
                 locked = Amounts.satSum(open) { it.exposed },
                 lockedUntil = open.minOfOrNull { movableAfter(it, view?.windowSeconds ?: labelWindowSeconds) },
@@ -2196,6 +2211,7 @@ class PrivacyWallet(
                 retired = m > 0 && ctx!!.retired(m),
                 retiring = isRetiring,
                 withdrawFrom = if (isRetiring) withdrawFrom else 0L,
+                retiredValue = retiredVal,
             )
         }
     }
@@ -2218,6 +2234,7 @@ class PrivacyWallet(
      * less [vOut] into one note back to us (the change, or a zero note), the
      * label kept or cleared ([clearOf]).
      */
+    @Synchronized
     private fun laneA(
         denom: String,
         spends: List<OwnedStakeNote>,
@@ -2320,6 +2337,7 @@ class PrivacyWallet(
      * hour of the new one (the chain's grace: the credit lands in last
      * month's vintage, named); later it is shown again.
      */
+    @Synchronized
     fun delegate(q: DelegateQuote): TxResult {
         val gw = groundworksContext()
         val ctx = vintageContext()
@@ -2349,6 +2367,7 @@ class PrivacyWallet(
      * itself. [stake]: a derth denom, or a validator (its newest live
      * vintage). A retired vintage merges nothing (it is only withdrawn).
      */
+    @Synchronized
     fun restake(stake: String): TxResult {
         val gw = groundworksContext()
         val ctx = vintageContext()
@@ -2453,6 +2472,7 @@ class PrivacyWallet(
      * shows while it waits. The chain's per-id payout query is never asked
      * (it would tie this wallet's IP to the undelegation).
      */
+    @Synchronized
     fun undelegate(stake: String, amount: Long, maxHaircut: Long = Long.MAX_VALUE): TxResult {
         val gw = groundworksContext()
         val ctx = vintageContext()
@@ -2554,6 +2574,7 @@ class PrivacyWallet(
      * refusal (the rates outran the quote, move_time too old) costs nothing:
      * the ante runs before any spend.
      */
+    @Synchronized
     fun redelegate(q: MoveQuote): TxResult {
         val gw = groundworksContext()
         val ctx = vintageContext()
@@ -2636,6 +2657,7 @@ class PrivacyWallet(
      * along: both outputs vote with it, so the vote goes on in the new
      * vintage. The amount, validator and vintage are public.
      */
+    @Synchronized
     fun checkIn(c: CheckIn): TxResult {
         val gw = groundworksContext()
         val ctx = vintageContext() ?: throw IllegalStateException("this chain has no stake vintages yet")
@@ -2755,7 +2777,7 @@ class PrivacyWallet(
         if (left > 0) throw IllegalStateException("this stake is worth more than $MAX_WITHDRAW_PARTS withdrawals carry; withdraw part of it")
         val at = when {
             rv.paysNow -> null
-            rv.expectedCompletion > 0 -> Math.addExact(rv.expectedCompletion, PAYOUT_MARGIN_S)
+            rv.expectedCompletion > 0 -> Handles.satAdd(rv.expectedCompletion, PAYOUT_MARGIN_S)
             rv.recordStatus == 1 && rv.completionTime > 0 -> rv.completionTime
             else -> runCatching { reads.unbondDueBy(rv.epoch) }.getOrNull()
         }
@@ -2809,6 +2831,7 @@ class PrivacyWallet(
      * the one confirmation; it stops at the first that fails. Returns the
      * last.
      */
+    @Synchronized
     fun withdraw(q: WithdrawQuote): TxResult {
         val ctx = vintageContext() ?: throw IllegalStateException("this chain has no stake vintages yet")
         if (!ctx.retired(q.vintage)) throw IllegalStateException("this stake still earns: check it in or unstake it")
@@ -2936,6 +2959,7 @@ class PrivacyWallet(
     /** A 1119 naming one of the vote's notes, refused before it reached a block: that note is recorded, the rest may vote. */
     private class NoteVoted : Exception()
 
+    @Synchronized
     private fun stakeVoteOnce(proposalId: Long, denom: String, ctx: Vintages.Context?, options: List<WeightedVoteOption>): TxResult {
         val validator = parseDerth(denom)
         val snap = snapshot(proposalId)
@@ -3754,7 +3778,7 @@ class PrivacyWallet(
          * registration first claims on the day after next.
          */
         fun claimEligibleDay(activatedAt: Long): Long =
-            Math.addExact(activatedAt / SECONDS_PER_DAY + 1, if (activatedAt % SECONDS_PER_DAY == 0L) 0L else 1L)
+            Math.addExact(activatedAt / SECONDS_PER_DAY, 2L)
 
         /**
          * The day a refusal of a claim run names as claimed already

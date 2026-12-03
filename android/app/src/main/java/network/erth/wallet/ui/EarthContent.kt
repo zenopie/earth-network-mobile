@@ -383,8 +383,8 @@ internal fun EarthContent(
                     validator = line.validator,
                     moniker = monikerOf(line.validator),
                     derth = line.derth,
-                    valueUerth = line.value,
-                    earningUerth = network.erth.wallet.chain.math.StakingApr.earningPart(line.derth, q?.supply, q?.delegation),
+                    valueUerth = h?.retiredValue ?: line.value,
+                    earningUerth = if (h?.retired == true) 0.0 else network.erth.wallet.chain.math.StakingApr.earningPart(line.derth, q?.supply, q?.delegation),
                     free = h?.free ?: 0L,
                     locked = h?.locked ?: 0L,
                     lockedUerth = derthValue(h?.locked ?: 0L, line.validator),
@@ -741,6 +741,12 @@ internal fun EarthContent(
             var targetWarning by remember { mutableStateOf<String?>(null) }
             // One step only: what this identity's predecessor still holds that has not moved here.
             var unmoved by remember { mutableStateOf<String?>(null) }
+            var claimFirst by remember { mutableStateOf<Int?>(null) }
+            var claimReload by remember { mutableStateOf(0) }
+            LaunchedEffect(claimReload, state?.anmlClaim) {
+                val outlook = withContext(Dispatchers.IO) { runCatching { PrivacySession.wallet(context).claimOutlook() }.getOrNull() }
+                claimFirst = outlook?.days?.takeIf { it > 0 }
+            }
             LaunchedEffect(Unit) {
                 val o = withContext(Dispatchers.IO) { runCatching { PrivacySession.moveOffer(context) }.getOrNull() }
                 unmoved = o?.takeIf { it.anything }?.let {
@@ -783,8 +789,8 @@ internal fun EarthContent(
                 unmoved = unmoved,
                 renewFirst = renewFirst,
                 // Owed ANML stays with this identity: the next cannot claim those days.
-                claimFirst = state?.anmlClaim?.days?.takeIf { state.anmlClaimableAt == 0L && it > 0 },
-                onClaimFirst = onClaimAnml,
+                claimFirst = claimFirst,
+                onClaimFirst = { onClaimAnml(); claimReload++ },
                 onRenewFirst = {
                     val p = personal
                     val handleSoon = p != null && p.handle.isNotEmpty() &&
@@ -944,30 +950,33 @@ internal fun EarthContent(
             }
         }
 
-        EarthRoute.CreateWallet -> CreateWalletScreen(
-            mnemonic = draftMnemonic,
-            onConfirm = { name ->
-                wallets.confirmCreate(name) {
-                    // createWallet selects the new wallet, so this is a switch
-                    // and has to invalidate like one.
-                    onSwitchWallet(-1)
-                    // Started from a move: on to its passport step, for the new wallet.
-                    if (creatingForMove) {
-                        creatingForMove = false
-                        moveTarget = SecureWalletManager.getSelectedWalletIndex()
-                        moveTargetNew = true
+        EarthRoute.CreateWallet -> {
+            androidx.compose.runtime.DisposableEffect(Unit) { onDispose { wallets.clearDraft() } }
+            CreateWalletScreen(
+                mnemonic = draftMnemonic,
+                onConfirm = { name ->
+                    wallets.confirmCreate(name) {
+                        // createWallet selects the new wallet, so this is a switch
+                        // and has to invalidate like one.
+                        onSwitchWallet(-1)
+                        // Started from a move: on to its passport step, for the new wallet.
+                        if (creatingForMove) {
+                            creatingForMove = false
+                            moveTarget = SecureWalletManager.getSelectedWalletIndex()
+                            moveTargetNew = true
+                            nav.pop()
+                            return@confirmCreate
+                        }
+                        // Back past the phrase, not onto it: the draft is gone
+                        // once stored, and returning to a screen that would show
+                        // it empty is worse than not returning.
                         nav.pop()
-                        return@confirmCreate
+                        nav.pop()
                     }
-                    // Back past the phrase, not onto it: the draft is gone
-                    // once stored, and returning to a screen that would show
-                    // it empty is worse than not returning.
-                    nav.pop()
-                    nav.pop()
-                }
-            },
-            modifier = inset,
-        )
+                },
+                modifier = inset,
+            )
+        }
 
         EarthRoute.ImportWallet -> ImportWalletScreen(
             error = walletsError,

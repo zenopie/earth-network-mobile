@@ -48,6 +48,7 @@ object SessionManager {
     class WrongSecretException : Exception("The secret does not open this wallet")
 
     // Session state
+    @Volatile
     private var isSessionActive = false
     private val _active = MutableStateFlow(false)
 
@@ -213,6 +214,7 @@ object SessionManager {
     }
 
     /** The session's wallet list: a copy, written back with [saveWallets]. */
+    @Synchronized
     fun wallets(): JSONArray {
         requireActive()
         val storage = versionedWalletStorage ?: throw IllegalStateException("No wallet storage available")
@@ -220,6 +222,7 @@ object SessionManager {
     }
 
     /** Replace the wallet list and re-seal it under the session's secret. */
+    @Synchronized
     fun saveWallets(context: Context, wallets: JSONArray) {
         requireActive()
         val pin = sessionPin ?: throw IllegalStateException("Session PIN not available")
@@ -237,11 +240,13 @@ object SessionManager {
      * Which wallet is selected, or -1. Kept beside the sealed blob rather than
      * in it: an index is not a secret.
      */
+    @Synchronized
     fun selectedWalletIndex(): Int {
         requireActive()
         return otherPrefsData[KEY_SELECTED_WALLET] as? Int ?: -1
     }
 
+    @Synchronized
     fun setSelectedWalletIndex(context: Context, index: Int) {
         requireActive()
         otherPrefsData[KEY_SELECTED_WALLET] = index
@@ -370,6 +375,7 @@ object SessionManager {
      * on disk, and the blob's existence is what says a wallet is set up.
      */
     @Throws(Exception::class)
+    @Synchronized
     fun seal(context: Context) {
         requireActive()
         val pin = sessionPin ?: throw IllegalStateException("Session PIN not available")

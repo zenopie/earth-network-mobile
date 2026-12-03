@@ -103,6 +103,12 @@ object EarthRest {
      * is saved. Everything built in is https.
      */
     private fun checkBase(base: String, allowLocal: Boolean) {
+        if (!allowLocal && NodeConfig.isPaused) {
+            val cur = NodeConfig.current
+            if (base == cur.lcd || base == cur.rpc) {
+                throw IOException(NodeConfig.notice.value ?: "Your node is paused until it passes verification.")
+            }
+        }
         val ok = if (allowLocal) base.startsWith("https://", ignoreCase = true) || NodeConfig.problem(base) == null else NodeConfig.allowed(base)
         if (!ok) throw IOException("refusing a cleartext connection to $base")
     }

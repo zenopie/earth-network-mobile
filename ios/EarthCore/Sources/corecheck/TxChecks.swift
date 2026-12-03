@@ -118,8 +118,9 @@ func checkTransactions(writingTo artifacts: URL) {
     let move = MoveProof(proof: Data(repeating: 0x9e, count: PrivateTxEngine.proofBytes), root: fe(1), oldNullifier: fe(2), newNullifier: fe(3))
     let moveHandle = MsgMoveHandle(fee: fee, move: move, handle: "alice-01")
     let moveCaretaker = MsgMoveCaretaker(fee: fee, move: move)
-    Check.equal("MsgMoveHandle sighash fields: Bytes(handle)", (try? moveHandle.sighashFields()) ?? [], [PrivacyHash.bytes("alice-01")])
-    Check.equal("MsgMoveCaretaker sighash fields: none", (try? moveCaretaker.sighashFields())?.count ?? -1, 0)
+    let moveFields = try! [Fr(bytes: move.root), Fr(bytes: move.oldNullifier), Fr(bytes: move.newNullifier)]
+    Check.equal("MsgMoveHandle sighash fields: Bytes(handle) + move", (try? moveHandle.sighashFields()) ?? [], [PrivacyHash.bytes("alice-01")] + moveFields)
+    Check.equal("MsgMoveCaretaker sighash fields: move", (try? moveCaretaker.sighashFields()) ?? [], moveFields)
     let privateTxs: [[String: Any]] = [(MsgMoveHandle.typeURL, moveHandle as any PrivateMsg), (MsgMoveCaretaker.typeURL, moveCaretaker)].map { url, m in
         ["type_url": url, "fee_uerth": String(m.totalFee),
          "tx_raw_base64": UnsignedTx.build(m, gasLimit: 3_000_000, timeoutHeight: 1_050).base64EncodedString()]

@@ -59,6 +59,7 @@ public enum NodeSettings {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var cached: Node?
     nonisolated(unsafe) private static var noticeValue: String?
+    nonisolated(unsafe) private static var pausedValue: Bool = false
     nonisolated(unsafe) private static var storeValue: Store = Defaults()
     /// Unix seconds; tests pin it.
     nonisolated(unsafe) static var clock: @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970) }
@@ -75,61 +76,74 @@ public enum NodeSettings {
     }
 
     /// What the person should know about their node: it is waiting for its
-    /// check, or it failed one and Earth's node is in use. Nil otherwise.
+    /// check, or it failed one and chain requests are paused. Nil otherwise.
     public static var notice: String? {
         _ = current
         return lock.withLock { noticeValue }
     }
 
+    /// True while a saved custom node is unverified, rechecking, or suspended:
+    /// `EarthRest` refuses chain requests instead of falling back to Earth's node,
+    /// preserving the user's own-node privacy guarantee until the node passes or
+    /// they explicitly choose Earth's node via `reset()`.
+    public static var isPaused: Bool {
+        _ = current
+        return lock.withLock { pausedValue }
+    }
+
     /// Starts over from `store` (tests; the app keeps UserDefaults).
     static func reload(_ store: Store) {
-        lock.withLock { storeValue = store; cached = nil; noticeValue = nil }
+        lock.withLock { storeValue = store; cached = nil; noticeValue = nil; pausedValue = false }
     }
 
     /// The saved node is used at once only if it passed this build's full
     /// check before (against the genesis pinned now); one saved by an earlier
-    /// build, or that failed a recheck, is not: Earth's node answers until
-    /// `recheck` passes it (a failed one waits for the person to check it
-    /// again). A pass older than `recheckSeconds` waits too, for the forced
-    /// launch recheck: the node may have been re-initialised on another
-    /// genesis since. Under `lock`.
+    /// build, or that failed a recheck, or whose pass is older than
+    /// `recheckSeconds`, stays selected but paused until `recheck` passes it or
+    /// the user explicitly switches to Earth's node via `reset()`. Under `lock`.
     private static func load(_ s: Store) -> Node {
         noticeValue = nil
+        pausedValue = false
         guard let saved = saved(s) else { return defaultNode }
-        if let why = s.get(suspendedKey) { noticeValue = suspendedText(why); return defaultNode }
+        if let why = s.get(suspendedKey) { noticeValue = suspendedText(why); pausedValue = true; return saved }
         if fresh(s, saved) { return saved }
         noticeValue = verifiedAt(s, saved) != nil ? rechecking : unchecked
-        return defaultNode
+        pausedValue = true
+        return saved
     }
 
     /// Runs the full check on the saved node: at launch (`force`), then
     /// whenever the last pass is older than `recheckSeconds` (or it never
-    /// passed). Passed: it is used (again). An LCD that cannot be reached
-    /// leaves things as they are: nothing answers, so nothing wrong is read;
-    /// the next tick tries again. Any other failure (another chain or
-    /// genesis, an LCD and RPC that disagree, a node far behind, an RPC that
-    /// does not serve the genesis) suspends it: Earth's node is used, and
-    /// `notice` says why, until the person checks a node again. Returns
-    /// whether the node in use changed. As Android's NodeConfig.recheck.
+    /// passed). Passed: it is unpaused and used. A transient failure
+    /// (unreachable LCD/RPC or 429/502/503/504) leaves things as they are so
+    /// the next tick tries again. Any other failure (another chain or genesis,
+    /// an LCD and RPC that disagree, a node far behind, an RPC that does not
+    /// serve the genesis) suspends it and pauses chain requests until the user
+    /// checks a node again or explicitly chooses Earth's node. Returns whether
+    /// the node or its paused state changed. As Android's NodeConfig.recheck.
     @discardableResult
     public static func recheck(force: Bool) async -> Bool {
-        let before = current
+        let beforeNode = current
+        let beforePaused = isPaused
         let s = lock.withLock { storeValue }
         guard let saved = saved(s), s.get(suspendedKey) == nil else { return false }
         if !force && fresh(s, saved) { return false }
         _ = try? await check(s, saved)
-        return current != before
+        return current != beforeNode || isPaused != beforePaused
     }
 
-    /// The full check of `node`; a pass is recorded, and the saved node's failure suspends it.
+    /// The full check of `node`; a pass is recorded, and the saved node's non-transient failure suspends it.
     private static func check(_ s: Store, _ node: Node) async throws -> Probe {
         let p: Probe
         do { p = try await fullCheck(node) } catch {
-            if node == saved(s), !(error is LCDUnreachable) { suspendSaved(s, error.localizedDescription) }
+            if node == saved(s), !isTransient(error) { suspendSaved(s, error.localizedDescription) }
             throw error
         }
         markVerified(s, node)
-        if node == saved(s) { lock.withLock { noticeValue = nil; cached = node } }
+        if node == saved(s) {
+            if s.get(suspendedKey) != nil { s.put([suspendedKey: nil]) }
+            lock.withLock { noticeValue = nil; pausedValue = false; cached = node }
+        }
         return p
     }
 
@@ -148,13 +162,13 @@ public enum NodeSettings {
         s.put([lcdKey: node.lcd.absoluteString, rpcKey: node.rpc?.absoluteString ?? "", suspendedKey: nil])
         // Saved only after `probe` passed it.
         markVerified(s, node)
-        lock.withLock { cached = node; noticeValue = nil }
+        lock.withLock { cached = node; noticeValue = nil; pausedValue = false }
     }
 
     public static func reset() {
         let s = lock.withLock { storeValue }
         s.put([lcdKey: nil, rpcKey: nil, suspendedKey: nil, verifiedKey: nil])
-        lock.withLock { cached = defaultNode; noticeValue = nil }
+        lock.withLock { cached = defaultNode; noticeValue = nil; pausedValue = false }
     }
 
     /// The node the person saved (suspended or not), nil for none.
@@ -169,8 +183,13 @@ public enum NodeSettings {
 
     private static func suspendSaved(_ s: Store, _ reason: String) {
         s.put([suspendedKey: reason])
-        if let n = saved(s) { forget(s, n) }
-        lock.withLock { noticeValue = suspendedText(reason); cached = defaultNode }
+        let cur = saved(s)
+        if let n = cur { forget(s, n) }
+        lock.withLock {
+            noticeValue = suspendedText(reason)
+            pausedValue = true
+            if let cur { cached = cur }
+        }
     }
 
     private static func key(_ node: Node) -> String { node.lcd.absoluteString + "\n" + (node.rpc?.absoluteString ?? "") }
@@ -216,12 +235,12 @@ public enum NodeSettings {
     private static let maxVerified = 4
 
     private static func suspendedText(_ reason: String) -> String {
-        "Your node no longer passes the wallet's check, so the wallet switched to Earth's node: \(reason) Check your node, then save it again in Settings → Network."
+        "Your node no longer passes the wallet's check, so chain requests are paused: \(reason) Check your node, or switch to Earth's node in Settings → Network."
     }
 
-    private static let unchecked = "Your node has not passed this version's check yet. Until it does, the wallet uses Earth's node. Settings → Network shows the result."
+    private static let unchecked = "Your node has not passed this version's check yet. Chain requests are paused until it passes or you switch to Earth's node in Settings → Network."
 
-    private static let rechecking = "The wallet is checking your node again, as it does when the last check is a few hours old. Until it passes, the wallet uses Earth's node."
+    private static let rechecking = "The wallet is checking your node again, as it does when the last check is a few hours old. Chain requests are paused until it passes."
 
     /// A base URL as typed, trimmed of whitespace and trailing slashes; nil
     /// when it is not an http(s) URL with a host and nothing past its path.
@@ -338,6 +357,7 @@ public enum NodeSettings {
 
         let r: JSON
         do { r = try await rest.getRPC("/status") } catch {
+            if isTransient(error) { throw LCDUnreachable(message: "Could not reach the RPC: \(error.localizedDescription)") }
             throw ProbeError(message: "Could not reach the RPC: \(error.localizedDescription)")
         }
         let status = r.result.exists ? r.result : r
@@ -350,6 +370,7 @@ public enum NodeSettings {
 
         let genesis = try await genesisSHA256 { chunk in
             do { return try await rest.getRPC("/genesis_chunked?chunk=\(chunk)", maxBytes: genesisChunkBytes) } catch {
+                if isTransient(error) { throw LCDUnreachable(message: "Could not reach the RPC: \(error.localizedDescription)") }
                 throw ProbeError(message: noGenesis)
             }
         }
@@ -358,11 +379,19 @@ public enum NodeSettings {
         // The genesis is the RPC's; the LCD answers every query. Both must
         // hold the same block at a height both have.
         let common = min(height, rpcHeight)
-        let lcdBlock = try? await rest.get("/cosmos/base/tendermint/v1beta1/blocks/\(common)")
-        let lcdHash = lcdBlock?.block_id.hash.string.flatMap { Data(base64Encoded: $0) }.flatMap { $0.count == 32 ? $0.hexString : nil }
-        let rpcBlock = try? await rest.getRPC("/block?height=\(common)")
-        let rpcHash = rpcBlock.map { ($0.result.exists ? $0.result : $0).block_id.hash.string(default: "").lowercased() }
-        guard let lcdHash, let rpcHash, !rpcHash.isEmpty else {
+        let lcdBlock: JSON
+        do { lcdBlock = try await rest.get("/cosmos/base/tendermint/v1beta1/blocks/\(common)") } catch {
+            if isTransient(error) { throw LCDUnreachable(message: "Could not reach the LCD: \(error.localizedDescription)") }
+            throw ProbeError(message: "Could not read block \(common) from both the LCD and the RPC to compare them; try again.")
+        }
+        let rpcBlock: JSON
+        do { rpcBlock = try await rest.getRPC("/block?height=\(common)") } catch {
+            if isTransient(error) { throw LCDUnreachable(message: "Could not reach the RPC: \(error.localizedDescription)") }
+            throw ProbeError(message: "Could not read block \(common) from both the LCD and the RPC to compare them; try again.")
+        }
+        let lcdHash = lcdBlock.block_id.hash.string.flatMap { Data(base64Encoded: $0) }.flatMap { $0.count == 32 ? $0.hexString : nil }
+        let rpcHash = (rpcBlock.result.exists ? rpcBlock.result : rpcBlock).block_id.hash.string(default: "").lowercased()
+        guard let lcdHash, !rpcHash.isEmpty else {
             throw ProbeError(message: "Could not read block \(common) from both the LCD and the RPC to compare them; try again.")
         }
         guard lcdHash == rpcHash else { throw ProbeError(message: splitNodes) }
@@ -391,11 +420,22 @@ public enum NodeSettings {
         return (chainID, height)
     }
 
-    /// What a failed latest-block request means. Only a request that got no
-    /// answer is `LCDUnreachable`; an HTTP error or a body that is not JSON is
-    /// an answer, and fails the check (as Android's lcdGet).
+    /// Whether `error` is a transient connectivity / gateway blip (does not permanently suspend the saved node).
+    static func isTransient(_ error: Swift.Error) -> Bool {
+        if error is LCDUnreachable || error is URLError { return true }
+        if case let EarthRest.Error.http(status, _) = error {
+            return status == 429 || status == 502 || status == 503 || status == 504
+        }
+        return false
+    }
+
+    /// What a failed latest-block request means. A connectivity/timeout error
+    /// or transient gateway status (429/502/503/504) is `LCDUnreachable`; any
+    /// other HTTP error or non-JSON body fails the check (as Android's lcdGet).
     static func latestFailure(_ error: Swift.Error, _ path: String) -> Swift.Error {
         switch error {
+        case EarthRest.Error.http(let status, _) where status == 429 || status == 502 || status == 503 || status == 504:
+            LCDUnreachable(message: "The LCD answered \(status) for \(path).")
         case EarthRest.Error.http(let status, _): ProbeError(message: "The LCD answered \(status) for \(path).")
         case EarthRest.Error.notJSON: ProbeError(message: "That does not look like a Cosmos LCD.")
         default: LCDUnreachable(message: "Could not reach the LCD: \(error.localizedDescription)")

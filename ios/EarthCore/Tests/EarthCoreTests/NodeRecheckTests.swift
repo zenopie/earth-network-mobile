@@ -44,45 +44,56 @@ final class NodeRecheckTests: XCTestCase {
         return s
     }
 
-    /// A node an earlier build saved (no pass recorded) waits on Earth's node until its check passes.
+    /// A node an earlier build saved (no pass recorded) stays selected and pauses chain requests until its check passes.
     func testANodeFromAnEarlierBuildIsCheckedBeforeUse() async {
         let s = saved()
-        XCTAssertTrue(NodeSettings.current.isDefault)
+        XCTAssertEqual(own, NodeSettings.current)
+        XCTAssertTrue(NodeSettings.isPaused)
         XCTAssertNotNil(NodeSettings.notice)
         let changed = await NodeSettings.recheck(force: true)
         XCTAssertTrue(changed)
         XCTAssertEqual(own, NodeSettings.current)
+        XCTAssertFalse(NodeSettings.isPaused)
         XCTAssertNil(NodeSettings.notice)
         // A relaunch uses it at once, and checks it again.
         NodeSettings.reload(s)
         XCTAssertEqual(own, NodeSettings.current)
+        XCTAssertFalse(NodeSettings.isPaused)
         await NodeSettings.recheck(force: true)
         XCTAssertEqual(2, box.checks)
     }
 
-    /// A recheck that finds another genesis sets the node aside, for good until the person checks it again.
-    func testAFailedRecheckFallsBackToEarthsNode() async {
+    /// A recheck that finds another genesis pauses the node (never silently falls back to Earth's node).
+    func testAFailedRecheckPausesInsteadOfFallingBack() async {
         let s = saved()
         await NodeSettings.recheck(force: true)
         box.fail = NodeSettings.ProbeError(message: "That node follows another earth-1.")
         await NodeSettings.recheck(force: true)
-        XCTAssertTrue(NodeSettings.current.isDefault)
+        XCTAssertEqual(own, NodeSettings.current)
+        XCTAssertTrue(NodeSettings.isPaused)
         XCTAssertTrue(NodeSettings.notice?.contains("another earth-1") == true)
         NodeSettings.reload(s)
-        XCTAssertTrue(NodeSettings.current.isDefault)
+        XCTAssertEqual(own, NodeSettings.current)
+        XCTAssertTrue(NodeSettings.isPaused)
         XCTAssertNotNil(NodeSettings.notice)
         let before = box.checks
         await NodeSettings.recheck(force: true)
         XCTAssertEqual(before, box.checks)
     }
 
-    /// An LCD that does not answer at all read nothing: the node stays, and is tried again.
+    /// An LCD/RPC that cannot be reached or returns a transient gateway error leaves the node active.
     func testAnUnreachableNodeIsLeftAsItIs() async {
         let s = saved()
         await NodeSettings.recheck(force: true)
         box.fail = NodeSettings.LCDUnreachable(message: "Could not reach the LCD")
         await NodeSettings.recheck(force: true)
         XCTAssertEqual(own, NodeSettings.current)
+        XCTAssertFalse(NodeSettings.isPaused)
+        XCTAssertNil(s.get("node.suspended"))
+        box.fail = EarthRest.Error.http(status: 503, body: "")
+        await NodeSettings.recheck(force: true)
+        XCTAssertEqual(own, NodeSettings.current)
+        XCTAssertFalse(NodeSettings.isPaused)
         XCTAssertNil(s.get("node.suspended"))
     }
 
@@ -98,28 +109,33 @@ final class NodeRecheckTests: XCTestCase {
         XCTAssertEqual(2, box.checks)
     }
 
-    /// At launch, a pass older than recheckSeconds waits on Earth's node until the forced recheck passes it again.
+    /// At launch, a pass older than recheckSeconds pauses requests until the forced recheck passes it again.
     func testAStalePassWaitsForTheLaunchRecheck() async {
         let s = saved()
         await NodeSettings.recheck(force: true)
         box.now += NodeSettings.recheckSeconds - 1
         NodeSettings.reload(s)
         XCTAssertEqual(own, NodeSettings.current)
+        XCTAssertFalse(NodeSettings.isPaused)
         box.now += 1
         NodeSettings.reload(s)
-        XCTAssertTrue(NodeSettings.current.isDefault)
+        XCTAssertEqual(own, NodeSettings.current)
+        XCTAssertTrue(NodeSettings.isPaused)
         XCTAssertNotNil(NodeSettings.notice)
         await NodeSettings.recheck(force: true)
         XCTAssertEqual(own, NodeSettings.current)
+        XCTAssertFalse(NodeSettings.isPaused)
         XCTAssertNil(NodeSettings.notice)
     }
 
-    /// The latest-block probe: an HTTP error or non-JSON is an answer (the node is set aside); only no answer is unreachable.
+    /// The latest-block probe: non-transient HTTP errors and non-JSON fail the check; connectivity and 429/502/503/504 are transient.
     func testOnlyNoAnswerIsUnreachable() {
         let p = "/cosmos/base/tendermint/v1beta1/blocks/latest"
         XCTAssertTrue(NodeSettings.latestFailure(EarthRest.Error.http(status: 404, body: ""), p) is NodeSettings.ProbeError)
         XCTAssertTrue(NodeSettings.latestFailure(EarthRest.Error.http(status: 500, body: ""), p) is NodeSettings.ProbeError)
         XCTAssertTrue(NodeSettings.latestFailure(EarthRest.Error.notJSON("<html>"), p) is NodeSettings.ProbeError)
+        XCTAssertTrue(NodeSettings.latestFailure(EarthRest.Error.http(status: 503, body: ""), p) is NodeSettings.LCDUnreachable)
+        XCTAssertTrue(NodeSettings.latestFailure(EarthRest.Error.http(status: 429, body: ""), p) is NodeSettings.LCDUnreachable)
         XCTAssertTrue(NodeSettings.latestFailure(URLError(.cannotConnectToHost), p) is NodeSettings.LCDUnreachable)
         XCTAssertTrue(NodeSettings.latestFailure(URLError(.timedOut), p) is NodeSettings.LCDUnreachable)
     }

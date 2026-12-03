@@ -265,7 +265,10 @@ final class PrivateMsgsTests: XCTestCase {
     /// A bind's address must be canonical; a release binds Bytes(""), 0, Bytes("").
     func testBindHandleFields() throws {
         let rel = MsgBindHandle(fee: fee(71, 2000), membership: membership(71), handle: "", address: "", maxPredecessor: 0)
-        XCTAssertEqual([PrivacyHash.bytes(Data()), .zero, PrivacyHash.bytes(Data())], try rel.sighashFields())
+        XCTAssertEqual(
+            [PrivacyHash.bytes(Data()), .zero, PrivacyHash.bytes(Data()), try Fr(bytes: rel.membership.root), try Fr(bytes: rel.membership.nullifier), PrivacyHash.u64(rel.maxPredecessor)],
+            try rel.sighashFields()
+        )
         XCTAssertThrowsError(try MsgBindHandle(fee: fee(70, 2000), membership: membership(70), handle: "alice-01", address: zaddr.uppercased(), maxPredecessor: 0).sighashFields())
         XCTAssertThrowsError(try MsgBindHandle(fee: fee(70, 2000), membership: membership(70), handle: "Alice", address: zaddr, maxPredecessor: 0).sighashFields())
         XCTAssertThrowsError(try MsgBindHandle(fee: fee(70, 2000), membership: membership(70), handle: "alice", address: "", maxPredecessor: 0).sighashFields())

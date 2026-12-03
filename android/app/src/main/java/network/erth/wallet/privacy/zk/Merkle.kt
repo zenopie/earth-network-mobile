@@ -69,6 +69,7 @@ class FileNodeStore(private val dir: File) : NodeStore {
     private fun f(level: Int): RandomAccessFile =
         files[level] ?: RandomAccessFile(File(dir, "level$level"), "rw").also { files[level] = it }
 
+    @Synchronized
     override fun get(level: Int, index: Long): Fr? {
         val raf = f(level)
         val off = index * 32
@@ -80,17 +81,21 @@ class FileNodeStore(private val dir: File) : NodeStore {
         return Fr.fromBytes(b)
     }
 
+    @Synchronized
     override fun set(level: Int, index: Long, v: Fr) {
         val raf = f(level)
         raf.seek(index * 32)
         raf.write(v.toBytes())
     }
 
+    @Synchronized
     override fun flush() { files.forEach { it?.fd?.sync() } }
 
+    @Synchronized
     fun close() { files.forEach { it?.close() }; files.fill(null) }
 
     /** Drops everything (a resync from scratch). */
+    @Synchronized
     override fun clear() {
         close()
         dir.listFiles()?.forEach { it.delete() }

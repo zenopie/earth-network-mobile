@@ -592,9 +592,9 @@ public final class AppModel {
         closePrivacy()
         // The wallets' private data goes with them; a failure is shown, not dropped.
         do { try PrivacySession.forgetAll() } catch { privacySyncError = describe(error) }
-        // And the activity list's record of what each wallet sent.
-        for w in wallets { SentTxLog.standard.clear(w.address) }
-        if !address.isEmpty { SentTxLog.standard.clear(address) }
+        // And the activity list's record of what each wallet sent (and any pending referral).
+        SentTxLog.standard.clearAll()
+        ReferralStore.clear()
         Explorer.forgetLookups()
         store.delete()
         sessionPin = nil
@@ -625,6 +625,8 @@ public final class AppModel {
         let marker = "installed"
         guard !UserDefaults.standard.bool(forKey: marker) else { return }
         store.delete()
+        SentTxLog.standard.clearAll()
+        ReferralStore.clear()
         // The attempt count lives in the Keychain too, and has nothing left
         // to protect once the vault is gone.
         UnlockAttempts.recordSuccess()

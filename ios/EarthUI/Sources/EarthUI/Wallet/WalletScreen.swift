@@ -326,8 +326,10 @@ func requestAnmlClaim(_ model: AppModel, _ tx: TxController) {
     claimRequestPending = true
     Task { @MainActor in
         defer { claimRequestPending = false }
+        let outlook = await model.refreshClaimOutlook()
+        if let outlook, outlook.days <= 0 { return }
         // Unknown (the read failed): the sheet says what the claim does, not a guess.
-        let amount = (await model.refreshClaimOutlook()?.days).map { "\(max($0, 1)) ANML" } ?? "every unclaimed day"
+        let amount = outlook.map { "\($0.days) ANML" } ?? "every unclaimed day"
         tx.requestPrivate(.private(action: "Claim", rows: [("Token", "ANML"), ("Amount", amount), ("Paid as", "a private note")])) { w in
             try await w.claimAnml()
         }

@@ -365,18 +365,20 @@ struct SwitchIdentityScreen: View {
                     .tint(theme.colors.brandButtonBg)
             }
 
-            option("New wallet", "Recommended", symbol: "plus") {
-                countBeforeAdding = model.wallets.count
-                adding = true
-            }
-            ForEach(model.wallets.enumerated().filter { $0.offset != model.selected }, id: \.offset) { index, w in
-                option(w.name, w.address, symbol: nil) {
-                    choose(Target(index: index, name: w.name, created: false))
+            Group {
+                option("New wallet", "Recommended", symbol: "plus") {
+                    countBeforeAdding = model.wallets.count
+                    adding = true
+                }
+                ForEach(model.wallets.enumerated().filter { $0.offset != model.selected }, id: \.offset) { index, w in
+                    option(w.name, w.address, symbol: nil) {
+                        choose(Target(index: index, name: w.name, created: false))
+                    }
                 }
             }
+            .disabled(unmoved != nil && !strandAccepted)
         }
         .padding(.top, theme.space.x32)
-        .disabled(unmoved != nil && !strandAccepted)
     }
 
     private func option(_ title: String, _ subtitle: String, symbol: String?, action: @escaping () -> Void) -> some View {

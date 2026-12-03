@@ -1195,7 +1195,7 @@ final class FakeChain: PrivateChain, PrivacyIndexer, ChainRoots, @unchecked Send
                 let w = prover.claims.removeFirst()
                 let scopes = (m.firstDay ... m.day).map { PrivacyHash.claimScope(day: $0) }
                 let pad = [Fr](repeating: .zero, count: ClaimWitness.slots - scopes.count)
-                let expect = [try f(m.claim.root)] + scopes + pad + (try m.claim.nullifiers.map(f)) + pad + [sighash, PrivacyHash.u64((m.firstDay - 1) * 86_400)]
+                let expect = [try f(m.claim.root)] + scopes + pad + (try m.claim.nullifiers.map(f)) + pad + [sighash, PrivacyHash.u64((m.firstDay - 1) * 86_400 - 1)]
                 try need(w.publicInputs() == expect, "invalid membership proof (code 1118): the claim proof is for other public inputs")
             }
         }

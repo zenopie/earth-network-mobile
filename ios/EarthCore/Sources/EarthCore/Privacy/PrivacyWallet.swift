@@ -1138,11 +1138,11 @@ public final class PrivacyWallet: @unchecked Sendable {
     }
 
     private func claimAnmlDaysLocked(first: UInt64, day: UInt64, mx: Int, attempt: Attempt) async throws -> TxResult {
-        try require(first >= 1 && first <= day && day - first < UInt64(Self.claimWindowDays), "a claim takes 1 to \(Self.claimWindowDays) days")
+        try require(first >= 2 && first <= day && day - first < UInt64(Self.claimWindowDays), "a claim takes 1 to \(Self.claimWindowDays) days")
         // Chain-minted: a v2 ciphertext, opened against the mint's public amount (one ANML a day).
         let anml = try mint("uanml")
-        // One bound for the run: its first day's, which bounds each later day too.
-        let maxActivation = (first - 1) * UInt64(Self.secondsPerDay)
+        // One bound for the run: strictly before the day before first_day began.
+        let maxActivation = (first - 1) * UInt64(Self.secondsPerDay) - 1
         let id = try identity()
         if id.activatedAt > maxActivation { throw NotYet(waitSeconds: Int64(clamping: id.activatedAt - maxActivation)) }
         let tree = store.identityTree
@@ -1202,7 +1202,7 @@ public final class PrivacyWallet: @unchecked Sendable {
     /// registration first claims on the day after next. nil past any day.
     public static func claimEligibleDay(activatedAt: UInt64) -> UInt64? {
         let d = UInt64(secondsPerDay)
-        let (r, o) = (activatedAt / d).addingReportingOverflow(1 + (activatedAt % d == 0 ? 0 : 1))
+        let (r, o) = (activatedAt / d).addingReportingOverflow(2)
         return o ? nil : r
     }
 
@@ -2963,18 +2963,20 @@ public final class PrivacyWallet: @unchecked Sendable {
     /// has notes (more than two), at most eight rounds.
     public func checkInAll() async throws -> [TxResult] {
         var out: [TxResult] = []
-        var tried = Set<String>()
+        var stalled = Set<String>()
         for _ in 0 ..< 8 {
-            guard let item = try await checkInItems().first(where: { !tried.contains($0.denom) || mergeLeft($0.denom) }) else { break }
-            tried.insert(item.denom)
+            guard let item = try await checkInItems().first(where: { !stalled.contains($0.denom) }) else { break }
+            let before = spendableCount(item.denom)
             out.append(try await checkIn(denom: item.denom))
             try await syncThrough(out.last!)
+            let after = spendableCount(item.denom)
+            if after >= before { stalled.insert(item.denom) }
         }
         return out
     }
 
-    /// Whether `denom` still holds more notes than one check-in spends.
-    private func mergeLeft(_ denom: String) -> Bool { snapshot.stakeNotes.filter { $0.spendable && $0.denom == denom }.count > 2 }
+    /// How many spendable stake notes of `denom` remain.
+    private func spendableCount(_ denom: String) -> Int { snapshot.stakeNotes.filter { $0.spendable && $0.denom == denom }.count }
 
     /// A retired vintage's withdrawal, for its confirm sheet: `derth` (up to
     /// two notes, a cleared label's retained part included) of `denom` paid
@@ -3127,7 +3129,9 @@ public final class PrivacyWallet: @unchecked Sendable {
             let payout = try mint(Self.fee)
             let pc = payout.pc
             let started = now()
-            let due: Int64 = q.paidAt > 0 ? q.paidAt + Self.payoutMarginSeconds : started + Self.payoutMarginSeconds
+            let due: Int64 = q.paidAt > 0
+                ? Handles.satAdd(q.paidAt, Self.payoutMarginSeconds)
+                : Handles.satAdd(started, Self.payoutMarginSeconds)
             store.mutate { s in if let rho = payout.note?.rho { s.activity.expect(rho, .unbondingPayout) } }
             return try await run(Act(kind: .withdrawStake, counterparty: k.validator), accepted: { [self] hash, timeout in
                 recordUnbond(PendingUnbond(txHash: hash, validator: k.validator, derth: amount, pc: pc, startedAt: started, until: timeout,

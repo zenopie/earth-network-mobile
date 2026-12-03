@@ -329,7 +329,15 @@ class PrivateMsgsTest {
     @Test
     fun bindHandleFields() {
         val rel = msgs["bind_handle_release"] as MsgBindHandle
-        assertEquals(listOf(Privacy.bytes(ByteArray(0)), Fr.ZERO, Privacy.bytes(ByteArray(0))), PrivateMsgs.bindHandleFields(rel))
+        assertEquals(
+            listOf(
+                Privacy.bytes(ByteArray(0)), Fr.ZERO, Privacy.bytes(ByteArray(0)),
+                Fr.fromBytes(rel.membership.root.toByteArray()),
+                Fr.fromBytes(rel.membership.nullifier.toByteArray()),
+                Privacy.u64(rel.maxPredecessor),
+            ),
+            PrivateMsgs.bindHandleFields(rel),
+        )
         val bind = msgs["bind_handle"] as MsgBindHandle
         org.junit.Assert.assertThrows(IllegalArgumentException::class.java) { PrivateMsgs.bindHandleFields(bind.toBuilder().setAddress(zaddr.uppercase()).build()) }
         org.junit.Assert.assertThrows(IllegalArgumentException::class.java) { PrivateMsgs.bindHandleFields(bind.toBuilder().setHandle("Alice").build()) }

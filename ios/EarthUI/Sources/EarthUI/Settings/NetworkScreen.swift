@@ -53,7 +53,7 @@ struct NetworkScreen: View {
                         EarthPillButton(title: checking ? "Checking…" : "Use this node") { check() }
                             .disabled(candidate == nil || checking)
                         if !node.isDefault || NodeSettings.saved != nil {
-                            EarthPillButton(title: "Reset", role: .secondary) {
+                            EarthPillButton(title: "Use Earth's node", role: .secondary) {
                                 NodeSettings.reset()
                                 node = NodeSettings.current
                                 lcd = ""; rpc = ""; error = nil
@@ -76,6 +76,8 @@ struct NetworkScreen: View {
                     lcd = saved.lcd.absoluteString
                     rpc = saved.rpc?.absoluteString ?? ""
                 }
+                let before = node
+                let wasPaused = NodeSettings.isPaused
                 status = nil
                 // The light probe while its last full check stands, else (or when that fails) the full check.
                 do {
@@ -84,10 +86,9 @@ struct NetworkScreen: View {
                 } catch {
                     status = "Not answering: \(error.localizedDescription)"
                 }
-                let before = node
                 node = NodeSettings.current
                 model.refreshNodeNotice()
-                if node != before { await model.refresh() }
+                if node != before || wasPaused != NodeSettings.isPaused { await model.refresh() }
             }
         }
     }

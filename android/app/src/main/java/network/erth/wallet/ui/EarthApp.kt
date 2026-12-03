@@ -256,8 +256,12 @@ fun EarthApp(
                     runCatching { PrivacySession.wallet(context).claimOutlook() }.getOrNull()
                 }
                 claimReading = false
+                if (claim != null && claim.days <= 0) {
+                    wallet.refresh()
+                    return@launch
+                }
                 // Unknown (the read failed): the sheet says what the claim does, not a guess.
-                val days = claim?.days?.let { maxOf(it, 1) }
+                val days = claim?.days
                 tx.requestPrivate(
                     details = TxConfirmDetails(
                         action = when {

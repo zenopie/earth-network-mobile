@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -50,13 +51,27 @@ class SecurityViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * The current secret, from a fresh unlock just before the change. Held
-     * only while the flow is open.
+     * only while the flow is open and the session stays active.
      */
+    @Volatile
     private var confirmedSecret: String? = null
+
+    init {
+        viewModelScope.launch {
+            SessionManager.active.collect { active ->
+                if (!active) confirmedSecret = null
+            }
+        }
+    }
 
     fun confirmed(secret: String) { confirmedSecret = secret }
 
     fun cancel() { confirmedSecret = null }
+
+    override fun onCleared() {
+        confirmedSecret = null
+        super.onCleared()
+    }
 
     /**
      * Re-seal the wallet under a new secret and record how it was made.
@@ -121,6 +136,10 @@ fun SecurityScreen(modifier: Modifier = Modifier) {
 
     var changing by remember { mutableStateOf(false) }
     var confirming by remember { mutableStateOf(false) }
+
+    DisposableEffect(Unit) {
+        onDispose { model.cancel() }
+    }
 
     // A fresh unlock before the secret can change. The new
     // secret gates every other wallet's recovery phrase, so an unlocked

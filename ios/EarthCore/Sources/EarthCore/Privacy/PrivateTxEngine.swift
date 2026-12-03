@@ -294,7 +294,9 @@ public struct PrivateTxEngine: Sendable {
         for b in msg.bundles { g = g &+ bundleGas &+ actionGas &* UInt64(b.actions.count) }
         if let p = msg.stakeProof {
             g = g &+ stakeGas
-            if !p.creditNullifier.allSatisfy({ $0 == 0 }) { g = g &+ creditGas &+ redelegateRecordGas }
+            if !p.creditNullifier.allSatisfy({ $0 == 0 }) {
+                g = g &+ creditGas &+ (msg is MsgCheckIn ? 0 : redelegateRecordGas)
+            }
         }
         if a.membership != nil { g = g &+ membershipGas }
         // A claim proof costs what a membership proof does: the note and a nullifier per day.

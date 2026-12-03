@@ -1267,7 +1267,7 @@ class FakeChain(val chainId: String = "earth-1", var now: Long = 1_790_000_000L)
                 val scopes = (m.firstDay..m.day).map { Privacy.claimScope(it) }
                 val nfs = m.claim.nullifiersList.map { f(it) }
                 val pad = List(ClaimWitness.SLOTS - scopes.size) { Fr.ZERO }
-                val expect = listOf(f(m.claim.root)) + scopes + pad + nfs + pad + listOf(sighash, Privacy.u64((m.firstDay - 1) * 86_400))
+                val expect = listOf(f(m.claim.root)) + scopes + pad + nfs + pad + listOf(sighash, Privacy.u64((m.firstDay - 1) * 86_400 - 1))
                 require(w.publicInputs() == expect) { "invalid membership proof (code 1118): the claim proof is for other public inputs" }
             }
         }

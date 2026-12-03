@@ -37,7 +37,7 @@ final class ClaimDaysTests: PrivacyTestCase {
         XCTAssertEqual(5_000_000, bal(a, "uanml"))
         let w = try XCTUnwrap(chain.prover.allClaims.last)
         XCTAssertEqual((r + 2 ... r + 5).map { PrivacyHash.claimScope(day: $0) }, w.scopes)
-        XCTAssertEqual((r + 1) * 86_400, w.maxActivation)
+        XCTAssertEqual((r + 1) * 86_400 - 1, w.maxActivation)
         XCTAssertTrue(a.claimedToday())
         let zero = try await a.claimOutlook()?.days
         XCTAssertEqual(0, zero)

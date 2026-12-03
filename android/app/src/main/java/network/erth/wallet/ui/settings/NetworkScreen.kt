@@ -71,12 +71,14 @@ fun NetworkScreen(onChanged: () -> Unit, modifier: Modifier = Modifier) {
     // full check stands, else (or when that fails) the full check.
     LaunchedEffect(node) {
         status = null
+        val wasPaused = NodeConfig.isPaused
         status = withContext(Dispatchers.IO) {
             runCatching { NodeConfig.status(context, node) }.fold(
                 { "Connected · block %,d".format(it.height) },
                 { "Not answering" },
             )
         }
+        if (wasPaused && !NodeConfig.isPaused) onChanged()
     }
 
     val lcdUrl = NodeConfig.normalize(lcd)
@@ -180,7 +182,7 @@ fun NetworkScreen(onChanged: () -> Unit, modifier: Modifier = Modifier) {
         if (!node.isDefault || saved != null) {
             Spacer(Modifier.height(dimens.space8))
             EarthButton(
-                text = "Reset to default",
+                text = "Use Earth's node",
                 modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
                 shape = RoundedCornerShape(50),
                 colors = EarthButtonDefaults.secondaryColors(),

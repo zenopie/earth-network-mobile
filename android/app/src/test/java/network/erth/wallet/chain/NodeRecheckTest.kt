@@ -38,43 +38,48 @@ class NodeRecheckTest {
 
     private fun saved() = MapStore().apply { m["lcd"] = own.lcd; m["rpc"] = own.rpc }
 
-    /** A node an earlier build saved (no pass recorded) waits on Earth's node until its check passes. */
+    /** A node an earlier build saved (no pass recorded) stays selected and pauses chain requests until its check passes. */
     @Test
     fun aNodeFromAnEarlierBuildIsCheckedBeforeUse() {
         val s = saved()
         NodeConfig.load(s)
-        assertTrue(NodeConfig.current.isDefault)
+        assertEquals(own, NodeConfig.current)
+        assertTrue(NodeConfig.isPaused)
         assertNotNull(NodeConfig.notice.value)
         NodeConfig.recheck(s, force = true)
         assertEquals(own, NodeConfig.current)
+        assertTrue(!NodeConfig.isPaused)
         assertNull(NodeConfig.notice.value)
         // A relaunch uses it at once, and checks it again.
         NodeConfig.load(s)
         assertEquals(own, NodeConfig.current)
+        assertTrue(!NodeConfig.isPaused)
         NodeConfig.recheck(s, force = true)
         assertEquals(2, checks)
     }
 
-    /** A recheck that finds another genesis sets the node aside, for good until the person checks it again. */
+    /** A recheck that finds another genesis pauses the node (never silently falls back to Earth's node). */
     @Test
-    fun aFailedRecheckFallsBackToEarthsNode() {
+    fun aFailedRecheckPausesInsteadOfFallingBack() {
         val s = saved()
         NodeConfig.load(s)
         NodeConfig.recheck(s, force = true)
         answer = { checks++; throw IllegalStateException("That node follows another earth-1.") }
         NodeConfig.recheck(s, force = true)
-        assertTrue(NodeConfig.current.isDefault)
+        assertEquals(own, NodeConfig.current)
+        assertTrue(NodeConfig.isPaused)
         assertTrue(NodeConfig.notice.value!!.contains("another earth-1"))
-        // Set aside across a relaunch, and not checked again on its own.
+        // Paused across a relaunch, and not checked again on its own.
         NodeConfig.load(s)
-        assertTrue(NodeConfig.current.isDefault)
+        assertEquals(own, NodeConfig.current)
+        assertTrue(NodeConfig.isPaused)
         assertNotNull(NodeConfig.notice.value)
         val before = checks
         NodeConfig.recheck(s, force = true)
         assertEquals(before, checks)
     }
 
-    /** An LCD that does not answer at all read nothing: the node stays, and is tried again. */
+    /** A transient unreachable error (LCD or RPC) read nothing: the node stays active and is tried again. */
     @Test
     fun anUnreachableNodeIsLeftAsItIs() {
         val s = saved()
@@ -83,6 +88,12 @@ class NodeRecheckTest {
         answer = { checks++; throw NodeConfig.LcdUnreachable("Could not reach the LCD") }
         NodeConfig.recheck(s, force = true)
         assertEquals(own, NodeConfig.current)
+        assertTrue(!NodeConfig.isPaused)
+        assertNull(s.get("suspended"))
+        answer = { checks++; throw NodeConfig.Unreachable("Could not reach the RPC") }
+        NodeConfig.recheck(s, force = true)
+        assertEquals(own, NodeConfig.current)
+        assertTrue(!NodeConfig.isPaused)
         assertNull(s.get("suspended"))
     }
 
@@ -106,10 +117,11 @@ class NodeRecheckTest {
         val s = saved()
         s.m["verified"] = """{"${own.lcd}\n${own.rpc}":{"genesis":"${"0".repeat(64)}","at":$now}}"""
         NodeConfig.load(s)
-        assertTrue(NodeConfig.current.isDefault)
+        assertEquals(own, NodeConfig.current)
+        assertTrue(NodeConfig.isPaused)
     }
 
-    /** At launch, a pass older than RECHECK_SECONDS waits on Earth's node until the forced recheck passes it again. */
+    /** At launch, a pass older than RECHECK_SECONDS pauses requests until the forced recheck passes it again. */
     @Test
     fun aStalePassWaitsForTheLaunchRecheck() {
         val s = saved()
@@ -118,12 +130,15 @@ class NodeRecheckTest {
         now += NodeConfig.RECHECK_SECONDS - 1
         NodeConfig.load(s)
         assertEquals(own, NodeConfig.current)
+        assertTrue(!NodeConfig.isPaused)
         now += 1
         NodeConfig.load(s)
-        assertTrue(NodeConfig.current.isDefault)
+        assertEquals(own, NodeConfig.current)
+        assertTrue(NodeConfig.isPaused)
         assertNotNull(NodeConfig.notice.value)
         NodeConfig.recheck(s, force = true)
         assertEquals(own, NodeConfig.current)
+        assertTrue(!NodeConfig.isPaused)
         assertNull(NodeConfig.notice.value)
     }
 }

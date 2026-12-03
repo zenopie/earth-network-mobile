@@ -86,9 +86,21 @@ object NodeConfig {
 
     /**
      * What the person should know about their node: it is waiting for its
-     * check, or it failed one and Earth's node is in use. Null otherwise.
+     * check, or it failed one and chain requests are paused. Null otherwise.
      */
     val notice: StateFlow<String?> = _notice.asStateFlow()
+
+    private val _paused = MutableStateFlow(false)
+
+    /**
+     * True while a saved custom node is unverified, rechecking, or suspended:
+     * [EarthRest] refuses chain requests instead of falling back to Earth's node,
+     * preserving the user's own-node privacy guarantee until the node passes or
+     * they explicitly choose Earth's node via [reset].
+     */
+    val paused: StateFlow<Boolean> = _paused.asStateFlow()
+
+    val isPaused: Boolean get() = _paused.value
 
     /** Unix seconds; tests pin it. */
     internal var clock: () -> Long = { System.currentTimeMillis() / 1000 }
@@ -111,12 +123,24 @@ object NodeConfig {
         store = s
         _node.value = DEFAULT
         _notice.value = null
+        _paused.value = false
         val saved = saved(s) ?: return
-        s.get(KEY_SUSPENDED)?.let { _notice.value = suspendedText(it); return }
+        _node.value = saved
+        s.get(KEY_SUSPENDED)?.let {
+            _notice.value = suspendedText(it)
+            _paused.value = true
+            return
+        }
         when {
-            fresh(s, saved) -> _node.value = saved
-            verifiedAt(s, saved) != null -> _notice.value = RECHECKING
-            else -> _notice.value = UNCHECKED
+            fresh(s, saved) -> _paused.value = false
+            verifiedAt(s, saved) != null -> {
+                _notice.value = RECHECKING
+                _paused.value = true
+            }
+            else -> {
+                _notice.value = UNCHECKED
+                _paused.value = true
+            }
         }
     }
 
@@ -140,15 +164,17 @@ object NodeConfig {
         runCatching { check(s, saved) }
     }
 
-    /** The full check of [node]; a pass is recorded, and the saved node's failure suspends it. Throws as [probe] does. */
+    /** The full check of [node]; a pass is recorded, and the saved node's non-transient failure suspends it. Throws as [probe] does. */
     private fun check(s: Store, node: Node): Probe {
         val p = try { fullCheck(node) } catch (e: Exception) {
-            if (node == saved(s) && e !is LcdUnreachable) suspendSaved(s, e.message ?: e.javaClass.simpleName)
+            if (node == saved(s) && e !is Unreachable) suspendSaved(s, e.message ?: e.javaClass.simpleName)
             throw e
         }
         markVerified(s, node)
         if (node == saved(s)) {
+            if (s.get(KEY_SUSPENDED) != null) s.put(mapOf(KEY_SUSPENDED to null))
             _notice.value = null
+            _paused.value = false
             if (_node.value != node) _node.value = node
         }
         return p
@@ -172,12 +198,14 @@ object NodeConfig {
         // Saved only after [probe] passed it.
         markVerified(s, node)
         _notice.value = null
+        _paused.value = false
         _node.value = node
     }
 
     fun reset(context: Context) {
         store(context).put(mapOf(KEY_LCD to null, KEY_RPC to null, KEY_SUSPENDED to null, KEY_VERIFIED to null))
         _notice.value = null
+        _paused.value = false
         _node.value = DEFAULT
     }
 
@@ -193,9 +221,11 @@ object NodeConfig {
 
     private fun suspendSaved(s: Store, reason: String) {
         s.put(mapOf(KEY_SUSPENDED to reason))
-        saved(s)?.let { forget(s, it) }
+        val cur = saved(s)
+        cur?.let { forget(s, it) }
         _notice.value = suspendedText(reason)
-        _node.value = DEFAULT
+        _paused.value = true
+        if (cur != null) _node.value = cur
     }
 
     private fun key(node: Node) = node.lcd + "\n" + node.rpc
@@ -241,14 +271,14 @@ object NodeConfig {
 
     private const val MAX_VERIFIED = 4
 
-    private fun suspendedText(reason: String) = "Your node no longer passes the wallet's check, so the wallet " +
-        "switched to Earth's node: $reason Check your node, then save it again in Settings → Network."
+    private fun suspendedText(reason: String) = "Your node no longer passes the wallet's check, so chain " +
+        "requests are paused: $reason Check your node, or switch to Earth's node in Settings → Network."
 
-    private const val UNCHECKED = "Your node has not passed this version's check yet. Until it does, the wallet " +
-        "uses Earth's node. Settings → Network shows the result."
+    private const val UNCHECKED = "Your node has not passed this version's check yet. Chain requests are paused " +
+        "until it passes or you switch to Earth's node in Settings → Network."
 
     private const val RECHECKING = "The wallet is checking your node again, as it does when the last check is " +
-        "a few hours old. Until it passes, the wallet uses Earth's node."
+        "a few hours old. Chain requests are paused until it passes."
 
     /**
      * A base URL as typed, trimmed of whitespace and trailing slashes; null
@@ -367,11 +397,13 @@ object NodeConfig {
         // The genesis is the RPC's; the LCD answers every query. Both must
         // hold the same block at a height both have.
         val common = minOf(height, rpcHeight)
+        val lcdBlockBody = lcdGet(node.lcd, "/cosmos/base/tendermint/v1beta1/blocks/$common", "the LCD")
+        val rpcBlockBody = lcdGet(node.rpc, "/block?height=$common", "the RPC")
         val lcdHash = runCatching {
-            base64Hex(JSONObject(lcdGet(node.lcd, "/cosmos/base/tendermint/v1beta1/blocks/$common", "the LCD")).getJSONObject("block_id").getString("hash"))
+            base64Hex(JSONObject(lcdBlockBody).getJSONObject("block_id").getString("hash"))
         }.getOrNull()
         val rpcHash = runCatching {
-            JSONObject(lcdGet(node.rpc, "/block?height=$common", "the RPC")).let { it.optJSONObject("result") ?: it }
+            JSONObject(rpcBlockBody).let { it.optJSONObject("result") ?: it }
                 .getJSONObject("block_id").getString("hash").lowercase()
         }.getOrNull()
         if (lcdHash == null || rpcHash == null) throw IllegalStateException("Could not read block $common from both the LCD and the RPC to compare them; try again.")
@@ -454,6 +486,9 @@ object NodeConfig {
     private fun lcdGet(base: String, path: String, what: String, maxBytes: Int = EarthRest.MAX_BODY_BYTES): String {
         val (code, body) = runCatching { EarthRest.getFrom(base, path, allowLocal = true, maxBytes = maxBytes) }
             .getOrElse { throw Unreachable("Could not reach $what: ${it.message ?: it.javaClass.simpleName}") }
+        if (code == 429 || code == 502 || code == 503 || code == 504) {
+            throw Unreachable("${what.replaceFirstChar { it.uppercase() }} answered $code for $path.")
+        }
         if (code !in 200..299) throw IllegalStateException("${what.replaceFirstChar { it.uppercase() }} answered $code for $path.")
         return body
     }

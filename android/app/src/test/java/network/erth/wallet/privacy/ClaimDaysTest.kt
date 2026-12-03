@@ -44,7 +44,7 @@ class ClaimDaysTest : WalletTest() {
         assertEquals(5_000_000L, bal(a, "uanml"))
         val w = chain.prover.allClaims.single()
         assertEquals((r + 2..r + 5).map { Privacy.claimScope(it) }, w.scopes)
-        assertEquals((r + 1) * 86_400, w.maxActivation)
+        assertEquals((r + 1) * 86_400 - 1, w.maxActivation)
         assertTrue(a.claimedToday())
         assertEquals(0, a.claimOutlook()?.days)
         assertThrows(IllegalStateException::class.java) { a.claimAnml() }

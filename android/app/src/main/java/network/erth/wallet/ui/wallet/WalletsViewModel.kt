@@ -40,6 +40,23 @@ class WalletsViewModel(app: Application) : AndroidViewModel(app) {
     private val _error = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = _error.asStateFlow()
 
+    init {
+        viewModelScope.launch {
+            SessionManager.active.collect { active ->
+                if (!active) _draftMnemonic.value = null
+            }
+        }
+    }
+
+    fun clearDraft() {
+        _draftMnemonic.value = null
+    }
+
+    override fun onCleared() {
+        _draftMnemonic.value = null
+        super.onCleared()
+    }
+
     fun refresh() {
         viewModelScope.launch {
             val ctx = getApplication<Application>()

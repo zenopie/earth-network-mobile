@@ -341,27 +341,35 @@ object PrivacyQueries {
      */
     fun vintageBooks(): network.erth.wallet.privacy.PrivacyChainReads.VintageBooks? {
         val base = "/earth/shieldedstaking/v1/vintage_books"
-        val entries = ArrayList<network.erth.wallet.privacy.PrivacyChainReads.VintageBookEntry>()
-        val seen = HashSet<Pair<String, Int>>()
-        var first: JSONObject? = null
-        val keys = HashSet<String>()
-        var key: String? = null
-        do {
-            val (code, body) = EarthRest.get(base + (key?.let { "?pagination.key=" + java.net.URLEncoder.encode(it, "UTF-8") } ?: ""))
-            if (first == null && (code == 404 || code == 501)) return null
-            if (code !in 200..299) throw IOException("$base: $code ${body.take(200)}")
-            val j = JSONObject(body)
-            if (first == null) first = j
-            // Each (validator, vintage) once (the first served): a page repeated by a proxy adds nothing.
-            j.optJSONArray("entries")?.let { a -> for (i in 0 until a.length()) bookEntry(a.getJSONObject(i)).let { if (seen.add(it.validator to it.vintage)) entries.add(it) } }
-            key = j.optJSONObject("pagination")?.optString("next_key")?.takeIf { it.isNotEmpty() && it != "null" }
-            if (key != null && (!keys.add(key) || keys.size >= MAX_VINTAGE_PAGES)) throw IOException("the node's vintage books do not end")
-        } while (key != null)
-        val j = first!!
-        return network.erth.wallet.privacy.PrivacyChainReads.VintageBooks(
-            network.erth.wallet.privacy.PrivacyChainReads.VintageInfo(month(j, "current_vintage"), month(j, "base_vintage"), i64(j, "next_retirement")),
-            entries,
-        )
+        repeat(4) {
+            val entries = ArrayList<network.erth.wallet.privacy.PrivacyChainReads.VintageBookEntry>()
+            val seen = HashSet<Pair<String, Int>>()
+            var info: network.erth.wallet.privacy.PrivacyChainReads.VintageInfo? = null
+            val keys = HashSet<String>()
+            var key: String? = null
+            var restart = false
+            do {
+                val (code, body) = EarthRest.get(base + (key?.let { "?pagination.key=" + java.net.URLEncoder.encode(it, "UTF-8") } ?: ""))
+                if (info == null && (code == 404 || code == 501)) return null
+                if (code !in 200..299) throw IOException("$base: $code ${body.take(200)}")
+                val j = JSONObject(body)
+                val pageInfo = network.erth.wallet.privacy.PrivacyChainReads.VintageInfo(
+                    month(j, "current_vintage"), month(j, "base_vintage"), i64(j, "next_retirement"),
+                )
+                if (info == null) {
+                    info = pageInfo
+                } else if (info != pageInfo) {
+                    restart = true
+                    break
+                }
+                // Each (validator, vintage) once (the first served): a page repeated by a proxy adds nothing.
+                j.optJSONArray("entries")?.let { a -> for (i in 0 until a.length()) bookEntry(a.getJSONObject(i)).let { if (seen.add(it.validator to it.vintage)) entries.add(it) } }
+                key = j.optJSONObject("pagination")?.optString("next_key")?.takeIf { it.isNotEmpty() && it != "null" }
+                if (key != null && (!keys.add(key) || keys.size >= MAX_VINTAGE_PAGES)) throw IOException("the node's vintage books do not end")
+            } while (key != null)
+            if (!restart) return network.erth.wallet.privacy.PrivacyChainReads.VintageBooks(info!!, entries)
+        }
+        throw IOException("the node's vintage clock kept changing")
     }
 
     /** At most this many pages of the vintage books (100 entries each). */

@@ -600,6 +600,10 @@ public struct PrivacyQueries: PrivacyChainReads {
     }
 
     public func vintageBooks() async throws -> [String: PrivacyReads.VintageBook]? {
+        return try await vintageBooks(attempts: 4)
+    }
+
+    private func vintageBooks(attempts: Int) async throws -> [String: PrivacyReads.VintageBook]? {
         var key: String?
         var keys = Set<String>()
         var entries: [JSON] = []
@@ -611,8 +615,11 @@ public struct PrivacyQueries: PrivacyChainReads {
             let j: JSON
             do { j = try await rest.get(path) } catch { if Self.notServed(error) { return nil }; throw error }
             let c = try Self.vintageCtx(j)
-            // One clock for the whole list: a month that turns mid-read is read again.
-            if let ctx, ctx != c { return try await vintageBooks() }
+            // One clock for the whole list: a month that turns mid-read is read again (bounded).
+            if let ctx, ctx != c {
+                guard attempts > 1 else { throw PrivacyError("the node's vintage clock kept changing") }
+                return try await vintageBooks(attempts: attempts - 1)
+            }
             ctx = c
             entries += j.entries.array
             key = j.pagination.next_key.string.flatMap { $0.isEmpty || $0 == "null" ? nil : $0 }

@@ -774,7 +774,10 @@ public struct MsgClaimAnmlDays: DecodablePrivateMsg, FeeBundleMsg, Equatable {
     }
 
     public func sighashFields() throws -> [Fr] {
-        [PrivateMsgs.u(firstDay), PrivateMsgs.u(day), try PrivateMsgs.f(pc), PrivateMsgs.bytes(ciphertext)]
+        [
+            PrivateMsgs.u(firstDay), PrivateMsgs.u(day), try PrivateMsgs.f(pc), PrivateMsgs.bytes(ciphertext),
+            try PrivateMsgs.f(claim.root), PrivateMsgs.u(UInt64(claim.nullifiers.count)),
+        ] + (try claim.nullifiers.map(PrivateMsgs.f))
     }
 }
 
@@ -807,7 +810,10 @@ public struct MsgSetCaretaker: DecodablePrivateMsg, FeeBundleMsg, Equatable {
                     percentages: try f.repeatedMessage(3, Msg.AllocationWeight.decode), maxPredecessor: f.uint64(5))
     }
 
-    public func sighashFields() throws -> [Fr] { percentages.flatMap { [PrivateMsgs.u($0.optionID), PrivateMsgs.u($0.percent)] } }
+    public func sighashFields() throws -> [Fr] {
+        percentages.flatMap { [PrivateMsgs.u($0.optionID), PrivateMsgs.u($0.percent)] } +
+            [try PrivateMsgs.f(membership.root), try PrivateMsgs.f(membership.nullifier), PrivateMsgs.u(maxPredecessor)]
+    }
 }
 
 /// Hands the live caretaker split of move.old_nullifier, percentages and
@@ -837,7 +843,9 @@ public struct MsgMoveCaretaker: DecodablePrivateMsg, FeeBundleMsg, Equatable {
         return Self(fee: try f.message(1, ShieldedBundle.decode), move: try f.message(2, MoveProof.decode))
     }
 
-    public func sighashFields() throws -> [Fr] { [] }
+    public func sighashFields() throws -> [Fr] {
+        [try PrivateMsgs.f(move.root), try PrivateMsgs.f(move.oldNullifier), try PrivateMsgs.f(move.newNullifier)]
+    }
 }
 
 /// Claims, renews, changes or (both empty) releases the prover's handle.
@@ -877,11 +885,12 @@ public struct MsgBindHandle: DecodablePrivateMsg, FeeBundleMsg, Equatable {
 
     public func sighashFields() throws -> [Fr] {
         guard handle.isEmpty == address.isEmpty else { throw PrivateMsgs.Error.shape("a bind names a handle and an address; a release neither") }
-        if address.isEmpty { return [PrivateMsgs.bytes(Data()), .zero, PrivateMsgs.bytes(Data())] }
+        let tail = [try PrivateMsgs.f(membership.root), try PrivateMsgs.f(membership.nullifier), PrivateMsgs.u(maxPredecessor)]
+        if address.isEmpty { return [PrivateMsgs.bytes(Data()), .zero, PrivateMsgs.bytes(Data())] + tail }
         guard Handles.valid(handle) else { throw PrivateMsgs.Error.shape("\(handle) is not a handle") }
         let a = try ShieldedAddress.decode(address)
         guard a.encode() == address else { throw PrivateMsgs.Error.shape("the address is not in its canonical form") }
-        return [PrivateMsgs.bytes(handle), a.ownerPK, PrivateMsgs.bytes(a.ekPub)]
+        return [PrivateMsgs.bytes(handle), a.ownerPK, PrivateMsgs.bytes(a.ekPub)] + tail
     }
 }
 
@@ -913,7 +922,9 @@ public struct MsgMoveHandle: DecodablePrivateMsg, FeeBundleMsg, Equatable {
         return Self(fee: try f.message(1, ShieldedBundle.decode), move: try f.message(2, MoveProof.decode), handle: f.string(3))
     }
 
-    public func sighashFields() throws -> [Fr] { [PrivateMsgs.bytes(handle)] }
+    public func sighashFields() throws -> [Fr] {
+        [PrivateMsgs.bytes(handle), try PrivateMsgs.f(move.root), try PrivateMsgs.f(move.oldNullifier), try PrivateMsgs.f(move.newNullifier)]
+    }
 }
 
 public struct MsgVoteProposalPrivate: DecodablePrivateMsg, FeeBundleMsg, Equatable {
@@ -944,7 +955,9 @@ public struct MsgVoteProposalPrivate: DecodablePrivateMsg, FeeBundleMsg, Equatab
                     proposalID: f.uint64(3), option: AssemblyVoteOption(rawValue: Int(f.uint64(4))) ?? .yes)
     }
 
-    public func sighashFields() throws -> [Fr] { [PrivateMsgs.u(proposalID), PrivateMsgs.u(UInt64(option.rawValue))] }
+    public func sighashFields() throws -> [Fr] {
+        [PrivateMsgs.u(proposalID), PrivateMsgs.u(UInt64(option.rawValue)), try PrivateMsgs.f(membership.root), try PrivateMsgs.f(membership.nullifier)]
+    }
 }
 
 public struct MsgProposeRemoval: DecodablePrivateMsg, FeeBundleMsg, Equatable {
@@ -972,7 +985,9 @@ public struct MsgProposeRemoval: DecodablePrivateMsg, FeeBundleMsg, Equatable {
         return Self(fee: try f.message(1, ShieldedBundle.decode), membership: try f.message(2, Membership.decode), optionID: f.uint64(3))
     }
 
-    public func sighashFields() throws -> [Fr] { [PrivateMsgs.u(optionID)] }
+    public func sighashFields() throws -> [Fr] {
+        [PrivateMsgs.u(optionID), try PrivateMsgs.f(membership.root), try PrivateMsgs.f(membership.nullifier)]
+    }
 }
 
 public struct MsgVoteRemoval: DecodablePrivateMsg, FeeBundleMsg, Equatable {
@@ -1003,7 +1018,9 @@ public struct MsgVoteRemoval: DecodablePrivateMsg, FeeBundleMsg, Equatable {
                     optionID: f.uint64(3), option: AssemblyVoteOption(rawValue: Int(f.uint64(4))) ?? .yes)
     }
 
-    public func sighashFields() throws -> [Fr] { [PrivateMsgs.u(optionID), PrivateMsgs.u(UInt64(option.rawValue))] }
+    public func sighashFields() throws -> [Fr] {
+        [PrivateMsgs.u(optionID), PrivateMsgs.u(UInt64(option.rawValue)), try PrivateMsgs.f(membership.root), try PrivateMsgs.f(membership.nullifier)]
+    }
 }
 
 /// The membership a personhood or assembly msg carries.

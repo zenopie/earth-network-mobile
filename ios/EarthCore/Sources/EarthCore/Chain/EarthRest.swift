@@ -19,6 +19,8 @@ public struct EarthRest: Sendable {
         case tooLarge(Int)
         /// http:// to anything but the user's own local node.
         case cleartextRefused(String)
+        /// A saved custom node is paused awaiting verification (fail-closed).
+        case nodePaused(String)
     }
 
     /// The most any response is read to: a node or proxy streaming without
@@ -150,6 +152,12 @@ public struct EarthRest: Sendable {
     /// Plain http:// only to the user's own node at a local address
     /// (`NodeSettings.allowed`). Everything built in is https.
     private func checked(_ base: URL) throws -> URL {
+        if !allowLocal && NodeSettings.isPaused {
+            let cur = NodeSettings.current
+            if base == cur.lcd || base == cur.rpc {
+                throw Error.nodePaused(NodeSettings.notice ?? "Your node is paused until it passes verification.")
+            }
+        }
         let ok = allowLocal ? NodeSettings.problem(base) == nil : NodeSettings.allowed(base)
         guard ok else { throw Error.cleartextRefused(base.absoluteString) }
         return base

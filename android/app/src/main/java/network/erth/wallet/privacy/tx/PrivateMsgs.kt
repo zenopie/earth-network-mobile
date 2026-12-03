@@ -98,17 +98,19 @@ object PrivateMsgs {
     )
 
     /**
-     * MsgBindHandle's sighash fields: Bytes(handle), owner_pk, Bytes(ek_pub);
-     * Bytes of nothing, 0 and Bytes of nothing for a release (both empty).
+     * MsgBindHandle's sighash fields: Bytes(handle), owner_pk, Bytes(ek_pub)
+     * (Bytes of nothing, 0 and Bytes of nothing for a release), followed by
+     * membership root, nullifier and max_predecessor.
      * The address must be canonical (lowercase), as the chain requires.
      */
     fun bindHandleFields(m: MsgBindHandle): List<Fr> {
         require(m.handle.isEmpty() == m.address.isEmpty()) { "a bind names a handle and an address; a release neither" }
-        if (m.address.isEmpty()) return listOf(Privacy.bytes(ByteArray(0)), Fr.ZERO, Privacy.bytes(ByteArray(0)))
+        val tail = listOf(f(m.membership.root), f(m.membership.nullifier), u(m.maxPredecessor))
+        if (m.address.isEmpty()) return listOf(Privacy.bytes(ByteArray(0)), Fr.ZERO, Privacy.bytes(ByteArray(0))) + tail
         require(Handles.valid(m.handle)) { "${m.handle} is not a handle" }
         val a = network.erth.wallet.privacy.keys.ShieldedAddress.decode(m.address)
         require(a.encode() == m.address) { "the address is not in its canonical form" }
-        return listOf(bytes(m.handle), a.ownerPk, Privacy.bytes(a.ekPub))
+        return listOf(bytes(m.handle), a.ownerPk, Privacy.bytes(a.ekPub)) + tail
     }
 
     /** SplitsBytes: option_id then percent, big-endian u64, per entry. */
@@ -357,16 +359,18 @@ object PrivateMsgs {
             affiliateField(msg), bytes(msg.signatureAlgorithm),
         ) + msg.publicSignalsList.map { decimalField(it) }
         is MsgClaimAnml -> listOf(u(msg.day), f(msg.pc), bytes(msg.ciphertext))
-        // The claim proof binds the sighash; its nullifiers are its own public inputs.
-        is MsgClaimAnmlDays -> listOf(u(msg.firstDay), u(msg.day), f(msg.pc), bytes(msg.ciphertext))
-        is MsgSetCaretaker -> msg.percentagesList.flatMap { listOf(u(it.optionId), u(it.percent)) }
+        is MsgClaimAnmlDays -> listOf(
+            u(msg.firstDay), u(msg.day), f(msg.pc), bytes(msg.ciphertext),
+            f(msg.claim.root), u(msg.claim.nullifiersCount.toLong()),
+        ) + msg.claim.nullifiersList.map { f(it) }
+        is MsgSetCaretaker -> msg.percentagesList.flatMap { listOf(u(it.optionId), u(it.percent)) } +
+            listOf(f(msg.membership.root), f(msg.membership.nullifier), u(msg.maxPredecessor))
         is MsgBindHandle -> bindHandleFields(msg)
-        // The move proof binds the sighash; its nullifiers are its own public inputs.
-        is MsgMoveHandle -> listOf(bytes(msg.handle))
-        is MsgMoveCaretaker -> emptyList()
-        is MsgVoteProposal -> listOf(u(msg.proposalId), u(msg.optionValue.toLong()))
-        is MsgProposeRemoval -> listOf(u(msg.optionId))
-        is MsgVoteRemoval -> listOf(u(msg.optionId), u(msg.optionValue.toLong()))
+        is MsgMoveHandle -> listOf(bytes(msg.handle), f(msg.move.root), f(msg.move.oldNullifier), f(msg.move.newNullifier))
+        is MsgMoveCaretaker -> listOf(f(msg.move.root), f(msg.move.oldNullifier), f(msg.move.newNullifier))
+        is MsgVoteProposal -> listOf(u(msg.proposalId), u(msg.optionValue.toLong()), f(msg.membership.root), f(msg.membership.nullifier))
+        is MsgProposeRemoval -> listOf(u(msg.optionId), f(msg.membership.root), f(msg.membership.nullifier))
+        is MsgVoteRemoval -> listOf(u(msg.optionId), u(msg.optionValue.toLong()), f(msg.membership.root), f(msg.membership.nullifier))
         // groundworks_split: the split the stake proof's outputs vote with (empty: none votes).
         is MsgDelegate -> withVintage(stakeFields(msg.stake) + listOf(
             bytes(msg.validator), u(msg.amount), u(msg.derth), Privacy.bytes(splitsBytes(msg.groundworksSplitList)),

@@ -214,11 +214,14 @@ fun FirstWalletFlow(
             modifier = modifier,
         )
 
-        Choice.Create -> CreateWalletScreen(
-            mnemonic = draftMnemonic,
-            onConfirm = { name -> wallets.confirmCreate(name) { onReady() } },
-            modifier = modifier,
-        )
+        Choice.Create -> {
+            androidx.compose.runtime.DisposableEffect(Unit) { onDispose { wallets.clearDraft() } }
+            CreateWalletScreen(
+                mnemonic = draftMnemonic,
+                onConfirm = { name -> wallets.confirmCreate(name) { onReady() } },
+                modifier = modifier,
+            )
+        }
 
         Choice.Import -> ImportWalletScreen(
             error = error,
