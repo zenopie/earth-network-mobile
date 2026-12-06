@@ -224,23 +224,20 @@ struct EarthTopBar: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            if showsBalances {
-                EarthAsset.logo?
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 28, height: 28)
-                Spacer().frame(width: 10)
-            }
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .font(.system(size: 22, weight: .bold))
+                    .font(.system(size: 24, weight: .bold))
                     .foregroundStyle(theme.colors.textPrimary)
                 if showsBalances, model.syncedHeight > 0 { SyncStatus() }
             }
             Spacer()
             HStack(spacing: 4) {
                 if showsBalances {
-                    topBarIcon(model.balancesVisible ? "eye" : "eye.slash", label: model.balancesVisible ? "Hide balances" : "Show balances") {
+                    topBarIcon(
+                        model.balancesVisible ? "eye" : "eye.slash",
+                        label: model.balancesVisible ? "Hide balances" : "Show balances",
+                        tint: theme.colors.textTertiary
+                    ) {
                         model.toggleBalances()
                     }
                 }
@@ -255,11 +252,11 @@ struct EarthTopBar: View {
         .background(theme.colors.bgPrimary)
     }
 
-    private func topBarIcon(_ systemName: String, label: String, action: @escaping () -> Void) -> some View {
+    private func topBarIcon(_ systemName: String, label: String, tint: Color? = nil, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: systemName)
                 .font(.system(size: 19, weight: .medium))
-                .foregroundStyle(theme.colors.textPrimary)
+                .foregroundStyle(tint ?? theme.colors.textPrimary)
                 .frame(width: 40, height: 40)
                 .contentShape(.rect)
         }

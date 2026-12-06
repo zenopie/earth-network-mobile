@@ -139,11 +139,13 @@ fun HomeScreen(
         modifier = modifier.fillMaxSize(),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Spacer(Modifier.height(22.dp))
+        Spacer(Modifier.height(30.dp))
         BalanceWidget(
             erth = erthBalance,
             anml = anmlBalance,
             visible = balancesVisible,
+            anmlClaimableAt = anmlClaimableAt,
+            registered = registered,
         )
         privateNotice?.let {
             Text(
@@ -156,24 +158,21 @@ fun HomeScreen(
         reminders.forEach { (text, open) ->
             network.erth.wallet.ui.privacy.ReminderBanner(text, open, Modifier.padding(horizontal = 20.dp, vertical = 4.dp))
         }
-        Spacer(Modifier.height(26.dp))
+        Spacer(Modifier.height(28.dp))
         HomeActions(
             modifier = Modifier.padding(horizontal = 20.dp),
             onReceive = onReceive,
             onSend = onSend,
-            panel = panel,
-            onTogglePanel = {
-                panel = if (panel == HomePanel.Activity) HomePanel.Portfolio else HomePanel.Activity
-            },
             onClaimAnml = onClaimAnml,
             onRegister = onRegister,
             anmlClaimableAt = anmlClaimableAt,
             anmlClaimableDays = anmlClaimableDays,
             registered = registered,
         )
-        Spacer(Modifier.height(20.dp))
+        Spacer(Modifier.height(24.dp))
         HomeListPanel(
             panel = panel,
+            onSelectPanel = { panel = it },
             activity = activity,
             activityView = activityView,
             onActivity = onActivity,
@@ -223,8 +222,18 @@ private fun BalanceWidget(
     erth: String?,
     anml: String?,
     visible: Boolean,
+    anmlClaimableAt: Long?,
+    registered: Boolean?,
 ) {
     val shimmer = rememberEarthShimmer()
+    var now by remember { mutableLongStateOf(System.currentTimeMillis() / 1000) }
+    val pending = anmlClaimableAt != null && anmlClaimableAt > 0 && anmlClaimableAt > now
+    LaunchedEffect(anmlClaimableAt, pending) {
+        while (pending) {
+            delay(1_000)
+            now = System.currentTimeMillis() / 1000
+        }
+    }
 
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -247,7 +256,7 @@ private fun BalanceWidget(
             }
         }
 
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(10.dp))
 
         Row(verticalAlignment = Alignment.CenterVertically) {
             Image(
@@ -255,7 +264,7 @@ private fun BalanceWidget(
                 painter = painterResource(R.drawable.anml),
                 contentDescription = null,
             )
-            Spacer(Modifier.width(5.dp))
+            Spacer(Modifier.width(6.dp))
             when {
                 !visible -> Text(
                     text = "---",
@@ -269,6 +278,15 @@ private fun BalanceWidget(
                     text = "$anml ANML",
                     style = EarthTypography.textMd.copy(fontWeight = FontWeight.Medium),
                     color = EarthColors.Text.textTertiary,
+                )
+            }
+
+            if (registered == true && anmlClaimableAt != null && anmlClaimableAt > 0) {
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = "· Next claim ${(anmlClaimableAt - now).coerceAtLeast(0).asCountdown()}",
+                    style = EarthTypography.textSm.copy(fontWeight = FontWeight.Medium),
+                    color = EarthColors.Text.textDisabled,
                 )
             }
         }
@@ -302,8 +320,6 @@ enum class HomePanel { Activity, Portfolio }
 private fun HomeActions(
     onReceive: () -> Unit,
     onSend: () -> Unit,
-    panel: HomePanel,
-    onTogglePanel: () -> Unit,
     onClaimAnml: () -> Unit,
     onRegister: () -> Unit,
     anmlClaimableAt: Long?,
@@ -311,78 +327,72 @@ private fun HomeActions(
     registered: Boolean?,
     modifier: Modifier = Modifier,
 ) {
-    // Recomputed once a second only while a claim is actually pending, so the
-    // label counts down without the whole row recomposing the rest of the time.
-    var now by remember { mutableLongStateOf(System.currentTimeMillis() / 1000) }
-    val pending = anmlClaimableAt != null && anmlClaimableAt > 0 && anmlClaimableAt > now
-    LaunchedEffect(anmlClaimableAt, pending) {
-        while (pending) {
-            delay(1_000)
-            now = System.currentTimeMillis() / 1000
-        }
-    }
-
-    // Three states, and the button is a different action in the first.
-    //
-    // An unregistered wallet has nothing to claim, so the slot offers the thing
-    // that would give it something instead of a disabled button explaining why
-    // it cannot be pressed. The countdown state is the only one that is
-    // genuinely "come back later", and it is the only one greyed out.
     val notRegistered = registered == false
     val claimable = anmlClaimableAt == 0L
+    val showHero = registered != null && (notRegistered || claimable)
 
-    val claimLabel = when {
-        registered == null -> network.erth.wallet.ui.components.LOADING
-        notRegistered -> "Verify"
-        // Days saved up: the button says how many ANML it collects.
-        claimable && (anmlClaimableDays ?: 0) > 1 -> "Claim $anmlClaimableDays"
-        claimable -> "Claim"
-        anmlClaimableAt == null -> "Claim"
-        else -> (anmlClaimableAt - now).coerceAtLeast(0).asCountdown()
+    val heroLabel = when {
+        notRegistered -> "Verify to claim ANML"
+        (anmlClaimableDays ?: 0) > 0 -> "Claim $anmlClaimableDays ANML"
+        else -> "Claim ANML"
     }
 
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (showHero) {
             EarthBigIconButton(
-                modifier = Modifier.weight(1f),
-                state = BigIconButtonState(stringRes("Receive"), R.drawable.ic_home_receive, onReceive),
-            )
-            EarthBigIconButton(
-                modifier = Modifier.weight(1f),
-                state = BigIconButtonState(stringRes("Send"), R.drawable.ic_home_send, onSend, dark = true),
-            )
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            EarthBigIconButton(
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.fillMaxWidth(),
                 state = BigIconButtonState(
-                    text = stringRes(claimLabel),
+                    text = stringRes(heroLabel),
                     icon = R.drawable.anml,
                     onClick = if (notRegistered) onRegister else onClaimAnml,
-                    isEnabled = notRegistered || claimable,
                     tint = false,
-                    accent = notRegistered || claimable,
+                    accent = true,
+                    height = 54.dp,
                 ),
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            EarthBigIconButton(
+                modifier = Modifier.weight(1f),
+                state = BigIconButtonState(stringRes("Receive"), onClick = onReceive),
             )
             EarthBigIconButton(
                 modifier = Modifier.weight(1f),
-                state = BigIconButtonState(
-                    text = stringRes(if (panel == HomePanel.Activity) "Portfolio" else "Activity"),
-                    icon = if (panel == HomePanel.Activity) {
-                        R.drawable.ic_home_explore
-                    } else {
-                        R.drawable.ic_earnings
-                    },
-                    onClick = onTogglePanel,
-                ),
+                state = BigIconButtonState(stringRes("Send"), onClick = onSend),
             )
         }
     }
 }
 
 @Composable
+private fun PanelTab(title: String, active: Boolean, onClick: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            text = title,
+            style = EarthTypography.textMd.copy(fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold),
+            color = if (active) EarthColors.Text.textPrimary else EarthColors.Text.textDisabled,
+        )
+        Spacer(Modifier.height(6.dp))
+        Box(
+            modifier = Modifier
+                .width(24.dp)
+                .height(2.5.dp)
+                .clip(RoundedCornerShape(999.dp))
+                .background(if (active) EarthColors.Text.textPrimary else Color.Transparent),
+        )
+    }
+}
+
+@Composable
 private fun HomeListPanel(
     panel: HomePanel,
+    onSelectPanel: (HomePanel) -> Unit,
     activity: List<ActivityEntry>?,
     activityView: ActivityView,
     onActivity: (ActivityEntry) -> Unit,
@@ -398,10 +408,6 @@ private fun HomeListPanel(
 ) {
     val shimmer = rememberEarthShimmer()
     OverlappingBoxes {
-        // Their HomeMessage slot. Earth has no sync state to report yet, so it
-        // is an empty box rather than a removed one — the overlap measurement
-        // below places the second child against the first, and dropping the
-        // first would move the list rather than leaving it flush.
         Box(Modifier.zIndex(0f))
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -412,15 +418,17 @@ private fun HomeListPanel(
         ) {
             item {
                 Row(
-                    Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 8.dp),
+                    Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = if (panel == HomePanel.Activity) "Activity" else "Portfolio",
-                        style = EarthTypography.textMd.copy(fontWeight = FontWeight.SemiBold),
-                        color = EarthColors.Text.textPrimary,
+                    Row(
                         modifier = Modifier.weight(1f),
-                    )
+                        horizontalArrangement = Arrangement.spacedBy(22.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        PanelTab("Activity", panel == HomePanel.Activity) { onSelectPanel(HomePanel.Activity) }
+                        PanelTab("Portfolio", panel == HomePanel.Portfolio) { onSelectPanel(HomePanel.Portfolio) }
+                    }
                     if (panel == HomePanel.Activity && !activity.isNullOrEmpty()) {
                         Text(
                             text = "See all",

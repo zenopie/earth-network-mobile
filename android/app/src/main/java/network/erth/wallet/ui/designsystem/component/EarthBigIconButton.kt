@@ -64,7 +64,7 @@ fun EarthBigIconButton(
     }
 
     Surface(
-        modifier = modifier.height(50.dp).scale(scale),
+        modifier = modifier.height(state.height).scale(scale),
         onClick = state.onClick,
         enabled = state.isEnabled,
         color = containerColor,
@@ -76,16 +76,18 @@ fun EarthBigIconButton(
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Image(
-                modifier = Modifier.size(if (state.tint) 18.dp else 20.dp),
-                painter = painterResource(state.icon),
-                colorFilter = if (state.tint) ColorFilter.tint(contentColor) else null,
-                contentDescription = state.text.getValue(),
-            )
-            Spacer(Modifier.width(7.dp))
+            if (state.icon != null) {
+                Image(
+                    modifier = Modifier.size(if (state.tint) 18.dp else 20.dp),
+                    painter = painterResource(state.icon),
+                    colorFilter = if (state.tint) ColorFilter.tint(contentColor) else null,
+                    contentDescription = state.text.getValue(),
+                )
+                Spacer(Modifier.width(7.dp))
+            }
             network.erth.wallet.ui.components.FigureText(
                 text = state.text.getValue(),
-                style = EarthTypography.textSm,
+                style = EarthTypography.textMd,
                 fontWeight = FontWeight.SemiBold,
                 color = contentColor,
                 maxLines = 1,
@@ -97,10 +99,11 @@ fun EarthBigIconButton(
 
 data class BigIconButtonState(
     val text: StringResource,
-    @param:DrawableRes val icon: Int,
+    @param:DrawableRes val icon: Int? = null,
     val onClick: () -> Unit,
     val isEnabled: Boolean = true,
     val tint: Boolean = true,
     val accent: Boolean = false,
     val dark: Boolean = false,
+    val height: androidx.compose.ui.unit.Dp = 50.dp,
 )

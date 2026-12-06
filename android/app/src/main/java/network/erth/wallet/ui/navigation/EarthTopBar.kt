@@ -57,14 +57,6 @@ fun EarthMainTopBar(
                     .padding(start = 20.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (showsBalances) {
-                    Image(
-                        modifier = Modifier.size(28.dp),
-                        painter = painterResource(R.drawable.logo),
-                        contentDescription = null,
-                    )
-                    Spacer(Modifier.width(10.dp))
-                }
                 Column {
                     Text(
                         text = walletName,

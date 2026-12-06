@@ -19,13 +19,23 @@ struct WalletScreen: View {
     @State private var registering = false
     /// The coin whose sheet is open.
     @State private var coin: CoinPick?
-    /// Which list is under the cards. The third action toggles it.
-    @State private var panel = Panel.activity
+    /// Which list is under the action pills. Switched directly in the list header.
+    @State private var panel = WalletScreen.initialPanel
     @State private var handleOpen = false
     @State private var identityOpen = false
     @State private var networkOpen = false
 
-    enum Panel { case activity, portfolio }
+    enum Panel: String { case activity, portfolio }
+
+    static var initialPanel: Panel {
+        #if targetEnvironment(simulator)
+        if let name = UserDefaults.standard.string(forKey: "demoPanel"),
+           let p = Panel(rawValue: name) {
+            return p
+        }
+        #endif
+        return .activity
+    }
 
     struct CoinPick: Identifiable {
         let denom: String
@@ -34,28 +44,27 @@ struct WalletScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Spacer().frame(height: 22)
+            Spacer().frame(height: 30)
             BalanceWidget()
             if let notice = model.nodeNotice {
                 ReminderBanner(text: notice) { networkOpen = true }
                     .padding(.horizontal, 20)
-                    .padding(.top, 12)
+                    .padding(.top, 14)
             }
             ForEach(Array(model.reminders.filter { $0 != .anmlReady }.enumerated()), id: \.offset) { _, r in
                 ReminderBanner(text: Reminders.text(r, now: Int64(Date().timeIntervalSince1970))) { open(r) }
                     .padding(.horizontal, 20)
                     .padding(.top, 8)
             }
-            Spacer().frame(height: 26)
+            Spacer().frame(height: 28)
             HomeActions(
-                panel: $panel,
                 onReceive: { receiving = true },
                 onSend: { sending = true },
                 onRegister: { registering = true }
             )
             .padding(.horizontal, 20)
-            Spacer().frame(height: 20)
-            HomePanel(panel: panel) { coin = CoinPick(denom: $0) }
+            Spacer().frame(height: 24)
+            HomePanel(panel: $panel) { coin = CoinPick(denom: $0) }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(theme.colors.bgPrimary)
@@ -101,8 +110,11 @@ struct BalanceWidget: View {
     @Environment(\.earth) private var theme
     @Environment(AppModel.self) private var model
 
+    @State private var now = Date()
+
     /// Both halves are summed, so both have to be in.
     private var balancesLoaded: Bool { model.has(.balances) && model.has(.privacy) }
+    private var notRegistered: Bool { !model.isRegistered }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -120,9 +132,9 @@ struct BalanceWidget: View {
                 }
             }
 
-            Spacer().frame(height: 8)
+            Spacer().frame(height: 10)
 
-            HStack(alignment: .center, spacing: 5) {
+            HStack(alignment: .center, spacing: 6) {
                 EarthAsset.anml?
                     .resizable().scaledToFit()
                     .frame(width: 16, height: 16)
@@ -131,6 +143,14 @@ struct BalanceWidget: View {
                      : "---")
                     .font(.system(size: 15, weight: .medium).monospacedDigit())
                     .foregroundStyle(theme.colors.textTertiary)
+
+                if model.has(.privacy), !notRegistered, !model.canClaimAnml {
+                    let opens = model.claimOpensAt ?? Personhood.nextClaimOpensAt()
+                    let seconds = max(0, opens - Int64(now.timeIntervalSince1970))
+                    FigureText("· Next claim \(countdown(seconds))")
+                        .font(.system(size: 14, weight: .medium).monospacedDigit())
+                        .foregroundStyle(theme.colors.textDisabled)
+                }
             }
 
             if let notice = model.privacySyncError {
@@ -142,6 +162,27 @@ struct BalanceWidget: View {
                     .padding(.horizontal, 24)
             }
         }
+        .task(id: model.claimOpensAt) {
+            now = Date()
+            var republished = false
+            while !Task.isCancelled, !notRegistered, !model.canClaimAnml {
+                try? await Task.sleep(for: .seconds(1))
+                now = Date()
+                if !republished, let opens = model.claimOpensAt, opens > 0, opens <= Int64(now.timeIntervalSince1970) {
+                    republished = true
+                    model.publishPrivacy()
+                }
+            }
+            if !Task.isCancelled, model.canClaimAnml { await model.refreshClaimOutlook() }
+        }
+    }
+
+    private func countdown(_ seconds: Int64) -> String {
+        let hours = seconds / 3600
+        let minutes = (seconds % 3600) / 60
+        if hours > 0 { return "\(hours)h \(minutes)m" }
+        if minutes > 0 { return "\(minutes)m" }
+        return "\(seconds)s"
     }
 }
 
@@ -202,108 +243,54 @@ struct SplitAmount: View {
     }
 }
 
-/// Four equal actions.
-///
-/// Filled as a primary, not outlined: these are the app's headline actions,
-/// the first thing on the first screen, and there is nothing above them to
-/// rank against. Making them the quieter of the two ranks would say the main
-/// thing is somewhere else.
+/// Hero Claim/Verify CTA (shown when free ANML is ready or verification is needed)
+/// above two calm Cash App-style secondary pills (Receive & Send).
 struct HomeActions: View {
     @Environment(\.earth) private var theme
     @Environment(AppModel.self) private var model
     @Environment(TxController.self) private var tx
 
-    @Binding var panel: WalletScreen.Panel
-
     let onReceive: () -> Void
     let onSend: () -> Void
     let onRegister: () -> Void
 
-    /// Recomputed once a second only while a claim is actually pending, so the
-    /// label counts down without the row ticking the rest of the time.
-    @State private var now = Date()
+    private var notRegistered: Bool { !model.isRegistered }
+    private var showHero: Bool { model.has(.privacy) && (notRegistered || model.canClaimAnml) }
+
+    private var heroLabel: String {
+        if notRegistered { return "Verify to claim ANML" }
+        if let days = model.claimOutlook?.days, days > 0 { return "Claim \(days) ANML" }
+        return "Claim ANML"
+    }
 
     var body: some View {
         VStack(spacing: 10) {
-            HStack(spacing: 10) {
+            if showHero {
+                ActionPillButton(
+                    label: heroLabel,
+                    image: EarthAsset.anml,
+                    style: .brandGreen,
+                    height: 54,
+                    action: notRegistered ? onRegister : { requestAnmlClaim(model, tx) }
+                )
+            }
+            HStack(spacing: 12) {
                 ActionPillButton(
                     label: "Receive",
-                    symbol: "arrow.down",
                     style: .neutral,
+                    height: 50,
                     action: onReceive
                 )
                 ActionPillButton(
                     label: "Send",
-                    symbol: "arrow.up",
-                    style: .primaryDark,
+                    style: .neutral,
+                    height: 50,
                     action: onSend
                 )
             }
-            HStack(spacing: 10) {
-                ActionPillButton(
-                    label: claimLabel,
-                    image: EarthAsset.anml,
-                    style: .brandGreen,
-                    enabled: model.has(.privacy) && (notRegistered || model.canClaimAnml),
-                    action: notRegistered ? onRegister : claim
-                )
-                ActionPillButton(
-                    label: panel == .activity ? "Portfolio" : "Activity",
-                    symbol: panel == .activity ? "chart.pie" : "list.bullet",
-                    style: .neutral
-                ) {
-                    panel = panel == .activity ? .portfolio : .activity
-                }
-            }
         }
-        .task(id: model.claimOpensAt) {
-            // Ticks only while something is counting down.
-            now = Date()
-            var republished = false
-            while !Task.isCancelled, !notRegistered, !model.canClaimAnml {
-                try? await Task.sleep(for: .seconds(1))
-                now = Date()
-                // The claim opens at a time, not on a read: recomputed when
-                // that time comes, so Claim enables without a pull.
-                if !republished, let opens = model.claimOpensAt, opens > 0, opens <= Int64(now.timeIntervalSince1970) {
-                    republished = true
-                    model.publishPrivacy()
-                }
-            }
-            // Open: the label's day count is the one a claim now takes.
-            if !Task.isCancelled, model.canClaimAnml { await model.refreshClaimOutlook() }
-        }
+        .animation(.easeOut(duration: 0.2), value: showHero)
     }
-
-    private var notRegistered: Bool { !model.isRegistered }
-
-    /// Three states, and the button is a different action in the first.
-    ///
-    /// An unregistered wallet has nothing to claim, so the slot offers the
-    /// thing that would give it something instead of a disabled button
-    /// explaining why it cannot be pressed.
-    private var claimLabel: String {
-        if !model.has(.privacy) { return Figures.loading }
-        if notRegistered { return "Verify" }
-        // Days saved up: the button says how many ANML it collects.
-        if model.canClaimAnml, let d = model.claimOutlook?.days, d > 1 { return "Claim \(d)" }
-        if model.canClaimAnml { return "Claim" }
-        let opens = model.claimOpensAt ?? Personhood.nextClaimOpensAt()
-        let seconds = opens - Int64(now.timeIntervalSince1970)
-        return countdown(max(0, seconds))
-    }
-
-    /// "5h 12m", or "48s" in the last minute. Minutes are dropped past an hour
-    /// and seconds past a minute: at that distance the extra unit is noise.
-    private func countdown(_ seconds: Int64) -> String {
-        let hours = seconds / 3600
-        let minutes = (seconds % 3600) / 60
-        if hours > 0 { return "\(hours)h \(minutes)m" }
-        if minutes > 0 { return "\(minutes)m" }
-        return "\(seconds)s"
-    }
-
-    private func claim() { requestAnmlClaim(model, tx) }
 }
 
 @MainActor private var claimRequestPending = false
@@ -331,18 +318,13 @@ func requestAnmlClaim(_ model: AppModel, _ tx: TxController) {
     }
 }
 
-/// One action card: icon over label, on brand.
-///
-/// The proportion is fixed rather than left to the content. With four labels
-/// of different lengths, letting height follow content makes one card a few
-/// points taller than its neighbours, which reads as a mistake.
-/// Cash App-style full-capsule action pill: zero borders, bold label, crisp fill.
+/// Cash App-style full-capsule action pill: zero borders, clean typography, crisp fill.
 struct ActionPillButton: View {
     @Environment(\.earth) private var theme
     let label: String
-    var symbol: String?
-    var image: Image?
+    var image: Image? = nil
     var style: Style = .neutral
+    var height: CGFloat = 50
     var enabled = true
     let action: () -> Void
 
@@ -350,22 +332,18 @@ struct ActionPillButton: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 7) {
+            HStack(spacing: 8) {
                 if let image {
                     image.resizable().scaledToFit()
-                        .frame(width: 20, height: 20)
-                } else if let symbol {
-                    Image(systemName: symbol)
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(ink)
+                        .frame(width: 22, height: 22)
                 }
                 FigureText(label)
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(ink)
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity)
-            .frame(height: 50)
+            .frame(height: height)
             .background(fill, in: .capsule)
             .contentShape(.capsule)
         }
@@ -392,12 +370,12 @@ struct ActionPillButton: View {
     }
 }
 
-/// The list under the action cards: what has happened, or what is held.
+/// The list under the action pills: Activity or Portfolio, switched inline.
 struct HomePanel: View {
     @Environment(\.earth) private var theme
     @Environment(AppModel.self) private var model
 
-    let panel: WalletScreen.Panel
+    @Binding var panel: WalletScreen.Panel
     /// A coin row was tapped: its denom.
     let onCoin: (String) -> Void
     /// The activity row whose detail sheet is open.
@@ -406,14 +384,14 @@ struct HomePanel: View {
     var body: some View {
         ScrollView {
             LazyVStack(spacing: 0) {
-                HStack {
-                    Text(panel == .activity ? "Activity" : "Portfolio")
-                        .font(EarthType.body).fontWeight(.semibold)
-                        .foregroundStyle(theme.colors.textPrimary)
+                HStack(spacing: 22) {
+                    panelTab("Activity", .activity)
+                    panelTab("Portfolio", .portfolio)
                     Spacer()
                 }
                 .padding(.horizontal, 24)
-                .padding(.vertical, 8)
+                .padding(.top, 4)
+                .padding(.bottom, 10)
 
                 if panel == .portfolio {
                     portfolio
@@ -431,6 +409,24 @@ struct HomePanel: View {
         .refreshable { await model.refresh() }
         .scrollContentBackground(.hidden)
         .sheet(item: $opened) { ActivityDetailSheet(entry: $0).earthThemed() }
+    }
+
+    private func panelTab(_ title: String, _ target: WalletScreen.Panel) -> some View {
+        let active = panel == target
+        return Button {
+            panel = target
+        } label: {
+            VStack(spacing: 6) {
+                Text(title)
+                    .font(.system(size: 16, weight: active ? .bold : .semibold))
+                    .foregroundStyle(active ? theme.colors.textPrimary : theme.colors.textDisabled)
+                Capsule()
+                    .fill(active ? theme.colors.textPrimary : Color.clear)
+                    .frame(width: 24, height: 2.5)
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
     }
 
     /// Every coin, each with its private and public amount (a tap opens its
