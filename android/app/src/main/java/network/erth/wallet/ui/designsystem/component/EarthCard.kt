@@ -1,10 +1,3 @@
-/*
- * Vendored from Zodl (https://github.com/zodl-inc/zodl-android)
- * Copyright (c) 2024 Electric Coin Company. Licensed under the MIT License.
- *
- * Adapted for Earth: elevated pure-white cards with crisp hairline borders
- * sitting cleanly over the warm porcelain screen canvas.
- */
 package network.erth.wallet.ui.designsystem.component
 
 import androidx.compose.foundation.BorderStroke
@@ -23,6 +16,10 @@ import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.unit.dp
 import network.erth.wallet.ui.designsystem.theme.colors.EarthColors
 
+/**
+ * Borderless tonal surface card: soft gray fill directly on the clean white
+ * canvas, zero 1px border clutter.
+ */
 @Composable
 fun EarthCard(
     modifier: Modifier = Modifier,
@@ -30,21 +27,18 @@ fun EarthCard(
     colors: CardColors =
         CardDefaults.cardColors(
             containerColor = EarthColors.Surfaces.bgSecondary,
-            contentColor = EarthColors.Text.textTertiary
+            contentColor = EarthColors.Text.textTertiary,
         ),
     contentPadding: PaddingValues = PaddingValues(20.dp),
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val resolvedBorder = if (borderColor.isSpecified) borderColor else EarthColors.Surfaces.strokePrimary
     Card(
         modifier = modifier,
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(20.dp),
         colors = colors,
-        border = BorderStroke(1.dp, resolvedBorder),
+        border = if (borderColor.isSpecified) BorderStroke(1.dp, borderColor) else null,
     ) {
-        Column(
-            Modifier.padding(contentPadding)
-        ) {
+        Column(Modifier.padding(contentPadding)) {
             content()
         }
     }

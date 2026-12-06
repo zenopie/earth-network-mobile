@@ -203,8 +203,7 @@ struct EarthListRow: View {
     }
 }
 
-/// A grouped block. One radius, one stroke, one background — the three things
-/// every list of figures in this app sits on.
+/// A borderless tonal block: soft fill, generous corners, zero stroke clutter.
 struct EarthCard<Content: View>: View {
     @Environment(\.earth) private var theme
     var padding: CGFloat?
@@ -214,16 +213,11 @@ struct EarthCard<Content: View>: View {
         VStack(alignment: .leading, spacing: theme.space.x8) { content }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(padding ?? theme.space.x16)
-            .background(theme.colors.bgPrimary, in: .rect(cornerRadius: theme.space.radiusLg))
-            .overlay {
-                RoundedRectangle(cornerRadius: theme.space.radiusLg)
-                    .strokeBorder(theme.colors.strokePrimary, lineWidth: theme.space.stroke)
-            }
+            .background(theme.colors.bgSecondary, in: .rect(cornerRadius: theme.space.radiusLg))
     }
 }
 
-/// The primary action. Never under the minimum touch target, and it takes the
-/// full width because on every screen here there is one thing to do next.
+/// Full-capsule Cash App-style action pill: zero borders, bold label, tactile press.
 struct EarthButton: View {
     @Environment(\.earth) private var theme
     @Environment(\.isEnabled) private var isEnabled
@@ -238,17 +232,12 @@ struct EarthButton: View {
         Button(action: action) {
             HStack(spacing: theme.space.x8) {
                 if busy { ProgressView().controlSize(.small).tint(foreground) }
-                Text(title).font(EarthType.label)
+                Text(title).font(.system(size: 16, weight: .semibold))
             }
             .frame(maxWidth: .infinity, minHeight: theme.space.buttonHeight)
             .foregroundStyle(foreground)
-            .background(background, in: .rect(cornerRadius: theme.space.radiusMd))
-            .overlay {
-                if role == .secondary && isEnabled && !busy {
-                    RoundedRectangle(cornerRadius: theme.space.radiusMd)
-                        .strokeBorder(theme.colors.accentBorder, lineWidth: 1)
-                }
-            }
+            .background(background, in: .capsule)
+            .contentShape(.capsule)
         }
         .buttonStyle(EarthPressStyle())
         .disabled(busy || !isEnabled)
@@ -323,9 +312,6 @@ struct EarthGlyph: View {
             .foregroundStyle(theme.colors.accentInk)
             .frame(width: size, height: size)
             .background(theme.colors.accentTint, in: .circle)
-            .overlay {
-                Circle().strokeBorder(theme.colors.accentBorder, lineWidth: 1)
-            }
     }
 }
 
@@ -368,12 +354,12 @@ struct EarthEmpty: View {
     }
 }
 
-/// A screen background. Secondary rather than primary, so cards read as raised.
+/// Pure clean screen background (white in light mode, true black in dark mode).
 struct EarthBackground: ViewModifier {
     @Environment(\.earth) private var theme
 
     func body(content: Content) -> some View {
-        content.background(theme.colors.bgSecondary.ignoresSafeArea())
+        content.background(theme.colors.bgPrimary.ignoresSafeArea())
     }
 }
 

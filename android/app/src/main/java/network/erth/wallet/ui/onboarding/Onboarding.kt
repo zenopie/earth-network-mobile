@@ -262,25 +262,11 @@ private fun FirstWalletChoice(
     ) {
         Spacer(Modifier.weight(1f))
 
-        Box(contentAlignment = Alignment.Center) {
-            Canvas(Modifier.size(164.dp)) {
-                drawCircle(color = Color(0x1800822D), style = Stroke(width = 1.dp.toPx()))
-                drawCircle(color = Color(0x100B1610), radius = size.minDimension * 0.37f, style = Stroke(width = 1.dp.toPx()))
-            }
-            Box(
-                Modifier
-                    .size(96.dp)
-                    .background(EarthAccent.surface, CircleShape)
-                    .border(1.dp, EarthColors.Surfaces.strokePrimary, CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                Image(
-                    modifier = Modifier.size(64.dp),
-                    painter = painterResource(R.drawable.logo),
-                    contentDescription = null,
-                )
-            }
-        }
+        Image(
+            modifier = Modifier.size(72.dp),
+            painter = painterResource(R.drawable.logo),
+            contentDescription = null,
+        )
         Spacer(Modifier.height(dimens.space24))
         Text(
             text = "Earth Wallet",

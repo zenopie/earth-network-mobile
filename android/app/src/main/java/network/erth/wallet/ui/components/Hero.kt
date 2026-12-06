@@ -90,12 +90,7 @@ fun HeroIcon(icon: Int, size: Dp = 64.dp, muted: Boolean = false) {
     Box(
         Modifier
             .size(size)
-            .background(if (muted) EarthColors.Surfaces.bgTertiary else EarthAccent.tint, CircleShape)
-            .border(
-                1.dp,
-                if (muted) EarthColors.Surfaces.strokePrimary else EarthAccent.tintBorder,
-                CircleShape,
-            ),
+            .background(if (muted) EarthColors.Surfaces.bgSecondary else EarthAccent.tint, CircleShape),
         contentAlignment = Alignment.Center,
     ) {
         Image(
@@ -111,8 +106,7 @@ fun HeroInitial(name: String, size: Dp = 64.dp) {
     Box(
         Modifier
             .size(size)
-            .background(EarthAccent.tint, CircleShape)
-            .border(1.dp, EarthAccent.tintBorder, CircleShape),
+            .background(EarthAccent.tint, CircleShape),
         contentAlignment = Alignment.Center,
     ) {
         Text(

@@ -58,25 +58,25 @@ struct EarthColors {
 
     static let light = EarthColors(
         bgPrimary: Palette.Base.bone,
-        bgSecondary: Palette.Base.concrete,
-        bgTertiary: Palette.Gray.g100,
+        bgSecondary: Palette.Gray.g100,
+        bgTertiary: Palette.Gray.g200,
         strokePrimary: Palette.Gray.g200,
         strokeSecondary: Palette.Gray.g100,
         textPrimary: Palette.Base.obsidian,
         textSecondary: Palette.Gray.g800,
-        textTertiary: Palette.Gray.g700,
+        textTertiary: Palette.Gray.g600,
         textDisabled: Palette.Gray.g400,
         textError: Palette.Error.e600,
         accentTint: Palette.Brand.b50,
-        accentInk: Palette.Brand.b500,
-        accentLive: Palette.Brand.b300,
-        accentBorder: Palette.Brand.b500.opacity(0.22),
+        accentInk: Palette.Brand.b600,
+        accentLive: Palette.Brand.b500,
+        accentBorder: Color.clear,
         brandButtonBg: Palette.Brand.b500,
         brandButtonFg: Palette.Base.bone,
-        secondaryButtonBg: Palette.Brand.b50,
-        secondaryButtonFg: Palette.Brand.b600,
+        secondaryButtonBg: Palette.Gray.g100,
+        secondaryButtonFg: Palette.Base.obsidian,
         buttonDisabledBg: Palette.Gray.g100,
-        buttonDisabledFg: Palette.Gray.g500,
+        buttonDisabledFg: Palette.Gray.g400,
         warnTint: Palette.Warning.w50,
         warnInk: Palette.Warning.w700,
         errorTint: Palette.Error.e50,
@@ -84,25 +84,25 @@ struct EarthColors {
     )
 
     static let dark = EarthColors(
-        bgPrimary: Palette.SharkShade.dp06,
-        bgSecondary: Palette.Base.obsidian,
-        bgTertiary: Palette.Shark.s800,
-        strokePrimary: Palette.Shark.s700,
-        strokeSecondary: Palette.Shark.s800,
+        bgPrimary: Palette.Base.obsidian,
+        bgSecondary: Palette.SharkShade.dp06,
+        bgTertiary: Palette.SharkShade.dp12,
+        strokePrimary: Palette.Shark.s800,
+        strokeSecondary: Palette.Shark.s900,
         textPrimary: Palette.Shark.s50,
         textSecondary: Palette.Shark.s200,
         textTertiary: Palette.Shark.s300,
         textDisabled: Palette.Shark.s600,
         textError: Palette.Error.e300,
-        accentTint: Palette.SharkShade.dp12,
-        accentInk: Palette.Brand.b300,
-        accentLive: Palette.Brand.b300,
-        accentBorder: Palette.Brand.b300.opacity(0.25),
+        accentTint: Palette.Brand.b500.opacity(0.16),
+        accentInk: Palette.Brand.b500,
+        accentLive: Palette.Brand.b500,
+        accentBorder: Color.clear,
         brandButtonBg: Palette.Brand.b500,
-        brandButtonFg: Palette.Base.bone,
+        brandButtonFg: Palette.Base.obsidian,
         secondaryButtonBg: Palette.SharkShade.dp12,
-        secondaryButtonFg: Palette.Brand.b300,
-        buttonDisabledBg: Palette.Shark.s800,
+        secondaryButtonFg: Palette.Shark.s50,
+        buttonDisabledBg: Palette.SharkShade.dp06,
         buttonDisabledFg: Palette.Shark.s600,
         warnTint: Palette.Shark.s800,
         warnInk: Palette.Warning.w300,
@@ -125,9 +125,9 @@ struct EarthSpace {
     let x48: CGFloat = 48
     /// Screen gutter. Everything full-bleed stops here.
     let gutter: CGFloat = 20
-    let radiusSm: CGFloat = 10
-    let radiusMd: CGFloat = 14
-    let radiusLg: CGFloat = 18
+    let radiusSm: CGFloat = 12
+    let radiusMd: CGFloat = 16
+    let radiusLg: CGFloat = 20
     let radiusSheet: CGFloat = 28
     let buttonHeight: CGFloat = 52
     let stroke: CGFloat = 1
@@ -140,12 +140,12 @@ struct EarthSpace {
 /// The balance being enormous *and* unbolded is most of what makes the Android
 /// wallet feel calm, and a semibold 44 reads as a different product.
 enum EarthType {
-    /// The balance, and nothing else. 56/68 regular.
-    static let display = Font.system(size: 56, weight: .regular).monospacedDigit()
-    /// Screen headings outside the app shell — setup, unlock. 28/40.
-    static let headline = Font.system(size: 28, weight: .regular)
-    /// The balance. 48/60 — set semibold at the call site.
-    static let header2 = Font.system(size: 48).monospacedDigit()
+    /// The balance, and nothing else. 56/68 bold.
+    static let display = Font.system(size: 54, weight: .bold).monospacedDigit()
+    /// Screen headings outside the app shell — setup, unlock. 28/40 bold.
+    static let headline = Font.system(size: 28, weight: .bold)
+    /// The balance. 52pt bold, tight tracking.
+    static let header2 = Font.system(size: 52, weight: .bold).monospacedDigit()
     /// An amount being typed. 32, monospaced digits.
     ///
     /// Not `header2`: that is the balance widget, which owns a whole row and is

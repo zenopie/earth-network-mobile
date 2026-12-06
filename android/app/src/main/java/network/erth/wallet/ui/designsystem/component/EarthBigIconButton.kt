@@ -1,32 +1,20 @@
-/*
- * Vendored from Zodl (https://github.com/zodl-inc/zodl-android)
- * Copyright (c) 2024 Electric Coin Company. Licensed under the MIT License.
- *
- * Adapted for Earth: tactile porcelain squircle tiles with Sprout-tinted
- * circular icon medallions, plus an optional hero Earth Sprout accent fill for
- * signature actions (Claim ANML / Verify).
- */
 package network.erth.wallet.ui.designsystem.component
 
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -45,6 +33,9 @@ import network.erth.wallet.ui.designsystem.util.StringResource
 import network.erth.wallet.ui.designsystem.util.getValue
 import network.erth.wallet.ui.theme.EarthAccent
 
+/**
+ * Cash App-style full-capsule action pill: zero borders, bold label, crisp fill.
+ */
 @Suppress("MagicNumber")
 @Composable
 fun EarthBigIconButton(
@@ -54,71 +45,49 @@ fun EarthBigIconButton(
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (isPressed) 0.96f else 1f,
-        animationSpec = spring(stiffness = 600f),
-        label = "actionScale",
+        targetValue = if (isPressed) 0.97f else 1f,
+        animationSpec = spring(stiffness = 650f),
+        label = "pillScale",
     )
 
     val containerColor = when {
-        !state.isEnabled -> EarthColors.Surfaces.bgTertiary
-        state.accent -> EarthAccent.ink
-        else -> EarthAccent.surface
+        !state.isEnabled -> EarthColors.Surfaces.bgSecondary
+        state.accent -> EarthAccent.green
+        state.dark -> EarthColors.Text.textPrimary
+        else -> EarthColors.Surfaces.bgSecondary
     }
-    val borderColor = when {
-        !state.isEnabled -> EarthColors.Surfaces.strokeSecondary
-        state.accent -> Color(0x28FFFFFF)
-        else -> EarthColors.Surfaces.strokePrimary
-    }
-    val labelColor = when {
-        !state.isEnabled -> EarthColors.Text.textSupport
+    val contentColor = when {
+        !state.isEnabled -> EarthColors.Text.textDisabled
         state.accent -> Color.White
+        state.dark -> EarthColors.Surfaces.bgPrimary
         else -> EarthColors.Text.textPrimary
-    }
-    val wellColor = when {
-        !state.isEnabled -> Color(0x0D0B1610)
-        state.accent -> Color(0x24FFFFFF)
-        else -> EarthAccent.tint
-    }
-    val glyphColor = when {
-        !state.isEnabled -> EarthColors.Text.textSupport
-        state.accent -> Color.White
-        else -> EarthAccent.ink
     }
 
     Surface(
-        modifier = modifier.scale(scale),
+        modifier = modifier.height(50.dp).scale(scale),
         onClick = state.onClick,
         enabled = state.isEnabled,
         color = containerColor,
-        shape = RoundedCornerShape(20.dp),
-        border = BorderStroke(1.dp, borderColor),
-        shadowElevation = if (state.isEnabled && !isPressed) 1.dp else 0.dp,
+        shape = RoundedCornerShape(999.dp),
         interactionSource = interactionSource,
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .background(wellColor, CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                Image(
-                    modifier = Modifier.size(if (state.tint) 19.dp else 23.dp),
-                    painter = painterResource(state.icon),
-                    colorFilter = if (state.tint) ColorFilter.tint(glyphColor) else null,
-                    contentDescription = state.text.getValue(),
-                )
-            }
-            Spacer(Modifier.height(6.dp))
+            Image(
+                modifier = Modifier.size(if (state.tint) 18.dp else 20.dp),
+                painter = painterResource(state.icon),
+                colorFilter = if (state.tint) ColorFilter.tint(contentColor) else null,
+                contentDescription = state.text.getValue(),
+            )
+            Spacer(Modifier.width(7.dp))
             network.erth.wallet.ui.components.FigureText(
                 text = state.text.getValue(),
-                style = EarthTypography.textXs,
-                fontWeight = if (state.accent && state.isEnabled) FontWeight.SemiBold else FontWeight.Medium,
-                color = labelColor,
+                style = EarthTypography.textSm,
+                fontWeight = FontWeight.SemiBold,
+                color = contentColor,
                 maxLines = 1,
                 overflow = TextOverflow.Clip,
             )
@@ -130,10 +99,8 @@ data class BigIconButtonState(
     val text: StringResource,
     @param:DrawableRes val icon: Int,
     val onClick: () -> Unit,
-    /** Earth addition: theirs are always live; Earth has actions that wait. */
     val isEnabled: Boolean = true,
-    /** Whether to tint the glyph (false for full-colour coin art like ANML). */
     val tint: Boolean = true,
-    /** Highlighted Earth Sprout hero fill for the single headline action (Claim / Verify). */
     val accent: Boolean = false,
+    val dark: Boolean = false,
 )

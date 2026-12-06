@@ -2,7 +2,6 @@ package network.erth.wallet.ui.navigation
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,7 +16,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -26,7 +24,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -57,30 +54,22 @@ fun EarthMainTopBar(
             Row(
                 modifier = Modifier
                     .defaultMinSize(40.dp, 40.dp)
-                    .padding(start = 16.dp),
+                    .padding(start = 20.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (showsBalances) {
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .background(EarthAccent.surface, CircleShape)
-                            .border(1.dp, EarthColors.Surfaces.strokePrimary, CircleShape),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Image(
-                            modifier = Modifier.size(22.dp),
-                            painter = painterResource(R.drawable.logo),
-                            contentDescription = null,
-                        )
-                    }
+                    Image(
+                        modifier = Modifier.size(28.dp),
+                        painter = painterResource(R.drawable.logo),
+                        contentDescription = null,
+                    )
                     Spacer(Modifier.width(10.dp))
                 }
                 Column {
                     Text(
                         text = walletName,
-                        style = EarthTypography.textLg,
-                        fontWeight = FontWeight.SemiBold,
+                        style = EarthTypography.header6,
+                        fontWeight = FontWeight.Bold,
                         color = EarthColors.Text.textPrimary,
                     )
                     if (syncedHeight != null && syncedHeight > 0) SyncStatus(syncedHeight, tipHeight)
@@ -89,54 +78,44 @@ fun EarthMainTopBar(
         },
         hamburgerMenuActions = {
             if (tabAction != null) {
-                TopBarPillButton(
-                    icon = tabAction.icon,
-                    label = tabAction.label,
-                    onClick = tabAction.onClick,
+                EarthIconButton(
+                    state = IconButtonState(
+                        icon = tabAction.icon,
+                        contentDescription = stringRes(tabAction.label),
+                        onClick = tabAction.onClick,
+                    ),
+                    modifier = Modifier.size(40.dp),
                 )
-                Spacer(Modifier.width(6.dp))
+                Spacer(Modifier.width(4.dp))
             }
             if (showsBalances) {
-                TopBarPillButton(
-                    icon = if (balancesVisible) {
-                        R.drawable.ic_app_bar_balances_show
-                    } else {
-                        R.drawable.ic_app_bar_balances_hide
-                    },
-                    label = if (balancesVisible) "Hide balances" else "Show balances",
-                    onClick = onToggleBalances,
+                EarthIconButton(
+                    state = IconButtonState(
+                        icon = if (balancesVisible) {
+                            R.drawable.ic_app_bar_balances_show
+                        } else {
+                            R.drawable.ic_app_bar_balances_hide
+                        },
+                        contentDescription = stringRes(
+                            if (balancesVisible) "Hide balances" else "Show balances",
+                        ),
+                        onClick = onToggleBalances,
+                    ),
+                    modifier = Modifier.size(40.dp),
                 )
-                Spacer(Modifier.width(6.dp))
+                Spacer(Modifier.width(4.dp))
             }
-            TopBarPillButton(
-                icon = R.drawable.ic_app_bar_settings,
-                label = "Settings",
-                onClick = onSettings,
+            EarthIconButton(
+                state = IconButtonState(
+                    icon = R.drawable.ic_app_bar_settings,
+                    contentDescription = stringRes("Settings"),
+                    onClick = onSettings,
+                ),
+                modifier = Modifier.size(40.dp),
             )
             Spacer(Modifier.width(16.dp))
         },
     )
-}
-
-@Composable
-private fun TopBarPillButton(icon: Int, label: String, onClick: () -> Unit) {
-    Box(
-        modifier = Modifier
-            .size(38.dp)
-            .clip(CircleShape)
-            .background(EarthAccent.surface)
-            .border(1.dp, EarthColors.Surfaces.strokePrimary, CircleShape),
-        contentAlignment = Alignment.Center,
-    ) {
-        EarthIconButton(
-            state = IconButtonState(
-                icon = icon,
-                contentDescription = stringRes(label),
-                onClick = onClick,
-            ),
-            modifier = Modifier.size(38.dp),
-        )
-    }
 }
 
 @Composable
@@ -160,7 +139,6 @@ private fun SyncStatus(synced: Long, tip: Long?) {
     val caughtUp = tip == null || tip <= synced + 3
     Row(
         Modifier
-            .clip(RoundedCornerShape(999.dp))
             .clickable { detailed = !detailed }
             .padding(vertical = 1.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -176,7 +154,7 @@ private fun SyncStatus(synced: Long, tip: Long?) {
         Spacer(Modifier.width(5.dp))
         Text(
             text = when {
-                !detailed -> if (caughtUp) "Synced · Shielded" else "Syncing…"
+                !detailed -> if (caughtUp) "Synced" else "Syncing…"
                 tip != null -> "Synced %,d / %,d".format(synced, tip)
                 else -> "Synced #%,d".format(synced)
             },

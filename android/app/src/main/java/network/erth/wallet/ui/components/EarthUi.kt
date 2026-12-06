@@ -178,8 +178,7 @@ fun EarthSegmented(
         modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(999.dp))
-            .background(EarthColors.Surfaces.bgTertiary)
-            .border(dimens.strokeWidth, EarthColors.Surfaces.strokePrimary, RoundedCornerShape(999.dp))
+            .background(EarthColors.Surfaces.bgSecondary)
             .padding(dimens.space4),
         horizontalArrangement = Arrangement.spacedBy(dimens.space4),
     ) {
@@ -189,16 +188,9 @@ fun EarthSegmented(
                 Modifier
                     .weight(1f)
                     .clip(RoundedCornerShape(999.dp))
-                    .background(if (selected) EarthAccent.surface else Color.Transparent)
-                    .then(
-                        if (selected) {
-                            Modifier.border(dimens.strokeWidth, EarthColors.Surfaces.strokePrimary, RoundedCornerShape(999.dp))
-                        } else {
-                            Modifier
-                        },
-                    )
+                    .background(if (selected) EarthColors.Surfaces.bgPrimary else Color.Transparent)
                     .clickable { onSelect(index) }
-                    .padding(vertical = 9.dp),
+                    .padding(vertical = 10.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(

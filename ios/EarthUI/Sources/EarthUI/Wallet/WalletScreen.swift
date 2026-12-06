@@ -34,19 +34,19 @@ struct WalletScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Spacer().frame(height: 10)
+            Spacer().frame(height: 22)
             BalanceWidget()
             if let notice = model.nodeNotice {
                 ReminderBanner(text: notice) { networkOpen = true }
                     .padding(.horizontal, 20)
-                    .padding(.top, 8)
+                    .padding(.top, 12)
             }
             ForEach(Array(model.reminders.filter { $0 != .anmlReady }.enumerated()), id: \.offset) { _, r in
                 ReminderBanner(text: Reminders.text(r, now: Int64(Date().timeIntervalSince1970))) { open(r) }
                     .padding(.horizontal, 20)
-                    .padding(.top, 6)
+                    .padding(.top, 8)
             }
-            Spacer().frame(height: 14)
+            Spacer().frame(height: 26)
             HomeActions(
                 panel: $panel,
                 onReceive: { receiving = true },
@@ -54,11 +54,11 @@ struct WalletScreen: View {
                 onRegister: { registering = true }
             )
             .padding(.horizontal, 20)
-            Spacer().frame(height: 16)
+            Spacer().frame(height: 20)
             HomePanel(panel: panel) { coin = CoinPick(denom: $0) }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(theme.colors.bgSecondary)
+        .background(theme.colors.bgPrimary)
         #if targetEnvironment(simulator)
         // `-demoCoin uerth` opens a coin's sheet, as `-demoSheet` opens one from Settings.
         .task { if let d = UserDefaults.standard.string(forKey: "demoCoin") { coin = CoinPick(denom: d) } }
@@ -106,29 +106,6 @@ struct BalanceWidget: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                EarthLabel("Total balance")
-                Spacer()
-                if model.isRegistered {
-                    HStack(spacing: 5) {
-                        Circle()
-                            .fill(theme.colors.accentInk)
-                            .frame(width: 6, height: 6)
-                        Text("Verified Human")
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundStyle(theme.colors.accentInk)
-                    }
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 3.5)
-                    .background(theme.colors.accentTint, in: .capsule)
-                    .overlay {
-                        Capsule().strokeBorder(theme.colors.accentBorder, lineWidth: 1)
-                    }
-                }
-            }
-
-            Spacer().frame(height: 12)
-
             HStack(alignment: .center, spacing: 8) {
                 EarthAsset.erthLogo?
                     .resizable().scaledToFit()
@@ -137,28 +114,23 @@ struct BalanceWidget: View {
                     SplitAmount(amount: Figures.when(balancesLoaded, Figures.plain(model.balance(.erth) + BigInt(model.shieldedErth))))
                 } else {
                     Text("-----")
-                        .font(EarthType.header2).fontWeight(.semibold)
+                        .font(EarthType.header2)
+                        .tracking(-1.2)
                         .foregroundStyle(theme.colors.textPrimary)
                 }
             }
 
-            Spacer().frame(height: 12)
+            Spacer().frame(height: 8)
 
-            HStack(alignment: .center, spacing: 6) {
+            HStack(alignment: .center, spacing: 5) {
                 EarthAsset.anml?
                     .resizable().scaledToFit()
                     .frame(width: 16, height: 16)
                 FigureText(model.balancesVisible
-                     ? "\(Figures.when(balancesLoaded, Figures.plain(model.balance(.anml) + BigInt(model.shielded["uanml"] ?? 0)))) ANML shielded"
+                     ? "\(Figures.when(balancesLoaded, Figures.plain(model.balance(.anml) + BigInt(model.shielded["uanml"] ?? 0)))) ANML"
                      : "---")
-                    .font(EarthType.bodySmall).fontWeight(.medium)
-                    .foregroundStyle(theme.colors.textSecondary)
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 5)
-            .background(theme.colors.bgSecondary, in: .capsule)
-            .overlay {
-                Capsule().strokeBorder(theme.colors.strokePrimary, lineWidth: 1)
+                    .font(.system(size: 15, weight: .medium).monospacedDigit())
+                    .foregroundStyle(theme.colors.textTertiary)
             }
 
             if let notice = model.privacySyncError {
@@ -167,24 +139,9 @@ struct BalanceWidget: View {
                     .font(EarthType.bodySmall)
                     .foregroundStyle(theme.colors.textSecondary)
                     .multilineTextAlignment(.center)
+                    .padding(.horizontal, 24)
             }
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 20)
-        .frame(maxWidth: .infinity)
-        .background(
-            LinearGradient(
-                colors: [theme.colors.bgPrimary, theme.colors.bgPrimary.opacity(0.96)],
-                startPoint: .top,
-                endPoint: .bottom
-            ),
-            in: .rect(cornerRadius: 24)
-        )
-        .overlay {
-            RoundedRectangle(cornerRadius: 24)
-                .strokeBorder(theme.colors.strokePrimary, lineWidth: 1)
-        }
-        .padding(.horizontal, 20)
     }
 }
 
@@ -206,7 +163,7 @@ struct SyncStatus: View {
                 Circle()
                     .fill(behind ? theme.colors.warnInk : theme.colors.accentLive)
                     .frame(width: 7, height: 7)
-                FigureText(detailed ? numbers : (behind ? "Syncing…" : "Synced · Shielded"))
+                FigureText(detailed ? numbers : (behind ? "Syncing…" : "Synced"))
                     .font(EarthType.caption.monospacedDigit())
                     .foregroundStyle(theme.colors.textTertiary)
             }
@@ -232,13 +189,14 @@ struct SplitAmount: View {
         let parts = amount.split(separator: ".", maxSplits: 1)
         HStack(alignment: .top, spacing: 0) {
             FigureText(parts.first.map(String.init) ?? amount)
-                .font(EarthType.header2).fontWeight(.semibold)
+                .font(EarthType.header2)
+                .tracking(-1.4)
                 .foregroundStyle(theme.colors.textPrimary)
             if parts.count > 1 {
                 Text(".\(parts[1])")
-                    .font(EarthType.bodySmall).fontWeight(.semibold)
+                    .font(.system(size: 17, weight: .semibold).monospacedDigit())
                     .foregroundStyle(theme.colors.textTertiary)
-                    .padding(.top, 8)
+                    .padding(.top, 9)
             }
         }
     }
@@ -266,29 +224,37 @@ struct HomeActions: View {
     @State private var now = Date()
 
     var body: some View {
-        HStack(spacing: 9) {
-            BigIconButton(label: "Receive", symbol: "arrow.down", action: onReceive)
-            BigIconButton(label: "Send", symbol: "arrow.up", action: onSend)
-            // Not a second way to the Earn tab — that is one tap away in the
-            // bar already. This swaps the list below, and names what it will
-            // switch to rather than what is showing, so the card is always an
-            // action.
-            BigIconButton(
-                label: panel == .activity ? "Portfolio" : "Activity",
-                symbol: panel == .activity ? "chart.pie" : "list.bullet"
-            ) {
-                panel = panel == .activity ? .portfolio : .activity
+        VStack(spacing: 10) {
+            HStack(spacing: 10) {
+                ActionPillButton(
+                    label: "Receive",
+                    symbol: "arrow.down",
+                    style: .neutral,
+                    action: onReceive
+                )
+                ActionPillButton(
+                    label: "Send",
+                    symbol: "arrow.up",
+                    style: .primaryDark,
+                    action: onSend
+                )
             }
-            // The ANML coin in its own colour: this is the one action here
-            // about a specific token rather than about the balance, and the
-            // mark says which token faster than the word does.
-            BigIconButton(
-                label: claimLabel,
-                image: EarthAsset.anml,
-                enabled: model.has(.privacy) && (notRegistered || model.canClaimAnml),
-                accent: model.has(.privacy) && (notRegistered || model.canClaimAnml),
-                action: notRegistered ? onRegister : claim
-            )
+            HStack(spacing: 10) {
+                ActionPillButton(
+                    label: claimLabel,
+                    image: EarthAsset.anml,
+                    style: .brandGreen,
+                    enabled: model.has(.privacy) && (notRegistered || model.canClaimAnml),
+                    action: notRegistered ? onRegister : claim
+                )
+                ActionPillButton(
+                    label: panel == .activity ? "Portfolio" : "Activity",
+                    symbol: panel == .activity ? "chart.pie" : "list.bullet",
+                    style: .neutral
+                ) {
+                    panel = panel == .activity ? .portfolio : .activity
+                }
+            }
         }
         .task(id: model.claimOpensAt) {
             // Ticks only while something is counting down.
@@ -370,77 +336,59 @@ func requestAnmlClaim(_ model: AppModel, _ tx: TxController) {
 /// The proportion is fixed rather than left to the content. With four labels
 /// of different lengths, letting height follow content makes one card a few
 /// points taller than its neighbours, which reads as a mistake.
-struct BigIconButton: View {
+/// Cash App-style full-capsule action pill: zero borders, bold label, crisp fill.
+struct ActionPillButton: View {
     @Environment(\.earth) private var theme
     let label: String
     var symbol: String?
     var image: Image?
+    var style: Style = .neutral
     var enabled = true
-    var accent = false
     let action: () -> Void
 
-    private static let ratio: CGFloat = 104.0 / 100.0
+    enum Style { case neutral, primaryDark, brandGreen }
 
     var body: some View {
         Button(action: action) {
-            VStack(spacing: 6) {
-                Spacer(minLength: 0)
-                ZStack {
-                    Circle()
-                        .fill(wellFill)
-                        .frame(width: 36, height: 36)
-                    if let image {
-                        image.resizable().scaledToFit()
-                            .frame(width: 23, height: 23)
-                    } else if let symbol {
-                        Image(systemName: symbol)
-                            .font(.system(size: 17, weight: .semibold))
-                            .foregroundStyle(glyphInk)
-                    }
+            HStack(spacing: 7) {
+                if let image {
+                    image.resizable().scaledToFit()
+                        .frame(width: 20, height: 20)
+                } else if let symbol {
+                    Image(systemName: symbol)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(ink)
                 }
                 FigureText(label)
-                    .font(EarthType.caption)
-                    .fontWeight(accent && enabled ? .semibold : .medium)
-                    .foregroundStyle(labelInk)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(ink)
                     .lineLimit(1)
-                Spacer(minLength: 0)
             }
-            .padding(.horizontal, 4)
             .frame(maxWidth: .infinity)
-            .aspectRatio(Self.ratio, contentMode: .fit)
-            .background(cardFill, in: .rect(cornerRadius: 20))
-            .overlay {
-                RoundedRectangle(cornerRadius: 20)
-                    .strokeBorder(borderStroke, lineWidth: 1)
-            }
+            .frame(height: 50)
+            .background(fill, in: .capsule)
+            .contentShape(.capsule)
         }
         .buttonStyle(EarthPressStyle())
         .disabled(!enabled)
     }
 
-    private var cardFill: Color {
-        if !enabled { return theme.colors.buttonDisabledBg }
-        return accent ? theme.colors.brandButtonBg : theme.colors.bgPrimary
+    private var fill: Color {
+        guard enabled else { return theme.colors.buttonDisabledBg }
+        switch style {
+        case .neutral: return theme.colors.secondaryButtonBg
+        case .primaryDark: return theme.colors.textPrimary
+        case .brandGreen: return theme.colors.brandButtonBg
+        }
     }
 
-    private var borderStroke: Color {
-        if !enabled { return theme.colors.strokeSecondary }
-        return accent ? Color.white.opacity(0.18) : theme.colors.strokePrimary
-    }
-
-    private var wellFill: Color {
-        if !enabled { return theme.colors.textDisabled.opacity(0.14) }
-        return accent ? Color.white.opacity(0.18) : theme.colors.accentTint
-    }
-
-    private var glyphInk: Color {
-        if !enabled { return theme.colors.buttonDisabledFg }
-        return accent ? theme.colors.brandButtonFg : theme.colors.accentInk
-    }
-
-    private var labelInk: Color {
-        if !enabled { return theme.colors.buttonDisabledFg }
-        return accent ? theme.colors.brandButtonFg : theme.colors.textPrimary
+    private var ink: Color {
+        guard enabled else { return theme.colors.buttonDisabledFg }
+        switch style {
+        case .neutral: return theme.colors.secondaryButtonFg
+        case .primaryDark: return theme.colors.bgPrimary
+        case .brandGreen: return theme.colors.brandButtonFg
+        }
     }
 }
 
@@ -477,20 +425,11 @@ struct HomePanel: View {
                     ForEach(0 ..< 3, id: \.self) { _ in ActivityPlaceholder() }
                 }
             }
-            .padding(.top, 14)
+            .padding(.top, 4)
             .padding(.bottom, 24)
         }
         .refreshable { await model.refresh() }
         .scrollContentBackground(.hidden)
-        .background(
-            theme.colors.bgPrimary,
-            in: UnevenRoundedRectangle(topLeadingRadius: 28, topTrailingRadius: 28)
-        )
-        .overlay {
-            UnevenRoundedRectangle(topLeadingRadius: 28, topTrailingRadius: 28)
-                .strokeBorder(theme.colors.strokePrimary, lineWidth: 1)
-        }
-        .clipShape(UnevenRoundedRectangle(topLeadingRadius: 28, topTrailingRadius: 28))
         .sheet(item: $opened) { ActivityDetailSheet(entry: $0).earthThemed() }
     }
 

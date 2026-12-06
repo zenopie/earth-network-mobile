@@ -15,18 +15,18 @@ val LightEarthColorsInternal =
     EarthColorsInternal(
         Surfaces =
             Surfaces(
-                bgPrimary = Base.Concrete,
+                bgPrimary = Base.Bone,
                 bgAdjust = Base.Bone,
-                bgSecondary = Base.Bone,
-                bgTertiary = Gray.`100`,
-                bgQuaternary = Gray.`200`,
+                bgSecondary = Gray.`100`,
+                bgTertiary = Gray.`200`,
+                bgQuaternary = Gray.`300`,
                 strokePrimary = Gray.`200`,
                 strokeSecondary = Gray.`100`,
                 bgAlt = Base.Obsidian,
                 bgHide = Base.Obsidian,
                 brandBg = Base.Brand,
                 brandFg = Base.Bone,
-                divider = Gray.`200`
+                divider = Gray.`100`
             ),
         Text =
             Text(
@@ -74,14 +74,14 @@ val LightEarthColorsInternal =
                 // pale is unreadable.
                 Secondary =
                     BtnSecondary(
-                        btnSecondaryBg = Brand.`50`,
-                        btnSecondaryBgHover = Brand.`100`,
-                        btnSecondaryFg = Brand.`600`,
-                        btnSecondaryFgHover = Brand.`700`,
-                        btnSecondaryBorder = Color(0x3800822D),
-                        btnSecondaryBorderHover = Color(0x5500822D),
+                        btnSecondaryBg = Gray.`100`,
+                        btnSecondaryBgHover = Gray.`200`,
+                        btnSecondaryFg = Base.Obsidian,
+                        btnSecondaryFgHover = Base.Obsidian,
+                        btnSecondaryBorder = Color.Unspecified,
+                        btnSecondaryBorderHover = Color.Unspecified,
                         btnSecondaryBgDisabled = Gray.`100`,
-                        btnSecondaryFgDisabled = Gray.`500`
+                        btnSecondaryFgDisabled = Gray.`400`
                     ),
                 Tertiary =
                     BtnTertiary(

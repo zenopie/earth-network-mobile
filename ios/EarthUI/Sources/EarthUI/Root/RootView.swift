@@ -153,7 +153,7 @@ struct TabsView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             EarthTabBar(selection: Binding(get: { model.tab }, set: { model.tab = $0 }))
         }
-        .background(theme.colors.bgSecondary.ignoresSafeArea())
+        .background(theme.colors.bgPrimary.ignoresSafeArea())
         .task {
             model.tab = EarthNotifications.Router.shared.tab ?? Tab.initialSelection
             EarthNotifications.Router.shared.tab = nil
@@ -225,29 +225,20 @@ struct EarthTopBar: View {
     var body: some View {
         HStack(spacing: 0) {
             if showsBalances {
-                ZStack {
-                    Circle()
-                        .fill(theme.colors.bgPrimary)
-                        .frame(width: 34, height: 34)
-                        .overlay {
-                            Circle().strokeBorder(theme.colors.strokePrimary, lineWidth: 1)
-                        }
-                    EarthAsset.logo?
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 22, height: 22)
-                }
+                EarthAsset.logo?
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 28, height: 28)
                 Spacer().frame(width: 10)
             }
             VStack(alignment: .leading, spacing: 1) {
                 Text(title)
-                    .font(EarthType.textLg)
-                    .fontWeight(.semibold)
+                    .font(.system(size: 22, weight: .bold))
                     .foregroundStyle(theme.colors.textPrimary)
                 if showsBalances, model.syncedHeight > 0 { SyncStatus() }
             }
             Spacer()
-            HStack(spacing: 6) {
+            HStack(spacing: 4) {
                 if showsBalances {
                     topBarIcon(model.balancesVisible ? "eye" : "eye.slash", label: model.balancesVisible ? "Hide balances" : "Show balances") {
                         model.toggleBalances()
@@ -259,21 +250,18 @@ struct EarthTopBar: View {
                 topBarIcon("gearshape", label: "Settings", action: onSettings)
             }
         }
-        .padding(.horizontal, theme.space.x16)
+        .padding(.horizontal, theme.space.x20)
         .padding(.vertical, theme.space.x8)
-        .background(theme.colors.bgSecondary)
+        .background(theme.colors.bgPrimary)
     }
 
     private func topBarIcon(_ systemName: String, label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: systemName)
-                .font(.system(size: 16, weight: .medium))
+                .font(.system(size: 19, weight: .medium))
                 .foregroundStyle(theme.colors.textPrimary)
-                .frame(width: 38, height: 38)
-                .background(theme.colors.bgPrimary, in: .circle)
-                .overlay {
-                    Circle().strokeBorder(theme.colors.strokePrimary, lineWidth: 1)
-                }
+                .frame(width: 40, height: 40)
+                .contentShape(.rect)
         }
         .buttonStyle(EarthPressStyle())
         .accessibilityLabel(label)
@@ -295,36 +283,32 @@ struct EarthTabBar: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            EarthDivider()
+            Rectangle()
+                .fill(theme.colors.strokeSecondary)
+                .frame(height: 0.5)
             HStack(spacing: 0) {
                 ForEach(Tab.allCases, id: \.self) { tab in
                     let selected = tab == selection
                     Button {
-                        withAnimation(.easeOut(duration: 0.16)) { selection = tab }
+                        selection = tab
                     } label: {
-                        VStack(spacing: 3) {
-                            ZStack {
-                                Capsule()
-                                    .fill(selected ? theme.colors.accentTint : Color.clear)
-                                    .frame(width: 52, height: 30)
-                                Image(systemName: tab.icon)
-                                    .font(.system(size: 19, weight: selected ? .semibold : .regular))
-                            }
+                        VStack(spacing: 4) {
+                            Image(systemName: tab.icon)
+                                .font(.system(size: 21, weight: selected ? .bold : .regular))
+                                .frame(height: 24)
                             Text(tab.label)
-                                .font(EarthType.caption)
-                                .fontWeight(selected ? .semibold : .medium)
+                                .font(.system(size: 11, weight: selected ? .semibold : .medium))
                         }
-                        .foregroundStyle(selected ? theme.colors.accentInk : theme.colors.textTertiary)
+                        .foregroundStyle(selected ? theme.colors.textPrimary : theme.colors.textDisabled)
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, theme.space.x2)
+                        .padding(.vertical, 6)
                         .contentShape(.rect)
                     }
                     .buttonStyle(.plain)
                 }
             }
-            .padding(.horizontal, 8)
-            .padding(.top, theme.space.x8)
-            .padding(.bottom, theme.space.x2)
+            .padding(.top, 6)
+            .padding(.bottom, 2)
         }
         .background(theme.colors.bgPrimary)
     }

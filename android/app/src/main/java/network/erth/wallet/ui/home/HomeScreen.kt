@@ -139,12 +139,11 @@ fun HomeScreen(
         modifier = modifier.fillMaxSize(),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(22.dp))
         BalanceWidget(
             erth = erthBalance,
             anml = anmlBalance,
             visible = balancesVisible,
-            registered = registered,
         )
         privateNotice?.let {
             Text(
@@ -155,9 +154,9 @@ fun HomeScreen(
             )
         }
         reminders.forEach { (text, open) ->
-            network.erth.wallet.ui.privacy.ReminderBanner(text, open, Modifier.padding(horizontal = 20.dp, vertical = 3.dp))
+            network.erth.wallet.ui.privacy.ReminderBanner(text, open, Modifier.padding(horizontal = 20.dp, vertical = 4.dp))
         }
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(26.dp))
         HomeActions(
             modifier = Modifier.padding(horizontal = 20.dp),
             onReceive = onReceive,
@@ -172,7 +171,7 @@ fun HomeScreen(
             anmlClaimableDays = anmlClaimableDays,
             registered = registered,
         )
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(20.dp))
         HomeListPanel(
             panel = panel,
             activity = activity,
@@ -224,59 +223,10 @@ private fun BalanceWidget(
     erth: String?,
     anml: String?,
     visible: Boolean,
-    registered: Boolean?,
 ) {
     val shimmer = rememberEarthShimmer()
-    val cardShape = RoundedCornerShape(24.dp)
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 20.dp)
-            .clip(cardShape)
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(Color(0xFFFFFFFF), Color(0xFFF6FBF7)),
-                ),
-            )
-            .border(1.dp, EarthColors.Surfaces.strokePrimary, cardShape)
-            .padding(horizontal = 20.dp, vertical = 20.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "TOTAL BALANCE",
-                style = EarthTypography.textXs.copy(
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = androidx.compose.ui.unit.TextUnit(0.9f, androidx.compose.ui.unit.TextUnitType.Sp),
-                ),
-                color = EarthColors.Text.textTertiary,
-            )
-            if (registered == true) {
-                Row(
-                    modifier = Modifier
-                        .background(EarthAccent.tint, RoundedCornerShape(999.dp))
-                        .border(1.dp, EarthAccent.tintBorder, RoundedCornerShape(999.dp))
-                        .padding(horizontal = 9.dp, vertical = 3.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(Modifier.size(6.dp).background(EarthAccent.ink, CircleShape))
-                    Spacer(Modifier.width(5.dp))
-                    Text(
-                        text = "Verified Human",
-                        style = EarthTypography.textXs.copy(fontWeight = FontWeight.SemiBold),
-                        color = EarthAccent.ink,
-                    )
-                }
-            }
-        }
-
-        Spacer(Modifier.height(12.dp))
-
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Image(
                 modifier = Modifier.size(30.dp),
@@ -287,64 +237,58 @@ private fun BalanceWidget(
             when {
                 !visible -> Text(
                     text = "-----",
-                    style = EarthTypography.header2.copy(fontWeight = FontWeight.SemiBold),
+                    style = EarthTypography.header2.copy(fontWeight = FontWeight.Bold),
                     color = EarthColors.Text.textPrimary,
                 )
                 erth == null -> Box(Modifier.shimmer(shimmer)) {
-                    ShimmerRectangle(width = 132.dp, height = 36.dp)
+                    ShimmerRectangle(width = 132.dp, height = 38.dp)
                 }
                 else -> SplitAmount(erth)
             }
         }
 
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(8.dp))
 
-        Row(
-            modifier = Modifier
-                .background(EarthColors.Surfaces.bgPrimary, RoundedCornerShape(999.dp))
-                .border(1.dp, EarthColors.Surfaces.strokePrimary, RoundedCornerShape(999.dp))
-                .padding(horizontal = 12.dp, vertical = 5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
             Image(
                 modifier = Modifier.size(16.dp),
                 painter = painterResource(R.drawable.anml),
                 contentDescription = null,
             )
-            Spacer(Modifier.width(6.dp))
+            Spacer(Modifier.width(5.dp))
             when {
                 !visible -> Text(
                     text = "---",
-                    style = EarthTypography.textSm.copy(fontWeight = FontWeight.Medium),
-                    color = EarthColors.Text.textSecondary,
+                    style = EarthTypography.textMd,
+                    color = EarthColors.Text.textTertiary,
                 )
                 anml == null -> Box(Modifier.shimmer(shimmer)) {
-                    ShimmerRectangle(width = 56.dp, height = 14.dp)
+                    ShimmerRectangle(width = 56.dp, height = 16.dp)
                 }
                 else -> Text(
-                    text = "$anml ANML shielded",
-                    style = EarthTypography.textSm.copy(fontWeight = FontWeight.Medium),
-                    color = EarthColors.Text.textSecondary,
+                    text = "$anml ANML",
+                    style = EarthTypography.textMd.copy(fontWeight = FontWeight.Medium),
+                    color = EarthColors.Text.textTertiary,
                 )
             }
         }
     }
 }
 
-/** The whole in display size, the fraction one step down. */
+/** The whole in bold display size, the fraction quietly stepped down. */
 @Composable
 private fun SplitAmount(amount: String) {
     val whole = amount.substringBefore('.')
     val frac = amount.substringAfter('.', "")
     Text(
         text = whole,
-        style = EarthTypography.header2.copy(fontWeight = FontWeight.SemiBold),
+        style = EarthTypography.header2.copy(fontWeight = FontWeight.Bold),
         color = EarthColors.Text.textPrimary,
     )
     if (frac.isNotEmpty()) {
         Text(
             text = ".$frac",
-            style = EarthTypography.textSm.copy(fontWeight = FontWeight.SemiBold),
+            style = EarthTypography.textMd.copy(fontWeight = FontWeight.SemiBold),
             color = EarthColors.Text.textTertiary,
             modifier = Modifier.padding(top = 8.dp),
         )
@@ -397,46 +341,42 @@ private fun HomeActions(
         else -> (anmlClaimableAt - now).coerceAtLeast(0).asCountdown()
     }
 
-    Row(modifier = modifier, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-        EarthBigIconButton(
-            modifier = Modifier.weight(1f).aspectRatio(HOME_ACTION_RATIO),
-            state = BigIconButtonState(stringRes("Receive"), R.drawable.ic_home_receive, onReceive),
-        )
-        EarthBigIconButton(
-            modifier = Modifier.weight(1f).aspectRatio(HOME_ACTION_RATIO),
-            state = BigIconButtonState(stringRes("Send"), R.drawable.ic_home_send, onSend),
-        )
-        // Not a second way to the Earn tab — that is one tap away in the bar
-        // already, and this row is the most valuable strip on the screen to
-        // spend on a duplicate. It swaps the list below instead, and names
-        // what it will switch to rather than what is showing, so the card
-        // stays an action rather than becoming a label.
-        EarthBigIconButton(
-            modifier = Modifier.weight(1f).aspectRatio(HOME_ACTION_RATIO),
-            state = BigIconButtonState(
-                text = stringRes(if (panel == HomePanel.Activity) "Portfolio" else "Activity"),
-                icon = if (panel == HomePanel.Activity) {
-                    R.drawable.ic_home_explore
-                } else {
-                    R.drawable.ic_earnings
-                },
-                onClick = onTogglePanel,
-            ),
-        )
-        EarthBigIconButton(
-            modifier = Modifier.weight(1f).aspectRatio(HOME_ACTION_RATIO),
-            // The ANML coin in its own colour: this is the one action here that
-            // is about a specific token rather than about the balance, and the
-            // mark says which token faster than the word does.
-            state = BigIconButtonState(
-                text = stringRes(claimLabel),
-                icon = R.drawable.anml,
-                onClick = if (notRegistered) onRegister else onClaimAnml,
-                isEnabled = notRegistered || claimable,
-                tint = false,
-                accent = notRegistered || claimable,
-            ),
-        )
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            EarthBigIconButton(
+                modifier = Modifier.weight(1f),
+                state = BigIconButtonState(stringRes("Receive"), R.drawable.ic_home_receive, onReceive),
+            )
+            EarthBigIconButton(
+                modifier = Modifier.weight(1f),
+                state = BigIconButtonState(stringRes("Send"), R.drawable.ic_home_send, onSend, dark = true),
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            EarthBigIconButton(
+                modifier = Modifier.weight(1f),
+                state = BigIconButtonState(
+                    text = stringRes(claimLabel),
+                    icon = R.drawable.anml,
+                    onClick = if (notRegistered) onRegister else onClaimAnml,
+                    isEnabled = notRegistered || claimable,
+                    tint = false,
+                    accent = notRegistered || claimable,
+                ),
+            )
+            EarthBigIconButton(
+                modifier = Modifier.weight(1f),
+                state = BigIconButtonState(
+                    text = stringRes(if (panel == HomePanel.Activity) "Portfolio" else "Activity"),
+                    icon = if (panel == HomePanel.Activity) {
+                        R.drawable.ic_home_explore
+                    } else {
+                        R.drawable.ic_earnings
+                    },
+                    onClick = onTogglePanel,
+                ),
+            )
+        }
     }
 }
 
@@ -464,17 +404,9 @@ private fun HomeListPanel(
         // first would move the list rather than leaving it flush.
         Box(Modifier.zIndex(0f))
         LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
-                .background(EarthAccent.surface)
-                .border(
-                    1.dp,
-                    EarthColors.Surfaces.strokePrimary,
-                    RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-                ),
+            modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
-                top = 14.dp,
+                top = 4.dp,
                 bottom = contentPadding.calculateBottomPadding() + 16.dp,
             ),
         ) {
