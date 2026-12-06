@@ -153,7 +153,7 @@ struct TabsView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             EarthTabBar(selection: Binding(get: { model.tab }, set: { model.tab = $0 }))
         }
-        .background(theme.colors.bgPrimary.ignoresSafeArea())
+        .background(theme.colors.bgSecondary.ignoresSafeArea())
         .task {
             model.tab = EarthNotifications.Router.shared.tab ?? Tab.initialSelection
             EarthNotifications.Router.shared.tab = nil
@@ -225,50 +225,58 @@ struct EarthTopBar: View {
     var body: some View {
         HStack(spacing: 0) {
             if showsBalances {
-                EarthAsset.logo?
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 32, height: 32)
-                Spacer().frame(width: theme.space.x8)
+                ZStack {
+                    Circle()
+                        .fill(theme.colors.bgPrimary)
+                        .frame(width: 34, height: 34)
+                        .overlay {
+                            Circle().strokeBorder(theme.colors.strokePrimary, lineWidth: 1)
+                        }
+                    EarthAsset.logo?
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 22, height: 22)
+                }
+                Spacer().frame(width: 10)
             }
-            // There is one wallet, so this identifies rather than switches —
-            // no chevron implying a menu that does not exist.
-            VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 1) {
                 Text(title)
-                    .font(EarthType.header6)
+                    .font(EarthType.textLg)
                     .fontWeight(.semibold)
                     .foregroundStyle(theme.colors.textPrimary)
-                // Under the wallet's name: it is this wallet's notes that are synced.
                 if showsBalances, model.syncedHeight > 0 { SyncStatus() }
             }
             Spacer()
-            if showsBalances {
-                Button { model.toggleBalances() } label: {
-                    Image(systemName: model.balancesVisible ? "eye" : "eye.slash")
-                        .font(.system(size: 18))
-                        .foregroundStyle(theme.colors.textPrimary)
-                        .frame(width: 40, height: 40)
+            HStack(spacing: 6) {
+                if showsBalances {
+                    topBarIcon(model.balancesVisible ? "eye" : "eye.slash", label: model.balancesVisible ? "Hide balances" : "Show balances") {
+                        model.toggleBalances()
+                    }
                 }
-            }
-            if let tabAction {
-                Button(action: tabAction.run) {
-                    Image(systemName: tabAction.icon)
-                        .font(.system(size: 18))
-                        .foregroundStyle(theme.colors.textPrimary)
-                        .frame(width: 40, height: 40)
+                if let tabAction {
+                    topBarIcon(tabAction.icon, label: tabAction.label, action: tabAction.run)
                 }
-                .accessibilityLabel(tabAction.label)
-            }
-            Button(action: onSettings) {
-                Image(systemName: "gearshape")
-                    .font(.system(size: 18))
-                    .foregroundStyle(theme.colors.textPrimary)
-                    .frame(width: 40, height: 40)
+                topBarIcon("gearshape", label: "Settings", action: onSettings)
             }
         }
         .padding(.horizontal, theme.space.x16)
         .padding(.vertical, theme.space.x8)
-        .background(theme.colors.bgPrimary)
+        .background(theme.colors.bgSecondary)
+    }
+
+    private func topBarIcon(_ systemName: String, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(theme.colors.textPrimary)
+                .frame(width: 38, height: 38)
+                .background(theme.colors.bgPrimary, in: .circle)
+                .overlay {
+                    Circle().strokeBorder(theme.colors.strokePrimary, lineWidth: 1)
+                }
+        }
+        .buttonStyle(EarthPressStyle())
+        .accessibilityLabel(label)
     }
 }
 
@@ -292,17 +300,21 @@ struct EarthTabBar: View {
                 ForEach(Tab.allCases, id: \.self) { tab in
                     let selected = tab == selection
                     Button {
-                        selection = tab
+                        withAnimation(.easeOut(duration: 0.16)) { selection = tab }
                     } label: {
                         VStack(spacing: 3) {
-                            Image(systemName: tab.icon)
-                                .font(.system(size: 20, weight: selected ? .semibold : .regular))
-                                .frame(height: 22)
+                            ZStack {
+                                Capsule()
+                                    .fill(selected ? theme.colors.accentTint : Color.clear)
+                                    .frame(width: 52, height: 30)
+                                Image(systemName: tab.icon)
+                                    .font(.system(size: 19, weight: selected ? .semibold : .regular))
+                            }
                             Text(tab.label)
                                 .font(EarthType.caption)
-                                .fontWeight(selected ? .semibold : .regular)
+                                .fontWeight(selected ? .semibold : .medium)
                         }
-                        .foregroundStyle(selected ? theme.colors.textPrimary : theme.colors.textTertiary)
+                        .foregroundStyle(selected ? theme.colors.accentInk : theme.colors.textTertiary)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, theme.space.x2)
                         .contentShape(.rect)
@@ -310,10 +322,7 @@ struct EarthTabBar: View {
                     .buttonStyle(.plain)
                 }
             }
-            // Top only. The home indicator already reserves room below, and
-            // padding on top of a safe-area inset is the gap being complained
-            // about — it reads as the bar floating rather than sitting on the
-            // edge.
+            .padding(.horizontal, 8)
             .padding(.top, theme.space.x8)
             .padding(.bottom, theme.space.x2)
         }

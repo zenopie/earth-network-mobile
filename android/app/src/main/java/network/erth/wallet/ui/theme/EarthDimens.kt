@@ -5,10 +5,6 @@ import androidx.compose.ui.unit.dp
 
 /**
  * Spacing and radii, on a 4dp grid.
- *
- * Named by role rather than size so a screen asks for "the gap between a label
- * and its value", not "8dp": padding picked per file is how no two screens
- * end up agreeing on their margins.
  */
 data class EarthDimens(
     val space2: Dp = 2.dp,
@@ -22,8 +18,9 @@ data class EarthDimens(
     val space48: Dp = 48.dp,
     /** Screen gutter. Everything full-bleed stops here. */
     val gutter: Dp = 20.dp,
-    val radiusSm: Dp = 8.dp,
-    val radiusMd: Dp = 12.dp,
-    val radiusSheet: Dp = 20.dp,
+    val radiusSm: Dp = 10.dp,
+    val radiusMd: Dp = 14.dp,
+    val radiusLg: Dp = 20.dp,
+    val radiusSheet: Dp = 28.dp,
     val strokeWidth: Dp = 1.dp,
 )

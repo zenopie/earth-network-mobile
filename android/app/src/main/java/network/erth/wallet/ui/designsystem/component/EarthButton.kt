@@ -223,7 +223,7 @@ object EarthButtonDefaults {
         get() = PaddingValues(horizontal = 10.dp)
 
     val shape: Shape
-        get() = RoundedCornerShape(12.dp)
+        get() = RoundedCornerShape(14.dp)
 
     const val IS_LIGHT_THRESHOLD = 0.5f
 

@@ -34,6 +34,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
 import network.erth.wallet.ui.designsystem.theme.colors.EarthColors
 import network.erth.wallet.ui.designsystem.theme.typography.EarthTypography
 import network.erth.wallet.ui.theme.EarthAccent
@@ -53,7 +54,11 @@ import network.erth.wallet.ui.theme.EarthTheme
 fun EarthLabel(text: String, modifier: Modifier = Modifier) {
     Text(
         text = text.uppercase(),
-        style = EarthTypography.textSm.copy(color = EarthColors.Text.textTertiary),
+        style = EarthTypography.textXs.copy(
+            color = EarthColors.Text.textTertiary,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = androidx.compose.ui.unit.TextUnit(0.9f, androidx.compose.ui.unit.TextUnitType.Sp),
+        ),
         modifier = modifier,
     )
 }
@@ -172,8 +177,9 @@ fun EarthSegmented(
     Row(
         modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(dimens.space12))
-            .background(EarthColors.Surfaces.bgSecondary)
+            .clip(RoundedCornerShape(999.dp))
+            .background(EarthColors.Surfaces.bgTertiary)
+            .border(dimens.strokeWidth, EarthColors.Surfaces.strokePrimary, RoundedCornerShape(999.dp))
             .padding(dimens.space4),
         horizontalArrangement = Arrangement.spacedBy(dimens.space4),
     ) {
@@ -182,20 +188,27 @@ fun EarthSegmented(
             Box(
                 Modifier
                     .weight(1f)
-                    .clip(RoundedCornerShape(dimens.space8))
-                    .background(if (selected) EarthAccent.tint else Color.Transparent)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(if (selected) EarthAccent.surface else Color.Transparent)
+                    .then(
+                        if (selected) {
+                            Modifier.border(dimens.strokeWidth, EarthColors.Surfaces.strokePrimary, RoundedCornerShape(999.dp))
+                        } else {
+                            Modifier
+                        },
+                    )
                     .clickable { onSelect(index) }
-                    .padding(vertical = dimens.space8),
+                    .padding(vertical = 9.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = label,
                     style = EarthTypography.textSm,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                     color = if (selected) {
-                        EarthAccent.ink
+                        EarthColors.Text.textPrimary
                     } else {
-                        EarthColors.Text.textSecondary
+                        EarthColors.Text.textTertiary
                     },
                 )
             }

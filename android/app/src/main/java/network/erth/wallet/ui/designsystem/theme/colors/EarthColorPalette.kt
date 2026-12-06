@@ -20,55 +20,55 @@ import androidx.compose.ui.graphics.Color
 
 internal object Base {
     val Bone = Color(0xFFFFFFFF)
-    val Concrete = Color(0xFFF7F9F6)
-    val Espresso = Color(0xFF3C443A)
-    val Obsidian = Color(0xFF0F120E)
-    val Brand = Color(0xFF00C244)
+    val Concrete = Color(0xFFF8F8F5)
+    val Espresso = Color(0xFF394B41)
+    val Obsidian = Color(0xFF0B1610)
+    val Brand = Color(0xFF00822D)
 }
 
 internal object Gray {
     val `25` = Color(0xFFFFFFFF)
-    val `50` = Color(0xFFF7F9F6)
-    val `100` = Color(0xFFEDF1EA)
-    val `200` = Color(0xFFDCE3D8)
-    val `300` = Color(0xFFC3CCBE)
-    val `400` = Color(0xFFAAB4A5)
-    val `500` = Color(0xFF8B9587)
-    val `600` = Color(0xFF727C6D)
-    val `700` = Color(0xFF5A6356)
-    val `800` = Color(0xFF3C443A)
-    val `900` = Color(0xFF262B24)
-    val `950` = Color(0xFF0F120E)
+    val `50` = Color(0xFFF8F8F5)
+    val `100` = Color(0xFFEFF2EE)
+    val `200` = Color(0xFFE0E6DF)
+    val `300` = Color(0xFFC5CEC4)
+    val `400` = Color(0xFFA2AEA5)
+    val `500` = Color(0xFF7D8C83)
+    val `600` = Color(0xFF62746A)
+    val `700` = Color(0xFF4F6157)
+    val `800` = Color(0xFF394B41)
+    val `900` = Color(0xFF1A2820)
+    val `950` = Color(0xFF0B1610)
 }
 
 internal object Brand {
-    val `25` = Color(0xFFF2FDF5)
+    val `25` = Color(0xFFF3FCF6)
     val `50` = Color(0xFFE4FBEA)
-    val `100` = Color(0xFFC4F6D2)
-    val `200` = Color(0xFF97EDB0)
-    val `300` = Color(0xFF5FE087)
-    val `400` = Color(0xFF22D160)
-    val `500` = Color(0xFF00C244)
-    val `600` = Color(0xFF00A238)
-    val `700` = Color(0xFF00822D)
-    val `800` = Color(0xFF056624)
-    val `900` = Color(0xFF08521F)
-    val `950` = Color(0xFF032D12)
+    val `100` = Color(0xFFCBEFD6)
+    val `200` = Color(0xFF9BE4B4)
+    val `300` = Color(0xFF56D788)
+    val `400` = Color(0xFF22D170)
+    val `500` = Color(0xFF00822D)
+    val `600` = Color(0xFF006B25)
+    val `700` = Color(0xFF00541D)
+    val `800` = Color(0xFF04441A)
+    val `900` = Color(0xFF053314)
+    val `950` = Color(0xFF031F0C)
 }
 
 internal object Shark {
     val `25` = Color(0xFFFAFBF9)
-    val `50` = Color(0xFFF1F3EF)
-    val `100` = Color(0xFFE3E7E0)
-    val `200` = Color(0xFFCDD3C9)
-    val `300` = Color(0xFFB0B8AB)
-    val `400` = Color(0xFF939C8E)
-    val `500` = Color(0xFF78826F)
-    val `600` = Color(0xFF5E6857)
-    val `700` = Color(0xFF474F42)
-    val `800` = Color(0xFF31372E)
-    val `900` = Color(0xFF1D211B)
-    val `950` = Color(0xFF0B0D0A)
+    val `50` = Color(0xFFF3F6F4)
+    val `100` = Color(0xFFE1E8E3)
+    val `200` = Color(0xFFC7D2CB)
+    val `300` = Color(0xFFA5B5AB)
+    val `400` = Color(0xFF83968B)
+    val `500` = Color(0xFF63766B)
+    val `600` = Color(0xFF46594E)
+    val `700` = Color(0xFF2C3F34)
+    val `800` = Color(0xFF172B20)
+    val `900` = Color(0xFF0F1E16)
+    val `950` = Color(0xFF08120D)
 }
 
 internal object SuccessGreen {
@@ -182,5 +182,5 @@ internal object TransparentColorPalette {
 }
 
 internal object Accent {
-    val Green = Color(0xFF00C244)
+    val Green = Color(0xFF00822D)
 }

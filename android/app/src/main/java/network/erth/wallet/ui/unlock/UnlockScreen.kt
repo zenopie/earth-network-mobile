@@ -1,9 +1,14 @@
 package network.erth.wallet.ui.unlock
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import network.erth.wallet.ui.theme.EarthAccent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -111,11 +116,25 @@ fun UnlockScreen(
     ) {
         Spacer(Modifier.weight(1f))
 
-        Image(
-            modifier = Modifier.size(88.dp),
-            painter = painterResource(R.drawable.logo),
-            contentDescription = null,
-        )
+        Box(contentAlignment = Alignment.Center) {
+            Canvas(Modifier.size(138.dp)) {
+                drawCircle(color = Color(0x1600822D), style = Stroke(width = 1.dp.toPx()))
+                drawCircle(color = Color(0x100B1610), radius = size.minDimension * 0.39f, style = Stroke(width = 1.dp.toPx()))
+            }
+            Box(
+                Modifier
+                    .size(92.dp)
+                    .background(EarthAccent.surface, CircleShape)
+                    .border(1.dp, EarthColors.Surfaces.strokePrimary, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Image(
+                    modifier = Modifier.size(62.dp),
+                    painter = painterResource(R.drawable.logo),
+                    contentDescription = null,
+                )
+            }
+        }
 
         Spacer(Modifier.height(dimens.space24))
         Text(
@@ -205,11 +224,25 @@ fun SetPinScreen(
     ) {
         Spacer(Modifier.weight(1f))
 
-        Image(
-            modifier = Modifier.size(88.dp),
-            painter = painterResource(R.drawable.logo),
-            contentDescription = null,
-        )
+        Box(contentAlignment = Alignment.Center) {
+            Canvas(Modifier.size(138.dp)) {
+                drawCircle(color = Color(0x1600822D), style = Stroke(width = 1.dp.toPx()))
+                drawCircle(color = Color(0x100B1610), radius = size.minDimension * 0.39f, style = Stroke(width = 1.dp.toPx()))
+            }
+            Box(
+                Modifier
+                    .size(92.dp)
+                    .background(EarthAccent.surface, CircleShape)
+                    .border(1.dp, EarthColors.Surfaces.strokePrimary, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Image(
+                    modifier = Modifier.size(62.dp),
+                    painter = painterResource(R.drawable.logo),
+                    contentDescription = null,
+                )
+            }
+        }
 
         Spacer(Modifier.height(dimens.space24))
         Text(
@@ -258,18 +291,24 @@ private val tweenFast = androidx.compose.animation.core.tween<Float>(durationMil
  */
 @Composable
 private fun PinDots(filled: Int, locked: Boolean) {
-    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         repeat(4) { i ->
+            val active = !locked && i < filled
             Box(
                 Modifier
                     .size(14.dp)
                     .background(
                         when {
                             locked -> EarthColors.Surfaces.strokeSecondary
-                            i < filled -> EarthColors.Btns.Brand.btnBrandBg
-                            else -> EarthColors.Surfaces.bgSecondary
+                            active -> EarthAccent.ink
+                            else -> EarthAccent.surface
                         },
                         CircleShape,
+                    )
+                    .border(
+                        width = if (active) 0.dp else 1.5.dp,
+                        color = if (active) Color.Transparent else EarthColors.Surfaces.strokePrimary,
+                        shape = CircleShape,
                     ),
             )
         }
@@ -315,11 +354,10 @@ private fun Keypad(
 private fun KeyCap(label: String, enabled: Boolean, onClick: () -> Unit) {
     Box(
         Modifier
-            .size(72.dp)
-            // Clip before clickable, or the ripple paints the square bounds
-            // rather than the key.
+            .size(74.dp)
             .clip(CircleShape)
-            .background(EarthColors.Surfaces.bgSecondary)
+            .background(EarthAccent.surface)
+            .border(1.dp, EarthColors.Surfaces.strokePrimary, CircleShape)
             .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -437,11 +475,25 @@ private fun BiometricUnlockScreen(
     ) {
         Spacer(Modifier.weight(1f))
 
-        Image(
-            modifier = Modifier.size(88.dp),
-            painter = painterResource(R.drawable.logo),
-            contentDescription = null,
-        )
+        Box(contentAlignment = Alignment.Center) {
+            Canvas(Modifier.size(138.dp)) {
+                drawCircle(color = Color(0x1600822D), style = Stroke(width = 1.dp.toPx()))
+                drawCircle(color = Color(0x100B1610), radius = size.minDimension * 0.39f, style = Stroke(width = 1.dp.toPx()))
+            }
+            Box(
+                Modifier
+                    .size(92.dp)
+                    .background(EarthAccent.surface, CircleShape)
+                    .border(1.dp, EarthColors.Surfaces.strokePrimary, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Image(
+                    modifier = Modifier.size(62.dp),
+                    painter = painterResource(R.drawable.logo),
+                    contentDescription = null,
+                )
+            }
+        }
         Spacer(Modifier.height(dimens.space24))
         Text(
             text = "Welcome back",

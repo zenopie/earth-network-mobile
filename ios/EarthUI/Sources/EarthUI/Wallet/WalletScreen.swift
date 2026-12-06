@@ -34,36 +34,31 @@ struct WalletScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Spacer().frame(height: 8)
+            Spacer().frame(height: 10)
             BalanceWidget()
-            // A node that failed its recheck (or awaits it) leads: Earth's node is in use meanwhile.
             if let notice = model.nodeNotice {
                 ReminderBanner(text: notice) { networkOpen = true }
-                    .padding(.horizontal, 24)
-                    .padding(.top, 6)
+                    .padding(.horizontal, 20)
+                    .padding(.top, 8)
             }
-            // What is due, never done unasked: each reminder opens where it is done.
-            // Not the day's ANML: the Claim card already says it.
             ForEach(Array(model.reminders.filter { $0 != .anmlReady }.enumerated()), id: \.offset) { _, r in
                 ReminderBanner(text: Reminders.text(r, now: Int64(Date().timeIntervalSince1970))) { open(r) }
-                    .padding(.horizontal, 24)
+                    .padding(.horizontal, 20)
                     .padding(.top, 6)
             }
-            Spacer().frame(height: 16)
+            Spacer().frame(height: 14)
             HomeActions(
                 panel: $panel,
                 onReceive: { receiving = true },
                 onSend: { sending = true },
                 onRegister: { registering = true }
             )
-            .padding(.horizontal, 24)
-            .offset(y: 8)
-            .zIndex(1)
-            Spacer().frame(height: 2)
+            .padding(.horizontal, 20)
+            Spacer().frame(height: 16)
             HomePanel(panel: panel) { coin = CoinPick(denom: $0) }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(theme.colors.bgPrimary)
+        .background(theme.colors.bgSecondary)
         #if targetEnvironment(simulator)
         // `-demoCoin uerth` opens a coin's sheet, as `-demoSheet` opens one from Settings.
         .task { if let d = UserDefaults.standard.string(forKey: "demoCoin") { coin = CoinPick(denom: d) } }
@@ -111,13 +106,34 @@ struct BalanceWidget: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(alignment: .center, spacing: 6) {
+            HStack {
+                EarthLabel("Total balance")
+                Spacer()
+                if model.isRegistered {
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(theme.colors.accentInk)
+                            .frame(width: 6, height: 6)
+                        Text("Verified Human")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(theme.colors.accentInk)
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 3.5)
+                    .background(theme.colors.accentTint, in: .capsule)
+                    .overlay {
+                        Capsule().strokeBorder(theme.colors.accentBorder, lineWidth: 1)
+                    }
+                }
+            }
+
+            Spacer().frame(height: 12)
+
+            HStack(alignment: .center, spacing: 8) {
                 EarthAsset.erthLogo?
                     .resizable().scaledToFit()
-                    .frame(width: 28, height: 28)
+                    .frame(width: 30, height: 30)
                 if model.balancesVisible {
-                    // Transparent and shielded ERTH together: both are the
-                    // owner's. Private actions pay their fees from the shielded part.
                     SplitAmount(amount: Figures.when(balancesLoaded, Figures.plain(model.balance(.erth) + BigInt(model.shieldedErth))))
                 } else {
                     Text("-----")
@@ -126,32 +142,49 @@ struct BalanceWidget: View {
                 }
             }
 
-            Spacer().frame(height: 6)
+            Spacer().frame(height: 12)
 
-            HStack(alignment: .center, spacing: 4) {
+            HStack(alignment: .center, spacing: 6) {
                 EarthAsset.anml?
                     .resizable().scaledToFit()
                     .frame(width: 16, height: 16)
                 FigureText(model.balancesVisible
-                     // ANML exists only shielded.
-                     ? "\(Figures.when(balancesLoaded, Figures.plain(model.balance(.anml) + BigInt(model.shielded["uanml"] ?? 0)))) ANML"
+                     ? "\(Figures.when(balancesLoaded, Figures.plain(model.balance(.anml) + BigInt(model.shielded["uanml"] ?? 0)))) ANML shielded"
                      : "---")
-                    .font(EarthType.body)
-                    .foregroundStyle(theme.colors.textTertiary)
+                    .font(EarthType.bodySmall).fontWeight(.medium)
+                    .foregroundStyle(theme.colors.textSecondary)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 5)
+            .background(theme.colors.bgSecondary, in: .capsule)
+            .overlay {
+                Capsule().strokeBorder(theme.colors.strokePrimary, lineWidth: 1)
             }
 
-
-            // Why the private side (notes, stake, registration) is not
-            // verified against the chain: shown, never hidden.
             if let notice = model.privacySyncError {
-                Spacer().frame(height: 6)
+                Spacer().frame(height: 8)
                 Text("Private balances, stake and registration: \(notice)")
                     .font(EarthType.bodySmall)
                     .foregroundStyle(theme.colors.textSecondary)
                     .multilineTextAlignment(.center)
-                    .padding(.horizontal, 24)
             }
         }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 20)
+        .frame(maxWidth: .infinity)
+        .background(
+            LinearGradient(
+                colors: [theme.colors.bgPrimary, theme.colors.bgPrimary.opacity(0.96)],
+                startPoint: .top,
+                endPoint: .bottom
+            ),
+            in: .rect(cornerRadius: 24)
+        )
+        .overlay {
+            RoundedRectangle(cornerRadius: 24)
+                .strokeBorder(theme.colors.strokePrimary, lineWidth: 1)
+        }
+        .padding(.horizontal, 20)
     }
 }
 
@@ -171,9 +204,9 @@ struct SyncStatus: View {
         Button { detailed.toggle() } label: {
             HStack(spacing: 6) {
                 Circle()
-                    .fill(behind ? theme.colors.warnInk : Palette.Brand.b500)
+                    .fill(behind ? theme.colors.warnInk : theme.colors.accentLive)
                     .frame(width: 7, height: 7)
-                FigureText(detailed ? numbers : (behind ? "Syncing…" : "Synced"))
+                FigureText(detailed ? numbers : (behind ? "Syncing…" : "Synced · Shielded"))
                     .font(EarthType.caption.monospacedDigit())
                     .foregroundStyle(theme.colors.textTertiary)
             }
@@ -203,8 +236,8 @@ struct SplitAmount: View {
                 .foregroundStyle(theme.colors.textPrimary)
             if parts.count > 1 {
                 Text(".\(parts[1])")
-                    .font(EarthType.caption).fontWeight(.semibold)
-                    .foregroundStyle(theme.colors.textPrimary)
+                    .font(EarthType.bodySmall).fontWeight(.semibold)
+                    .foregroundStyle(theme.colors.textTertiary)
                     .padding(.top, 8)
             }
         }
@@ -252,12 +285,8 @@ struct HomeActions: View {
             BigIconButton(
                 label: claimLabel,
                 image: EarthAsset.anml,
-                // Greyed out when the day's claim is already taken, and again
-                // when there is no registration to claim against — both are
-                // "nothing to collect", and both should look it. Before the
-                // first sync neither is known: no Verify for a wallet that
-                // may well be registered.
                 enabled: model.has(.privacy) && (notRegistered || model.canClaimAnml),
+                accent: model.has(.privacy) && (notRegistered || model.canClaimAnml),
                 action: notRegistered ? onRegister : claim
             )
         }
@@ -344,54 +373,74 @@ func requestAnmlClaim(_ model: AppModel, _ tx: TxController) {
 struct BigIconButton: View {
     @Environment(\.earth) private var theme
     let label: String
-    /// A system glyph, tinted with the card's ink.
     var symbol: String?
-    /// Artwork, drawn as-is. Only the ANML coin: it names a specific token,
-    /// and a monochrome outline of a coin identifies nothing.
     var image: Image?
     var enabled = true
+    var accent = false
     let action: () -> Void
 
-    private static let ratio: CGFloat = 106.0 / 100.0
+    private static let ratio: CGFloat = 104.0 / 100.0
 
     var body: some View {
         Button(action: action) {
-            VStack(spacing: 4) {
+            VStack(spacing: 6) {
                 Spacer(minLength: 0)
-                Group {
+                ZStack {
+                    Circle()
+                        .fill(wellFill)
+                        .frame(width: 36, height: 36)
                     if let image {
-                        // Untinted art keeps its colour even when disabled.
-                        // The ANML coin is the one thing on the card that says
-                        // which token it claims, and greying it out costs that
-                        // to restate what the fill and the label already say.
                         image.resizable().scaledToFit()
+                            .frame(width: 23, height: 23)
                     } else if let symbol {
                         Image(systemName: symbol)
-                            .font(.system(size: 22, weight: .semibold))
-                            .foregroundStyle(ink)
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(glyphInk)
                     }
                 }
-                .frame(width: 24, height: 24)
                 FigureText(label)
-                    .font(EarthType.caption).fontWeight(.medium)
-                    .foregroundStyle(ink)
+                    .font(EarthType.caption)
+                    .fontWeight(accent && enabled ? .semibold : .medium)
+                    .foregroundStyle(labelInk)
                     .lineLimit(1)
                 Spacer(minLength: 0)
             }
+            .padding(.horizontal, 4)
             .frame(maxWidth: .infinity)
             .aspectRatio(Self.ratio, contentMode: .fit)
-            .background(fill, in: .rect(cornerRadius: 22))
+            .background(cardFill, in: .rect(cornerRadius: 20))
+            .overlay {
+                RoundedRectangle(cornerRadius: 20)
+                    .strokeBorder(borderStroke, lineWidth: 1)
+            }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(EarthPressStyle())
         .disabled(!enabled)
     }
 
-    private var fill: Color {
-        enabled ? theme.colors.brandButtonBg : theme.colors.buttonDisabledBg
+    private var cardFill: Color {
+        if !enabled { return theme.colors.buttonDisabledBg }
+        return accent ? theme.colors.brandButtonBg : theme.colors.bgPrimary
     }
 
-    private var ink: Color {
-        enabled ? theme.colors.brandButtonFg : theme.colors.buttonDisabledFg
+    private var borderStroke: Color {
+        if !enabled { return theme.colors.strokeSecondary }
+        return accent ? Color.white.opacity(0.18) : theme.colors.strokePrimary
+    }
+
+    private var wellFill: Color {
+        if !enabled { return theme.colors.textDisabled.opacity(0.14) }
+        return accent ? Color.white.opacity(0.18) : theme.colors.accentTint
+    }
+
+    private var glyphInk: Color {
+        if !enabled { return theme.colors.buttonDisabledFg }
+        return accent ? theme.colors.brandButtonFg : theme.colors.accentInk
+    }
+
+    private var labelInk: Color {
+        if !enabled { return theme.colors.buttonDisabledFg }
+        return accent ? theme.colors.brandButtonFg : theme.colors.textPrimary
     }
 }
 
@@ -428,13 +477,20 @@ struct HomePanel: View {
                     ForEach(0 ..< 3, id: \.self) { _ in ActivityPlaceholder() }
                 }
             }
-            // The cards sit over the top of this, so the content starts below
-            // them rather than behind them.
-            .padding(.top, 24)
+            .padding(.top, 14)
             .padding(.bottom, 24)
         }
         .refreshable { await model.refresh() }
         .scrollContentBackground(.hidden)
+        .background(
+            theme.colors.bgPrimary,
+            in: UnevenRoundedRectangle(topLeadingRadius: 28, topTrailingRadius: 28)
+        )
+        .overlay {
+            UnevenRoundedRectangle(topLeadingRadius: 28, topTrailingRadius: 28)
+                .strokeBorder(theme.colors.strokePrimary, lineWidth: 1)
+        }
+        .clipShape(UnevenRoundedRectangle(topLeadingRadius: 28, topTrailingRadius: 28))
         .sheet(item: $opened) { ActivityDetailSheet(entry: $0).earthThemed() }
     }
 

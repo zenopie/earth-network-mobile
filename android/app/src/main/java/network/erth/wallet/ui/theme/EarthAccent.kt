@@ -5,22 +5,28 @@ import androidx.compose.ui.graphics.Color
 /**
  * The accent, and there is only one.
  *
- * One Sprout tint behind every icon, one Sprout ink inside it: colour means
- * "this is Earth", not which pillar a row belongs to. A hue per pillar would
- * make a screen look like four products stacked together, and the
- * distinction is already there: a row says "Staked" or "Swapped" in words,
- * and the glyph inside the pill says it again.
- *
- * The two warning values are kept apart because they are not brand — an amber
- * that has been pulled toward green stops reading as a warning, which is the
- * one thing it has to do.
+ * Aligned with erth.network: warm archival porcelain ground (#F8F8F5),
+ * pure elevated white surfaces (#FFFFFF), deep forest-obsidian ink (#0B1610),
+ * and one disciplined Earth Sprout accent (#00822D / #E4FBEA).
  */
 object EarthAccent {
     /** Behind an icon, a pill, or a figures card. Sprout 50. */
     val tint = Color(0xFFE4FBEA)
 
-    /** The glyph or figure on that tint. Sprout 700. */
+    /** Hairline accent border for tinted pills and hero marks. */
+    val tintBorder = Color(0x3800822D)
+
+    /** The primary brand ink and CTA fill. Sprout 700. */
     val ink = Color(0xFF00822D)
+
+    /** Luminous live-status dot (Synced). */
+    val live = Color(0xFF22D170)
+
+    /** Pure elevated card surface over the warm porcelain ground. */
+    val surface = Color(0xFFFFFFFF)
+
+    /** Deep alpine obsidian for high-contrast highlights. */
+    val obsidian = Color(0xFF08120D)
 
     val warnTint = Color(0xFFFEF0C7)
     val warnInk = Color(0xFF93370D)

@@ -34,6 +34,8 @@ struct EarthColors {
     /// Sprout tint, one Sprout ink.
     let accentTint: Color
     let accentInk: Color
+    let accentLive: Color
+    let accentBorder: Color
 
     /// Buttons, as the vendored palette defines them. Secondary is a filled
     /// light green with dark green ink — *not* an outlined white button. The
@@ -66,11 +68,13 @@ struct EarthColors {
         textDisabled: Palette.Gray.g400,
         textError: Palette.Error.e600,
         accentTint: Palette.Brand.b50,
-        accentInk: Palette.Brand.b700,
+        accentInk: Palette.Brand.b500,
+        accentLive: Palette.Brand.b300,
+        accentBorder: Palette.Brand.b500.opacity(0.22),
         brandButtonBg: Palette.Brand.b500,
         brandButtonFg: Palette.Base.bone,
-        secondaryButtonBg: Palette.Brand.b100,
-        secondaryButtonFg: Palette.Brand.b800,
+        secondaryButtonBg: Palette.Brand.b50,
+        secondaryButtonFg: Palette.Brand.b600,
         buttonDisabledBg: Palette.Gray.g100,
         buttonDisabledFg: Palette.Gray.g500,
         warnTint: Palette.Warning.w50,
@@ -80,8 +84,8 @@ struct EarthColors {
     )
 
     static let dark = EarthColors(
-        bgPrimary: Palette.Base.obsidian,
-        bgSecondary: Palette.SharkShade.dp06,
+        bgPrimary: Palette.SharkShade.dp06,
+        bgSecondary: Palette.Base.obsidian,
         bgTertiary: Palette.Shark.s800,
         strokePrimary: Palette.Shark.s700,
         strokeSecondary: Palette.Shark.s800,
@@ -92,8 +96,10 @@ struct EarthColors {
         textError: Palette.Error.e300,
         accentTint: Palette.SharkShade.dp12,
         accentInk: Palette.Brand.b300,
+        accentLive: Palette.Brand.b300,
+        accentBorder: Palette.Brand.b300.opacity(0.25),
         brandButtonBg: Palette.Brand.b500,
-        brandButtonFg: Palette.Base.obsidian,
+        brandButtonFg: Palette.Base.bone,
         secondaryButtonBg: Palette.SharkShade.dp12,
         secondaryButtonFg: Palette.Brand.b300,
         buttonDisabledBg: Palette.Shark.s800,
@@ -119,11 +125,10 @@ struct EarthSpace {
     let x48: CGFloat = 48
     /// Screen gutter. Everything full-bleed stops here.
     let gutter: CGFloat = 20
-    let radiusSm: CGFloat = 8
-    /// Buttons and fields. Android's EarthButtonDefaults.shape.
-    let radiusMd: CGFloat = 12
-    let radiusLg: CGFloat = 16
-    let radiusSheet: CGFloat = 20
+    let radiusSm: CGFloat = 10
+    let radiusMd: CGFloat = 14
+    let radiusLg: CGFloat = 18
+    let radiusSheet: CGFloat = 28
     let buttonHeight: CGFloat = 52
     let stroke: CGFloat = 1
 }

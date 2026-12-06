@@ -1,10 +1,15 @@
 package network.erth.wallet.ui.onboarding
 
 import android.app.Application
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import network.erth.wallet.ui.theme.EarthAccent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -257,21 +262,34 @@ private fun FirstWalletChoice(
     ) {
         Spacer(Modifier.weight(1f))
 
-        Image(
-            modifier = Modifier.size(88.dp),
-            painter = painterResource(R.drawable.logo),
-            contentDescription = null,
-        )
+        Box(contentAlignment = Alignment.Center) {
+            Canvas(Modifier.size(164.dp)) {
+                drawCircle(color = Color(0x1800822D), style = Stroke(width = 1.dp.toPx()))
+                drawCircle(color = Color(0x100B1610), radius = size.minDimension * 0.37f, style = Stroke(width = 1.dp.toPx()))
+            }
+            Box(
+                Modifier
+                    .size(96.dp)
+                    .background(EarthAccent.surface, CircleShape)
+                    .border(1.dp, EarthColors.Surfaces.strokePrimary, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Image(
+                    modifier = Modifier.size(64.dp),
+                    painter = painterResource(R.drawable.logo),
+                    contentDescription = null,
+                )
+            }
+        }
         Spacer(Modifier.height(dimens.space24))
         Text(
-            text = "Set up your wallet",
+            text = "Earth Wallet",
             style = EarthTypography.header5,
             color = EarthColors.Text.textPrimary,
         )
-        Spacer(Modifier.height(dimens.space4))
+        Spacer(Modifier.height(dimens.space8))
         Text(
-            text = "A new wallet gives you a recovery phrase to write down. " +
-                "If you already have one, restore it here.",
+            text = "People are private; power and public money are public. Create a new self-custody wallet or restore from your recovery phrase.",
             style = EarthTypography.textSm,
             color = EarthColors.Text.textTertiary,
             textAlign = TextAlign.Center,

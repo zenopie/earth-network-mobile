@@ -2,24 +2,28 @@
  * Vendored from Zodl (https://github.com/zodl-inc/zodl-android)
  * Copyright (c) 2024 Electric Coin Company. Licensed under the MIT License.
  *
- * Adapted for Earth: package renamed, Zashi -> Earth, the raw palette re-skinned
- * to the Sprout ramps, and the handful of Zcash-specific dependencies replaced
- * with platform equivalents. Zcash money types and the components built on them
- * are not included.
+ * Adapted for Earth: tactile porcelain squircle tiles with Sprout-tinted
+ * circular icon medallions, plus an optional hero Earth Sprout accent fill for
+ * signature actions (Claim ANML / Verify).
  */
 package network.erth.wallet.ui.designsystem.component
 
 import androidx.annotation.DrawableRes
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -28,17 +32,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import network.erth.wallet.R
 import network.erth.wallet.ui.designsystem.theme.colors.EarthColors
 import network.erth.wallet.ui.designsystem.theme.typography.EarthTypography
 import network.erth.wallet.ui.designsystem.util.StringResource
 import network.erth.wallet.ui.designsystem.util.getValue
-import network.erth.wallet.ui.designsystem.util.orDark
+import network.erth.wallet.ui.theme.EarthAccent
 
 @Suppress("MagicNumber")
 @Composable
@@ -48,75 +53,74 @@ fun EarthBigIconButton(
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
-    val shadowElevation by animateDpAsState(if (isPressed) 0.dp else (2.dp orDark 4.dp))
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) 0.96f else 1f,
+        animationSpec = spring(stiffness = 600f),
+        label = "actionScale",
+    )
 
-    // Earth change: filled as a primary, not outlined.
-    //
-    // Theirs is a white card with a hairline border and a shadow, which reads
-    // as a tile on their off-white page. On Earth's white page it is a white
-    // square on white — the shadow was doing all the work.
-    //
-    // Primary rather than secondary: these four are the app's headline actions,
-    // the first thing on the first screen, and there is nothing above them to
-    // rank against. Making them the quieter of the two ranks would say the main
-    // thing is somewhere else.
-    val fill = if (state.isEnabled) {
-        EarthColors.Btns.Brand.btnBrandBg
-    } else {
-        EarthColors.Btns.Brand.btnBrandBgDisabled
+    val containerColor = when {
+        !state.isEnabled -> EarthColors.Surfaces.bgTertiary
+        state.accent -> EarthAccent.ink
+        else -> EarthAccent.surface
+    }
+    val borderColor = when {
+        !state.isEnabled -> EarthColors.Surfaces.strokeSecondary
+        state.accent -> Color(0x28FFFFFF)
+        else -> EarthColors.Surfaces.strokePrimary
+    }
+    val labelColor = when {
+        !state.isEnabled -> EarthColors.Text.textSupport
+        state.accent -> Color.White
+        else -> EarthColors.Text.textPrimary
+    }
+    val wellColor = when {
+        !state.isEnabled -> Color(0x0D0B1610)
+        state.accent -> Color(0x24FFFFFF)
+        else -> EarthAccent.tint
+    }
+    val glyphColor = when {
+        !state.isEnabled -> EarthColors.Text.textSupport
+        state.accent -> Color.White
+        else -> EarthAccent.ink
     }
 
     Surface(
-        modifier = modifier,
+        modifier = modifier.scale(scale),
         onClick = state.onClick,
         enabled = state.isEnabled,
-        color = fill,
-        shape = RoundedCornerShape(22.dp),
-        shadowElevation = shadowElevation,
-        interactionSource = interactionSource
+        color = containerColor,
+        shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(1.dp, borderColor),
+        shadowElevation = if (state.isEnabled && !isPressed) 1.dp else 0.dp,
+        interactionSource = interactionSource,
     ) {
         Column(
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
+            verticalArrangement = Arrangement.Center,
         ) {
-            Image(
-                // Earth change: tint at the call site. Their icons ship in the
-                // theme's ink already; Earth's action icons are reused from the
-                // old app where they were drawn white for a coloured button, so
-                // untinted they are invisible on this ground.
+            Box(
                 modifier = Modifier
-                    .padding(start = 16.dp, top = 16.dp, end = 16.dp)
-                    .size(24.dp),
-                painter = painterResource(state.icon),
-                colorFilter = when {
-                    state.tint -> ColorFilter.tint(
-                        if (state.isEnabled) {
-                            EarthColors.Btns.Brand.btnBrandFg
-                        } else {
-                            EarthColors.Btns.Brand.btnBrandFgDisabled
-                        },
-                    )
-                    // Untinted art keeps its colour even when disabled. The
-                    // ANML coin is the one thing on the card that identifies
-                    // which token it claims, and greying it out costs that to
-                    // restate what the fill and the label already say.
-                    else -> null
-                },
-                contentDescription = state.text.getValue()
-            )
-            Spacer(Modifier.height(4.dp))
+                    .size(36.dp)
+                    .background(wellColor, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Image(
+                    modifier = Modifier.size(if (state.tint) 19.dp else 23.dp),
+                    painter = painterResource(state.icon),
+                    colorFilter = if (state.tint) ColorFilter.tint(glyphColor) else null,
+                    contentDescription = state.text.getValue(),
+                )
+            }
+            Spacer(Modifier.height(6.dp))
             network.erth.wallet.ui.components.FigureText(
-                modifier = Modifier.padding(bottom = 16.dp),
                 text = state.text.getValue(),
                 style = EarthTypography.textXs,
-                fontWeight = FontWeight.Medium,
-                color = if (state.isEnabled) {
-                    EarthColors.Btns.Brand.btnBrandFg
-                } else {
-                    EarthColors.Btns.Brand.btnBrandFgDisabled
-                },
+                fontWeight = if (state.accent && state.isEnabled) FontWeight.SemiBold else FontWeight.Medium,
+                color = labelColor,
                 maxLines = 1,
-                overflow = TextOverflow.Clip
+                overflow = TextOverflow.Clip,
             )
         }
     }
@@ -128,13 +132,8 @@ data class BigIconButtonState(
     val onClick: () -> Unit,
     /** Earth addition: theirs are always live; Earth has actions that wait. */
     val isEnabled: Boolean = true,
-    /**
-     * Earth addition: whether to ink the icon with the theme's text colour.
-     *
-     * Their icons are all monochrome glyphs, so tinting is unconditional
-     * there. Earth's token marks are not — the ANML coin is yellow, and
-     * tinting it black turns the one recognisable thing about it into another
-     * grey shape.
-     */
+    /** Whether to tint the glyph (false for full-colour coin art like ANML). */
     val tint: Boolean = true,
+    /** Highlighted Earth Sprout hero fill for the single headline action (Claim / Verify). */
+    val accent: Boolean = false,
 )

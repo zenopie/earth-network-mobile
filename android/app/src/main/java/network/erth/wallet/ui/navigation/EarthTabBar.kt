@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -15,30 +16,28 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import network.erth.wallet.ui.designsystem.component.EarthHorizontalDivider
 import network.erth.wallet.ui.designsystem.theme.colors.EarthColors
 import network.erth.wallet.ui.designsystem.theme.typography.EarthTypography
+import network.erth.wallet.ui.theme.EarthAccent
 
 /**
- * The tab bar.
- *
- * Deliberately not Material's NavigationBar: that arrives with its own
- * elevation, an indicator pill and a set of colour roles, and bending those
- * back onto the vendored tokens is more work than a Row. A hairline above it
- * instead of a shadow, matching how the rest of the app separates surfaces.
- *
- * Selection is carried by ink and weight together, not colour alone, so the
- * current tab survives a greyscale screenshot and a colour-blind reader.
+ * The tab bar: crisp pure-white elevated surface over hairline divider,
+ * carrying an animated Sprout-tinted capsule pill behind the active glyph
+ * plus ink and weight contrast.
  */
 @Composable
 fun EarthTabBar(
@@ -46,48 +45,55 @@ fun EarthTabBar(
     onSelect: (EarthRoute.Tab) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(modifier.fillMaxWidth().background(EarthColors.Surfaces.bgPrimary)) {
+    Column(modifier.fillMaxWidth().background(EarthAccent.surface)) {
         EarthHorizontalDivider()
         Row(
             Modifier
                 .fillMaxWidth()
                 .windowInsetsPadding(WindowInsets.navigationBars)
-                .padding(vertical = 8.dp),
+                .padding(horizontal = 8.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
         ) {
             EARTH_TABS.forEach { tab ->
                 val selected = tab == current
                 val tint by animateColorAsState(
-                    if (selected) EarthColors.Text.textPrimary else EarthColors.Text.textTertiary,
+                    if (selected) EarthAccent.ink else EarthColors.Text.textTertiary,
                     label = "tabTint",
+                )
+                val pillBg by animateColorAsState(
+                    if (selected) EarthAccent.tint else Color.Transparent,
+                    label = "tabPill",
                 )
                 Column(
                     Modifier
                         .weight(1f)
                         .clickable(
-                            // No ripple: four of these side by side, and a
-                            // rectangular ripple on each reads as a grid of
-                            // boxes rather than a row of icons.
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
                             onClick = { onSelect(tab) },
                         )
-                        .padding(vertical = 4.dp),
+                        .padding(vertical = 2.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Image(
-                        modifier = Modifier.size(22.dp),
-                        // Stroke weight carries the selection alongside ink and
-                        // label weight, which is what the iOS bar does.
-                        imageVector = tabGlyph(tab, selected),
-                        colorFilter = ColorFilter.tint(tint),
-                        contentDescription = null,
-                    )
+                    Box(
+                        modifier = Modifier
+                            .width(52.dp)
+                            .height(30.dp)
+                            .background(pillBg, RoundedCornerShape(999.dp)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Image(
+                            modifier = Modifier.size(21.dp),
+                            imageVector = tabGlyph(tab, selected),
+                            colorFilter = ColorFilter.tint(tint),
+                            contentDescription = null,
+                        )
+                    }
                     Spacer(Modifier.height(3.dp))
                     Text(
                         text = tab.label,
                         style = EarthTypography.textXs,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                         color = tint,
                     )
                 }

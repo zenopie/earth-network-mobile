@@ -18,21 +18,32 @@ struct SetupFlow: View {
         NavigationStack {
             VStack(alignment: .leading, spacing: theme.space.x16) {
                 Spacer()
-                EarthAsset.logo?
-                    .resizable().scaledToFit()
-                    .frame(width: 88, height: 88)
+                ZStack {
+                    Circle()
+                        .strokeBorder(theme.colors.accentBorder, lineWidth: 1)
+                        .frame(width: 120, height: 120)
+                    Circle()
+                        .fill(theme.colors.bgPrimary)
+                        .frame(width: 92, height: 92)
+                        .overlay {
+                            Circle().strokeBorder(theme.colors.strokePrimary, lineWidth: 1)
+                        }
+                    EarthAsset.logo?
+                        .resizable().scaledToFit()
+                        .frame(width: 60, height: 60)
+                }
                 Text("Earth Wallet")
                     .font(EarthType.display)
                     .foregroundStyle(theme.colors.textPrimary)
-                Text("A self-custody wallet for \(Constants.chainID). Your recovery phrase never leaves this device.")
+                Text("People are private; power and public money are public. Self-custody for \(Constants.chainID)—your recovery phrase never leaves this device.")
                     .font(EarthType.body)
-                    .foregroundStyle(theme.colors.textTertiary)
+                    .foregroundStyle(theme.colors.textSecondary)
                 Spacer()
                 EarthButton(title: "Create a new wallet") { route = .create }
                 EarthButton(title: "I have a recovery phrase", role: .secondary) { route = .restore }
             }
             .padding(theme.space.gutter)
-            .background(theme.colors.bgPrimary)
+            .background(theme.colors.bgSecondary.ignoresSafeArea())
             .navigationDestination(item: $route) { NewWalletFlow(restoring: $0 == .restore) }
         }
     }
@@ -545,9 +556,20 @@ struct PinKeypad: View {
     var body: some View {
         VStack(spacing: 0) {
             Spacer()
-            EarthAsset.logo?
-                .resizable().scaledToFit()
-                .frame(width: 88, height: 88)
+            ZStack {
+                Circle()
+                    .strokeBorder(theme.colors.accentBorder, lineWidth: 1)
+                    .frame(width: 118, height: 118)
+                Circle()
+                    .fill(theme.colors.bgPrimary)
+                    .frame(width: 88, height: 88)
+                    .overlay {
+                        Circle().strokeBorder(theme.colors.strokePrimary, lineWidth: 1)
+                    }
+                EarthAsset.logo?
+                    .resizable().scaledToFit()
+                    .frame(width: 58, height: 58)
+            }
 
             Spacer().frame(height: theme.space.x24)
             Text(title)
@@ -561,11 +583,16 @@ struct PinKeypad: View {
                 .padding(.horizontal, theme.space.gutter)
 
             Spacer().frame(height: theme.space.x24)
-            HStack(spacing: 12) {
+            HStack(spacing: 14) {
                 ForEach(0 ..< 4, id: \.self) { index in
+                    let active = enabled && index < pin.count
                     Circle()
-                        .fill(dot(index))
+                        .fill(active ? theme.colors.brandButtonBg : theme.colors.bgPrimary)
                         .frame(width: 14, height: 14)
+                        .overlay {
+                            Circle()
+                                .strokeBorder(active ? Color.clear : theme.colors.strokePrimary, lineWidth: 1.5)
+                        }
                 }
             }
 
@@ -575,7 +602,7 @@ struct PinKeypad: View {
                     HStack(spacing: 12) {
                         ForEach(row, id: \.self) { key in
                             if key.isEmpty {
-                                Color.clear.frame(width: 72, height: 72)
+                                Color.clear.frame(width: 74, height: 74)
                             } else {
                                 keycap(key)
                             }
@@ -585,7 +612,8 @@ struct PinKeypad: View {
             }
             Spacer().frame(height: theme.space.x32)
         }
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(theme.colors.bgSecondary.ignoresSafeArea())
         .onChange(of: pin) { _, value in
             guard value.count == 4 else { return }
             let entered = value
@@ -612,10 +640,13 @@ struct PinKeypad: View {
             Text(key)
                 .font(EarthType.headline)
                 .foregroundStyle(enabled ? theme.colors.textPrimary : theme.colors.textTertiary)
-                .frame(width: 72, height: 72)
-                .background(theme.colors.bgSecondary, in: .circle)
+                .frame(width: 74, height: 74)
+                .background(theme.colors.bgPrimary, in: .circle)
+                .overlay {
+                    Circle().strokeBorder(theme.colors.strokePrimary, lineWidth: 1)
+                }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(EarthPressStyle())
         .disabled(!enabled)
     }
 }

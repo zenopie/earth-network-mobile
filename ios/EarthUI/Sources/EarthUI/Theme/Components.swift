@@ -16,7 +16,8 @@ struct EarthLabel: View {
 
     var body: some View {
         Text(text.uppercased())
-            .font(EarthType.bodySmall)
+            .font(.system(size: 11.5, weight: .semibold))
+            .tracking(0.9)
             .foregroundStyle(theme.colors.textTertiary)
     }
 }
@@ -237,13 +238,19 @@ struct EarthButton: View {
         Button(action: action) {
             HStack(spacing: theme.space.x8) {
                 if busy { ProgressView().controlSize(.small).tint(foreground) }
-                Text(title).font(EarthType.body)
+                Text(title).font(EarthType.label)
             }
             .frame(maxWidth: .infinity, minHeight: theme.space.buttonHeight)
             .foregroundStyle(foreground)
             .background(background, in: .rect(cornerRadius: theme.space.radiusMd))
+            .overlay {
+                if role == .secondary && isEnabled && !busy {
+                    RoundedRectangle(cornerRadius: theme.space.radiusMd)
+                        .strokeBorder(theme.colors.accentBorder, lineWidth: 1)
+                }
+            }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(EarthPressStyle())
         .disabled(busy || !isEnabled)
     }
 
@@ -316,6 +323,18 @@ struct EarthGlyph: View {
             .foregroundStyle(theme.colors.accentInk)
             .frame(width: size, height: size)
             .background(theme.colors.accentTint, in: .circle)
+            .overlay {
+                Circle().strokeBorder(theme.colors.accentBorder, lineWidth: 1)
+            }
+    }
+}
+
+/// Tactile press scale for primary buttons and home action tiles.
+struct EarthPressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .animation(.spring(response: 0.22, dampingFraction: 0.72), value: configuration.isPressed)
     }
 }
 

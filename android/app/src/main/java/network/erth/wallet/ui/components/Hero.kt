@@ -2,6 +2,7 @@ package network.erth.wallet.ui.components
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -51,8 +52,8 @@ fun HeroAmount(amount: String, visible: Boolean = true) {
         if (frac.isNotEmpty()) {
             Text(
                 text = ".$frac",
-                style = EarthTypography.textXs.copy(fontWeight = FontWeight.SemiBold),
-                color = EarthColors.Text.textPrimary,
+                style = EarthTypography.textSm.copy(fontWeight = FontWeight.SemiBold),
+                color = EarthColors.Text.textTertiary,
                 modifier = Modifier.padding(top = 8.dp),
             )
         }
@@ -87,11 +88,18 @@ fun HeroLine(text: String, color: Color = EarthColors.Text.textTertiary, icon: I
 @Composable
 fun HeroIcon(icon: Int, size: Dp = 64.dp, muted: Boolean = false) {
     Box(
-        Modifier.size(size).background(if (muted) EarthColors.Surfaces.bgTertiary else EarthAccent.tint, CircleShape),
+        Modifier
+            .size(size)
+            .background(if (muted) EarthColors.Surfaces.bgTertiary else EarthAccent.tint, CircleShape)
+            .border(
+                1.dp,
+                if (muted) EarthColors.Surfaces.strokePrimary else EarthAccent.tintBorder,
+                CircleShape,
+            ),
         contentAlignment = Alignment.Center,
     ) {
         Image(
-            painterResource(icon), null, Modifier.size(size * 0.45f),
+            painterResource(icon), null, Modifier.size(size * 0.44f),
             colorFilter = ColorFilter.tint(if (muted) EarthColors.Text.textTertiary else EarthAccent.ink),
         )
     }
@@ -100,7 +108,13 @@ fun HeroIcon(icon: Int, size: Dp = 64.dp, muted: Boolean = false) {
 /** A letter in a circle: a wallet or a validator, which have no logos. */
 @Composable
 fun HeroInitial(name: String, size: Dp = 64.dp) {
-    Box(Modifier.size(size).background(EarthAccent.tint, CircleShape), contentAlignment = Alignment.Center) {
+    Box(
+        Modifier
+            .size(size)
+            .background(EarthAccent.tint, CircleShape)
+            .border(1.dp, EarthAccent.tintBorder, CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
         Text(
             name.take(1).uppercase().ifEmpty { "?" },
             style = EarthTypography.textMd.copy(fontSize = (size.value * 0.4f).sp),

@@ -2,7 +2,11 @@ package network.erth.wallet.ui.home
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -135,26 +139,27 @@ fun HomeScreen(
         modifier = modifier.fillMaxSize(),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(10.dp))
         BalanceWidget(
             erth = erthBalance,
             anml = anmlBalance,
             visible = balancesVisible,
+            registered = registered,
         )
         privateNotice?.let {
             Text(
                 text = "Private balances, stake and registration: $it",
                 style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
                 color = androidx.compose.material3.MaterialTheme.colorScheme.error,
-                modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 6.dp),
             )
         }
         reminders.forEach { (text, open) ->
-            network.erth.wallet.ui.privacy.ReminderBanner(text, open, Modifier.padding(horizontal = 24.dp))
+            network.erth.wallet.ui.privacy.ReminderBanner(text, open, Modifier.padding(horizontal = 20.dp, vertical = 3.dp))
         }
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(14.dp))
         HomeActions(
-            modifier = Modifier.zIndex(1f).offset(y = 8.dp).padding(horizontal = 24.dp),
+            modifier = Modifier.padding(horizontal = 20.dp),
             onReceive = onReceive,
             onSend = onSend,
             panel = panel,
@@ -167,7 +172,7 @@ fun HomeScreen(
             anmlClaimableDays = anmlClaimableDays,
             registered = registered,
         )
-        Spacer(Modifier.height(2.dp))
+        Spacer(Modifier.height(16.dp))
         HomeListPanel(
             panel = panel,
             activity = activity,
@@ -215,17 +220,70 @@ fun HomeScreen(
  * really "not loaded yet" is the one wrong answer a wallet must never give.
  */
 @Composable
-private fun BalanceWidget(erth: String?, anml: String?, visible: Boolean) {
+private fun BalanceWidget(
+    erth: String?,
+    anml: String?,
+    visible: Boolean,
+    registered: Boolean?,
+) {
     val shimmer = rememberEarthShimmer()
+    val cardShape = RoundedCornerShape(24.dp)
 
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp)
+            .clip(cardShape)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(Color(0xFFFFFFFF), Color(0xFFF6FBF7)),
+                ),
+            )
+            .border(1.dp, EarthColors.Surfaces.strokePrimary, cardShape)
+            .padding(horizontal = 20.dp, vertical = 20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "TOTAL BALANCE",
+                style = EarthTypography.textXs.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = androidx.compose.ui.unit.TextUnit(0.9f, androidx.compose.ui.unit.TextUnitType.Sp),
+                ),
+                color = EarthColors.Text.textTertiary,
+            )
+            if (registered == true) {
+                Row(
+                    modifier = Modifier
+                        .background(EarthAccent.tint, RoundedCornerShape(999.dp))
+                        .border(1.dp, EarthAccent.tintBorder, RoundedCornerShape(999.dp))
+                        .padding(horizontal = 9.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.size(6.dp).background(EarthAccent.ink, CircleShape))
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = "Verified Human",
+                        style = EarthTypography.textXs.copy(fontWeight = FontWeight.SemiBold),
+                        color = EarthAccent.ink,
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+
         Row(verticalAlignment = Alignment.CenterVertically) {
             Image(
-                modifier = Modifier.size(28.dp),
+                modifier = Modifier.size(30.dp),
                 painter = painterResource(R.drawable.ic_erth_logo),
                 contentDescription = null,
             )
-            Spacer(Modifier.width(6.dp))
+            Spacer(Modifier.width(8.dp))
             when {
                 !visible -> Text(
                     text = "-----",
@@ -233,34 +291,40 @@ private fun BalanceWidget(erth: String?, anml: String?, visible: Boolean) {
                     color = EarthColors.Text.textPrimary,
                 )
                 erth == null -> Box(Modifier.shimmer(shimmer)) {
-                    ShimmerRectangle(width = 120.dp, height = 34.dp)
+                    ShimmerRectangle(width = 132.dp, height = 36.dp)
                 }
                 else -> SplitAmount(erth)
             }
         }
 
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(12.dp))
 
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            modifier = Modifier
+                .background(EarthColors.Surfaces.bgPrimary, RoundedCornerShape(999.dp))
+                .border(1.dp, EarthColors.Surfaces.strokePrimary, RoundedCornerShape(999.dp))
+                .padding(horizontal = 12.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Image(
                 modifier = Modifier.size(16.dp),
                 painter = painterResource(R.drawable.anml),
                 contentDescription = null,
             )
-            Spacer(Modifier.width(4.dp))
+            Spacer(Modifier.width(6.dp))
             when {
                 !visible -> Text(
                     text = "---",
-                    style = EarthTypography.textMd,
-                    color = EarthColors.Text.textTertiary,
+                    style = EarthTypography.textSm.copy(fontWeight = FontWeight.Medium),
+                    color = EarthColors.Text.textSecondary,
                 )
                 anml == null -> Box(Modifier.shimmer(shimmer)) {
-                    ShimmerRectangle(width = 56.dp, height = 16.dp)
+                    ShimmerRectangle(width = 56.dp, height = 14.dp)
                 }
                 else -> Text(
-                    text = "$anml ANML",
-                    style = EarthTypography.textMd,
-                    color = EarthColors.Text.textTertiary,
+                    text = "$anml ANML shielded",
+                    style = EarthTypography.textSm.copy(fontWeight = FontWeight.Medium),
+                    color = EarthColors.Text.textSecondary,
                 )
             }
         }
@@ -280,8 +344,8 @@ private fun SplitAmount(amount: String) {
     if (frac.isNotEmpty()) {
         Text(
             text = ".$frac",
-            style = EarthTypography.textXs.copy(fontWeight = FontWeight.SemiBold),
-            color = EarthColors.Text.textPrimary,
+            style = EarthTypography.textSm.copy(fontWeight = FontWeight.SemiBold),
+            color = EarthColors.Text.textTertiary,
             modifier = Modifier.padding(top = 8.dp),
         )
     }
@@ -368,11 +432,9 @@ private fun HomeActions(
                 text = stringRes(claimLabel),
                 icon = R.drawable.anml,
                 onClick = if (notRegistered) onRegister else onClaimAnml,
-                // Greyed out when the day's claim is already taken, and again
-                // when there is no registration to claim against — both are
-                // "nothing to collect", and both should look it.
                 isEnabled = notRegistered || claimable,
                 tint = false,
+                accent = notRegistered || claimable,
             ),
         )
     }
@@ -404,10 +466,16 @@ private fun HomeListPanel(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)),
+                .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                .background(EarthAccent.surface)
+                .border(
+                    1.dp,
+                    EarthColors.Surfaces.strokePrimary,
+                    RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                ),
             contentPadding = PaddingValues(
-                top = 24.dp,
-                bottom = contentPadding.calculateBottomPadding(),
+                top = 14.dp,
+                bottom = contentPadding.calculateBottomPadding() + 16.dp,
             ),
         ) {
             item {
