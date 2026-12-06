@@ -16,7 +16,7 @@ struct SendSheet: View {
     /// privately from notes; a transparent one from the account, or from notes
     /// as an unshield (the amount is public as it leaves the pool, the sender
     /// is not).
-    @State private var source = Source.account
+    @State private var source = Source.shielded
 
     enum Source: Hashable { case account, shielded }
 
