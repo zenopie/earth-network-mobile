@@ -187,11 +187,16 @@ public final class AppModel {
 
     public private(set) var refreshing = false
     /// The last query failure, if the most recent refresh did not complete.
-    ///
-    /// Shown as a banner rather than an alert: a wallet that cannot reach the
-    /// chain still has an address to show and a phrase to back up, and a modal
-    /// would block both.
     public private(set) var lastError: String?
+
+    /// Unified Govern state (Caretaker, Groundworks, Proposals) owned directly
+    /// by AppModel so Govern opens instantaneously without re-fetching on tap.
+    let streams = StreamsModel()
+    /// Chain staking unbonding period (seconds), shared across Earn & Wallet.
+    public private(set) var stakingUnbondingSeconds: Int64?
+    /// Active optimistic transaction effects applied immediately after broadcast
+    /// and reconciled automatically once the tx's block lands.
+    public private(set) var optimisticEffects: [OptimisticEffect] = []
 
     /// The unlock secret, held only while the app is unlocked.
     ///
@@ -370,9 +375,10 @@ public final class AppModel {
             address = wallets[selected].address
             walletName = wallets[selected].name
             lastError = nil
+            hydrateFromCache()
             openPrivacy()
             phase = .ready
-            await refresh()
+            Task { await refresh() }
             return .unlocked
         } catch {
             switch error {
@@ -496,9 +502,10 @@ public final class AppModel {
             address = wallets[selected].address
             walletName = wallets[selected].name
             lastError = nil
+            hydrateFromCache()
             openPrivacy()
             phase = .ready
-            await refresh()
+            Task { await refresh() }
             return .unlocked
         } catch {
             // A cancelled prompt is not a failure worth reporting — the PIN
@@ -582,9 +589,10 @@ public final class AppModel {
         UserDefaults.standard.set(name, forKey: "walletName")
         UserDefaults.standard.set(0, forKey: "selectedWallet")
         address = try EarthKey(mnemonic: mnemonic).address
+        hydrateFromCache()
         openPrivacy()
         phase = .ready
-        await refresh()
+        Task { await refresh() }
     }
 
     public func forget() {
@@ -596,6 +604,8 @@ public final class AppModel {
         SentTxLog.standard.clearAll()
         ReferralStore.clear()
         Explorer.forgetLookups()
+        ChainCache.clear()
+        optimisticEffects = []
         store.delete()
         sessionPin = nil
         PrivacySession.setDataKey(nil)
@@ -627,6 +637,7 @@ public final class AppModel {
         store.delete()
         SentTxLog.standard.clearAll()
         ReferralStore.clear()
+        ChainCache.clear()
         // The attempt count lives in the Keychain too, and has nothing left
         // to protect once the vault is gone.
         UnlockAttempts.recordSuccess()
@@ -657,11 +668,13 @@ public final class AppModel {
         UserDefaults.standard.set(walletName, forKey: "walletName")
 
         endPass()
+        optimisticEffects = []
         balances = [:]
         activity = nil
         publicActivity = nil
         closePrivacy()
         loaded.subtract(Self.walletParts)
+        hydrateFromCache()
         openPrivacy()
         delegations = []
         unbondings = []
@@ -731,6 +744,7 @@ public final class AppModel {
 
     public func lock() {
         endPass()
+        optimisticEffects = []
         closePrivacy()
         sessionPin = nil
         PrivacySession.setDataKey(nil)
@@ -868,6 +882,169 @@ public final class AppModel {
         // A handle tx changes the directory the cache holds for ten minutes.
         await invalidateHandles()
         await refresh()
+        reconcileOptimistic(hash: hash)
+    }
+
+    // MARK: - unified optimistic & cache layer
+
+    public func applyOptimistic(_ effect: OptimisticEffect) {
+        pruneExpiredOptimistic()
+        optimisticEffects.removeAll { !$0.hash.isEmpty && $0.hash == effect.hash }
+        optimisticEffects.insert(effect, at: 0)
+        dataVersion &+= 1
+    }
+
+    public func reconcileOptimistic(hash: String?) {
+        pruneExpiredOptimistic()
+        if let hash, !hash.isEmpty {
+            optimisticEffects.removeAll { $0.hash.caseInsensitiveCompare(hash) == .orderedSame }
+        }
+        dataVersion &+= 1
+    }
+
+    private func pruneExpiredOptimistic() {
+        optimisticEffects.removeAll { $0.isExpired }
+    }
+
+    public var hasPendingTx: Bool {
+        optimisticEffects.contains { !$0.isExpired }
+    }
+
+    public var isClaimingAnml: Bool {
+        optimisticEffects.contains { !$0.isExpired && $0.claimingAnml }
+    }
+
+    public var liveStatus: LiveStatus {
+        if hasPendingTx { return .updating }
+        if lastError != nil { return .offline }
+        let behind = !has(.privacy) || (chainHeight > 0 && chainHeight > syncedHeight + 3)
+        return behind ? .syncing : .live
+    }
+
+    /// Public balance with active optimistic deltas applied (clamped ≥ 0).
+    public func displayBalance(_ token: Token) -> BigInt {
+        let base = balance(token)
+        let delta = optimisticEffects
+            .filter { !$0.isExpired }
+            .reduce(BigInt(0)) { $0 + ($1.publicDeltas[token.denom] ?? 0) }
+        return max(0, base + delta)
+    }
+
+    /// Shielded balance with active optimistic deltas applied (clamped ≥ 0).
+    public func displayShielded(_ denom: String) -> UInt64 {
+        let base = Int64(clamping: shielded[denom] ?? 0)
+        let delta = optimisticEffects
+            .filter { !$0.isExpired }
+            .reduce(Int64(0)) { $0 + ($1.shieldedDeltas[denom] ?? 0) }
+        return UInt64(max(0, base + delta))
+    }
+
+    /// Unified spendable ERTH (public + shielded + optimistic deltas).
+    public var displayErth: BigInt {
+        displayBalance(.erth) + BigInt(displayShielded("uerth"))
+    }
+
+    /// Unified ANML (public + shielded + optimistic deltas).
+    public var displayAnml: BigInt {
+        displayBalance(.anml) + BigInt(displayShielded("uanml"))
+    }
+
+    /// Unified private stake ERTH value with optimistic stake/unstake deltas.
+    public var displayStakedErth: UInt64 {
+        let base = Int64(clamping: privateStakeValue)
+        let delta = optimisticEffects
+            .filter { !$0.isExpired }
+            .reduce(Int64(0)) { $0 + $1.stakedErthDelta }
+        return UInt64(max(0, base + delta))
+    }
+
+    /// Unified activity feed: instant optimistic pending rows merged cleanly
+    /// above confirmed rows, automatically deduplicated by tx hash.
+    var displayActivity: [ActivityEntry]? {
+        let pendingRows = optimisticEffects
+            .filter { !$0.isExpired }
+            .compactMap(\.activityEntry)
+        guard let confirmed = activity else {
+            return pendingRows.isEmpty ? nil : pendingRows
+        }
+        if pendingRows.isEmpty { return confirmed }
+        let confirmedHashes = Set(confirmed.compactMap { $0.hash?.lowercased() })
+        let fresh = pendingRows.filter { row in
+            guard let h = row.hash?.lowercased() else { return true }
+            return !confirmedHashes.contains(h)
+        }
+        return fresh + confirmed
+    }
+
+    /// Total LP shares held across all pools (public + private).
+    public var totalLPShares: BigInt {
+        pools.reduce(BigInt(0)) { $0 + lpShares(poolID: $1.id) }
+    }
+
+    /// Best APR across all active pools (nil until pools, dex params, and LP share load).
+    public var bestPoolApr: Double? {
+        guard has(.pools), has(.dexParams), let share = lpOptionShare, !pools.isEmpty else { return nil }
+        return pools.compactMap {
+            AprMath.apr(for: $0, allPools: pools, lpOptionShare: share, swapFeePercent: swapFeePercent)?.total
+        }.max()
+    }
+
+    private func hydrateFromCache() {
+        guard let snap = ChainCache.load() else { return }
+        if !snap.pools.isEmpty, !has(.pools) {
+            self.pools = snap.pools.map(\.asPool)
+            loaded.insert(.pools)
+        }
+        if let feeStr = snap.swapFeePercent, let d = Decimal(string: feeStr), !has(.dexParams) {
+            self.swapFeePercent = d
+            self.lpUnbondingSeconds = snap.lpUnbondingSeconds ?? self.lpUnbondingSeconds
+            loaded.insert(.dexParams)
+        }
+        if let share = snap.lpOptionShare, self.lpOptionShare == nil {
+            self.lpOptionShare = share
+        }
+        if let bondedStr = snap.totalBonded, let b = BigInt(bondedStr), !has(.bonded) {
+            self.totalBonded = b
+            loaded.insert(.bonded)
+        }
+        if let unb = snap.stakingUnbondingSeconds, self.stakingUnbondingSeconds == nil {
+            self.stakingUnbondingSeconds = unb
+        }
+        if snap.chainHeight > self.chainHeight {
+            self.chainHeight = snap.chainHeight
+        }
+        if !address.isEmpty, let cachedBal = snap.publicBalancesByAddress[address], !has(.balances) {
+            self.balances = cachedBal.compactMapValues { BigInt($0) }
+            loaded.insert(.balances)
+        }
+    }
+
+    private func persistCache() {
+        var existing = ChainCache.load() ?? ChainCache.Snapshot(
+            savedAt: 0,
+            chainHeight: 0,
+            totalBonded: nil,
+            swapFeePercent: nil,
+            lpUnbondingSeconds: nil,
+            lpOptionShare: nil,
+            stakingUnbondingSeconds: nil,
+            pools: [],
+            publicBalancesByAddress: [:]
+        )
+        existing.savedAt = Int64(Date().timeIntervalSince1970)
+        if chainHeight > 0 { existing.chainHeight = chainHeight }
+        if has(.bonded) { existing.totalBonded = totalBonded.description }
+        if has(.dexParams) {
+            existing.swapFeePercent = NSDecimalNumber(decimal: swapFeePercent).stringValue
+            existing.lpUnbondingSeconds = lpUnbondingSeconds
+        }
+        if let lpOptionShare { existing.lpOptionShare = lpOptionShare }
+        if let stakingUnbondingSeconds { existing.stakingUnbondingSeconds = stakingUnbondingSeconds }
+        if has(.pools) { existing.pools = pools.map(ChainCache.CachedPool.init) }
+        if has(.balances), !address.isEmpty {
+            existing.publicBalancesByAddress[address] = balances.mapValues(\.description)
+        }
+        ChainCache.save(existing)
     }
 
     /// The block `hash` landed in, polled for up to three minutes: an
@@ -883,69 +1060,116 @@ public final class AppModel {
         return nil
     }
 
+    /// Progressive streaming refresh: every independent chain read writes to
+    /// `@Observable` the instant it arrives instead of blocking behind the
+    /// slowest query or full privacy sync.
     private func load() async {
         guard !address.isEmpty else { return }
         let gen = generation, address = self.address
-        // Whether what this pass read still belongs on screen.
         let current = { [unowned self] in !Task.isCancelled && gen == self.generation && address == self.address }
+        let client = self.client
 
-        // One probe that is allowed to throw.
-        //
-        // Every query below swallows its failure and returns empty, which is
-        // right for them — a fresh account has no balances and a young chain
-        // has no pools, and neither is an error. But it leaves nothing able to
-        // tell "empty" from "unreachable", so the banner would never appear at
-        // the one moment it is needed. This asks the chain a question it always
-        // has an answer to.
-        async let reachable = probe()
+        await withTaskGroup(of: Void.self) { group in
+            // 1. Reachability probe
+            group.addTask { @MainActor in
+                let err = await self.probe()
+                guard current() else { return }
+                self.lastError = err
+            }
 
-        // Each read is nil when the node could not be asked, which keeps
-        // what is on screen rather than writing an empty answer over it.
-        async let balances = try? client.fetchBalances(address)
-        async let privacySync: Void = syncPrivacy()
-        async let pools = try? client.fetchPools()
-        async let dexParams = try? client.fetchDexParams()
-        async let lpQueue = try? client.fetchUnbondings(address)
-        async let validatorList = PrivacyQueries(rest: client.rest).validators()
-        async let delegations = try? client.fetchDelegations(address)
-        async let unbondings = try? client.fetchUnbondingDelegations(address)
-        async let rewards = try? client.fetchTotalRewards(address)
-        async let bonded = try? client.fetchTotalBonded()
-        async let transactions = client.transactions(hashes: SentTxLog.standard.hashes(for: address))
-        async let status = client.status()
-        async let proposals = client.proposals(limit: 20)
+            // 2. Public balances (lands first — ~150ms)
+            group.addTask { @MainActor in
+                if let b = try? await client.fetchBalances(address), current() {
+                    self.balances = b.compactMapValues { BigInt($0) }
+                    self.loaded.insert(.balances)
+                    self.dataVersion &+= 1
+                }
+            }
 
-        // Everything read before anything is written: a pass cancelled or
-        // overtaken by a wallet switch writes nothing at all.
-        let read = (balances: await balances, pools: await pools, dexParams: await dexParams,
-                    lpQueue: await lpQueue, validators: try? await validatorList, delegations: await delegations,
-                    unbondings: await unbondings, rewards: await rewards, bonded: await bonded,
-                    transactions: await transactions, height: await status?.height, reachable: await reachable)
-        await privacySync
-        let proposalList = await proposals
-        guard current() else { return }
+            // 3. Privacy sync (streams independently without blocking public UI)
+            group.addTask { @MainActor in
+                await self.syncPrivacy()
+                guard current() else { return }
+                self.streams.syncPrivateSplits(model: self)
+                self.dataVersion &+= 1
+            }
 
-        if let b = read.balances { self.balances = b.compactMapValues { BigInt($0) }; loaded.insert(.balances) }
-        if let p = read.pools { self.pools = p; loaded.insert(.pools) }
-        if let d = read.dexParams {
-            self.swapFeePercent = Decimal(string: d.swapFeePercent) ?? self.swapFeePercent
-            self.lpUnbondingSeconds = d.lpUnbondingSeconds
-            loaded.insert(.dexParams)
+            // 4. Pools & DEX params
+            group.addTask { @MainActor in
+                async let p = try? client.fetchPools()
+                async let d = try? client.fetchDexParams()
+                let (pools, dex) = await (p, d)
+                guard current() else { return }
+                if let pools { self.pools = pools; self.loaded.insert(.pools) }
+                if let dex {
+                    self.swapFeePercent = Decimal(string: dex.swapFeePercent) ?? self.swapFeePercent
+                    self.lpUnbondingSeconds = dex.lpUnbondingSeconds
+                    self.loaded.insert(.dexParams)
+                }
+                self.dataVersion &+= 1
+            }
+
+            // 5. Validators + total bonded + staking timing
+            group.addTask { @MainActor in
+                async let v = try? PrivacyQueries(rest: client.rest).validators()
+                async let b = try? client.fetchTotalBonded()
+                async let timing = try? PrivacyQueries(rest: client.rest).stakingTiming()
+                let (validators, bonded, st) = await (v, b, timing)
+                guard current() else { return }
+                self.applyValidatorList(validators ?? PrivacyQueries.cachedValidators)
+                if let bonded { self.totalBonded = BigInt(bonded) ?? 0; self.loaded.insert(.bonded) }
+                if let st { self.stakingUnbondingSeconds = st.unbondingSeconds }
+                self.dataVersion &+= 1
+            }
+
+            // 6. Account staking / LP unbondings / rewards
+            group.addTask { @MainActor in
+                async let q = try? client.fetchUnbondings(address)
+                async let d = try? client.fetchDelegations(address)
+                async let u = try? client.fetchUnbondingDelegations(address)
+                async let r = try? client.fetchTotalRewards(address)
+                let (lpQ, del, unb, rew) = await (q, d, u, r)
+                guard current() else { return }
+                if let lpQ { self.lpUnbondings = lpQ; self.loaded.insert(.lpQueue) }
+                if let del { self.delegations = del; self.loaded.insert(.delegations) }
+                if let unb { self.unbondings = unb; self.loaded.insert(.unbondings) }
+                if let rew { self.rewards = BigInt(rew) ?? 0; self.loaded.insert(.rewards) }
+                self.dataVersion &+= 1
+            }
+
+            // 7. Activity & chain tip height
+            group.addTask { @MainActor in
+                async let txs = client.transactions(hashes: SentTxLog.standard.hashes(for: address))
+                async let status = client.status()
+                let (transactions, st) = await (txs, status)
+                guard current() else { return }
+                self.publicActivity = transactions.compactMap { ActivityEntry(tx: $0, self: address) }
+                self.mergeActivity()
+                if let h = st?.height, h > 0 { self.chainHeight = UInt64(h) }
+                self.dataVersion &+= 1
+            }
+
+            // 8. Unified Govern (Caretaker, Groundworks + LP emission share, Proposals)
+            group.addTask { @MainActor in
+                await self.streams.load(model: self)
+                guard current() else { return }
+                if let total = Double(self.streams.groundworks.stream.totalWeight), total > 0 {
+                    let lp = self.streams.groundworks.stream.options
+                        .filter { $0.handler == "lp_rewards" }
+                        .compactMap { Double($0.amountAllocated) }
+                        .reduce(0, +)
+                    self.lpOptionShare = lp / total
+                } else if self.streams.groundworks.loaded {
+                    self.lpOptionShare = 0
+                }
+                self.dataVersion &+= 1
+                await EarthNotifications.notifyNewProposals(self.streams.proposals)
+            }
         }
-        if let q = read.lpQueue { self.lpUnbondings = q; loaded.insert(.lpQueue) }
-        applyValidatorList(read.validators ?? PrivacyQueries.cachedValidators)
-        if let d = read.delegations { self.delegations = d; loaded.insert(.delegations) }
-        if let u = read.unbondings { self.unbondings = u; loaded.insert(.unbondings) }
-        if let r = read.rewards { self.rewards = BigInt(r) ?? 0; loaded.insert(.rewards) }
-        if let b = read.bonded { self.totalBonded = BigInt(b) ?? 0; loaded.insert(.bonded) }
-        self.publicActivity = read.transactions.compactMap { ActivityEntry(tx: $0, self: address) }
-        mergeActivity()
-        // The node's tip as read, not a running maximum: after a relaunch the
-        // old chain's heights are not this one's.
-        if let h = read.height, h > 0 { chainHeight = UInt64(h) }
-        lastError = read.reachable
-        dataVersion &+= 1
-        await EarthNotifications.notifyNewProposals(proposalList)
+
+        guard current() else { return }
+        pruneExpiredOptimistic()
+        persistCache()
     }
 
     /// One list: the public rows and the private ones, newest first. Private

@@ -285,7 +285,7 @@ struct EarthPillButton: View {
                 .background(background, in: .capsule)
                 .contentShape(.capsule)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(EarthPressStyle())
     }
 
     private var foreground: Color {

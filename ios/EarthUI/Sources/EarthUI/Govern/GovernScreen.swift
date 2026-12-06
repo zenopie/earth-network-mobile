@@ -18,8 +18,9 @@ import SwiftUI
 struct GovernScreen: View {
     @Environment(\.earth) private var theme
     @Environment(AppModel.self) private var model
-    @State private var streams = StreamsModel()
     @State private var route: Route?
+
+    private var streams: StreamsModel { model.streams }
 
     enum Route: Hashable, Identifiable {
         case stream(caretaker: Bool)
@@ -77,8 +78,9 @@ struct GovernScreen: View {
         .refreshable { await model.refresh() }
         .background(theme.colors.bgPrimary)
         .scrollContentBackground(.hidden)
-        // Again whenever the app's data does: a tx, a pull, a wallet switch.
-        .task(id: model.dataVersion) { await streams.load(model: model) }
+        .task {
+            if !streams.loaded { await streams.load(model: model) }
+        }
         #if targetEnvironment(simulator)
         // `-demoStream groundworks` opens a stream, as `-demoTab` opens a tab.
         .task {
@@ -233,6 +235,20 @@ final class StreamsModel {
         if let p { self.proposals = p; proposalsLoaded = true }
         loaded = true
     }
+
+    /// Recomputes private splits from AppModel immediately once privacy sync lands.
+    func syncPrivateSplits(model: AppModel) {
+        let mineCaretaker = model.caretakerSplit
+            .sorted { $0.key < $1.key }
+            .map { Allocation.Weight(optionID: $0.key, percent: $0.value) }
+        let mineGroundworks = model.groundworksSplit
+            .sorted { $0.key < $1.key }
+            .map { Allocation.Weight(optionID: $0.key, percent: $0.value) }
+        caretaker.mine = mineCaretaker
+        caretaker.mineLoaded = model.has(.privacy)
+        groundworks.mine = mineGroundworks
+        groundworks.mineLoaded = model.has(.groundworks)
+    }
 }
 
 struct GovernRow: View {
@@ -246,35 +262,35 @@ struct GovernRow: View {
     var body: some View {
         Button(action: action) {
             HStack(alignment: .center) {
-                VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 3) {
                     Text(title)
-                        .font(EarthType.body).fontWeight(.semibold)
+                        .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(theme.colors.textPrimary)
                     FigureText(detail)
-                        .font(EarthType.bodySmall)
+                        .font(.system(size: 14))
                         .foregroundStyle(theme.colors.textTertiary)
                         .multilineTextAlignment(.leading)
-                    Spacer().frame(height: theme.space.x4)
+                    Spacer().frame(height: 3)
                     if loading {
                         RoundedRectangle(cornerRadius: 4)
                             .fill(theme.colors.bgTertiary)
                             .frame(width: 140, height: 12)
                     } else if let status {
                         FigureText(status)
-                            .font(EarthType.bodySmall)
+                            .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(theme.colors.accentInk)
                             .multilineTextAlignment(.leading)
                     }
                 }
                 Spacer(minLength: theme.space.x8)
-                Text("›")
-                    .font(EarthType.textLg)
-                    .foregroundStyle(theme.colors.textTertiary)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(theme.colors.textDisabled)
             }
-            .padding(theme.space.x16)
+            .padding(18)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(theme.colors.bgSecondary, in: .rect(cornerRadius: 20))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(EarthPressStyle())
     }
 }

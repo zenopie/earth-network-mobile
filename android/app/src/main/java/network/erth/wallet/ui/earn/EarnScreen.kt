@@ -136,59 +136,66 @@ fun EarnScreen(
         modifier
             .fillMaxSize()
             .background(EarthColors.Surfaces.bgPrimary)
-            .verticalScroll(rememberScrollState())
             .padding(horizontal = dimens.gutter),
     ) {
-        Spacer(Modifier.height(dimens.space16))
-
-        EarthSegmented(
-            options = listOf("Stake", "Liquidity"),
-            selectedIndex = if (showPools) 1 else 0,
-            onSelect = { showPools = it == 1 },
-        )
-        Spacer(Modifier.height(dimens.space16))
-
-        if (showPools) {
-            PoolList(
-                pools = pools,
-                swapFeePercent = swapFeePercent,
-                lpOptionShare = lpOptionShare,
-                unbondings = lpUnbondings,
-                shares = lpShares,
-                onAdd = onAddLiquidity,
-                onRemove = onRemoveLiquidity,
-            )
-            Spacer(Modifier.height(dimens.space32))
-            return@Column
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 6.dp, bottom = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(24.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            EarnModeTab("Stake", active = !showPools) { showPools = false }
+            EarnModeTab("Liquidity", active = showPools) { showPools = true }
         }
 
-        val empty = view.loaded && privateStake.isEmpty() && unstaking.isEmpty()
-        StakeHero(view, privateStake, empty)
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState()),
+        ) {
+            if (showPools) {
+                PoolList(
+                    pools = pools,
+                    swapFeePercent = swapFeePercent,
+                    lpOptionShare = lpOptionShare,
+                    unbondings = lpUnbondings,
+                    shares = lpShares,
+                    onAdd = onAddLiquidity,
+                    onRemove = onRemoveLiquidity,
+                )
+                Spacer(Modifier.height(dimens.space32))
+                return@Column
+            }
 
-        Spacer(Modifier.height(dimens.space32))
-        Row(horizontalArrangement = Arrangement.spacedBy(dimens.space12)) {
-            PillButton("Stake", enabled = view.loaded && canStake, modifier = Modifier.weight(1f)) { onStake(null) }
-            if (view.loaded && !empty) {
-                // One row: straight to it. Several: pick first.
-                val leaving = privateStake.filter { it.free > 0 && !it.retired }
-                PillButton("Unstake", enabled = leaving.isNotEmpty(), primary = false, modifier = Modifier.weight(1f)) {
-                    onUnstake(leaving.singleOrNull()?.denom)
+            val empty = view.loaded && privateStake.isEmpty() && unstaking.isEmpty()
+            StakeHero(view, privateStake, empty)
+
+            Spacer(Modifier.height(dimens.space32))
+            Row(horizontalArrangement = Arrangement.spacedBy(dimens.space12)) {
+                PillButton("Stake", enabled = view.loaded && canStake, modifier = Modifier.weight(1f)) { onStake(null) }
+                if (view.loaded && !empty) {
+                    // One row: straight to it. Several: pick first.
+                    val leaving = privateStake.filter { it.free > 0 && !it.retired }
+                    PillButton("Unstake", enabled = leaving.isNotEmpty(), primary = false, modifier = Modifier.weight(1f)) {
+                        onUnstake(leaving.singleOrNull()?.denom)
+                    }
                 }
             }
-        }
-        // One button for every check-in due: shown from a month before the oldest vintage retires.
-        if (view.loaded && canStake && privateStake.any { it.checkInDue(view.now) }) {
-            Spacer(Modifier.height(dimens.space12))
-            PillButton("Check in", onClick = onCheckIn)
-        }
+            // One button for every check-in due: shown from a month before the oldest vintage retires.
+            if (view.loaded && canStake && privateStake.any { it.checkInDue(view.now) }) {
+                Spacer(Modifier.height(dimens.space12))
+                PillButton("Check in", onClick = onCheckIn)
+            }
 
-        Spacer(Modifier.height(dimens.space24))
-        privateStake.forEach { p ->
-            // A retiring row waits for the epoch end: nothing to tap.
-            StakeListRow(p, view) { if (p.retiring) Unit else if (p.retired) onWithdraw(p.denom) else opened = p.denom }
+            Spacer(Modifier.height(dimens.space24))
+            privateStake.forEach { p ->
+                // A retiring row waits for the epoch end: nothing to tap.
+                StakeListRow(p, view) { if (p.retiring) Unit else if (p.retired) onWithdraw(p.denom) else opened = p.denom }
+            }
+            unstaking.forEach { u -> UnstakingListRow(u, view) }
+            Spacer(Modifier.height(dimens.space32))
         }
-        unstaking.forEach { u -> UnstakingListRow(u, view) }
-        Spacer(Modifier.height(dimens.space32))
     }
 
     privateStake.firstOrNull { it.denom == opened && !it.retired }?.let { p ->
@@ -201,6 +208,29 @@ fun EarnScreen(
             onUnstake = { opened = null; onUnstake(p.denom) },
             onMerge = { opened = null; onMerge(p.denom) },
             onDismiss = { opened = null },
+        )
+    }
+}
+
+@Composable
+private fun EarnModeTab(title: String, active: Boolean, onClick: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .clickable(onClick = onClick)
+            .padding(vertical = 2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            text = title,
+            style = EarthTypography.textMd.copy(fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold),
+            color = if (active) EarthColors.Text.textPrimary else EarthColors.Text.textDisabled,
+        )
+        Spacer(Modifier.height(6.dp))
+        Box(
+            modifier = Modifier
+                .width(24.dp)
+                .height(2.5.dp)
+                .background(if (active) EarthColors.Text.textPrimary else Color.Transparent, RoundedCornerShape(999.dp)),
         )
     }
 }
@@ -307,11 +337,17 @@ private fun StakeHero(view: StakeView, rows: List<PrivateStakeRow>, empty: Boole
             !view.visible -> Text("-----", style = EarthTypography.header2.copy(fontWeight = FontWeight.SemiBold), color = EarthColors.Text.textPrimary)
             else -> BigAmount(formatUerth(total))
         }
-        Text("ERTH", style = EarthTypography.textMd, color = EarthColors.Text.textTertiary)
+        Text("ERTH staked", style = EarthTypography.textMd, color = EarthColors.Text.textTertiary)
         if (view.loaded) heroLine(view, rows, total, empty)?.let { (text, color) ->
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(10.dp))
             Text(text, style = EarthTypography.textMd.copy(fontSize = 15.sp), fontWeight = FontWeight.SemiBold, color = color)
         }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = "Auto-compounding · private rewards",
+            style = EarthTypography.textXs.copy(fontSize = 13.sp),
+            color = EarthColors.Text.textDisabled,
+        )
     }
 }
 

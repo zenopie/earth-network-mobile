@@ -28,36 +28,73 @@ struct PoolActionSheet: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: theme.space.x16) {
-                    Picker("", selection: $action) {
-                        Text("Add").tag(Action.add)
-                        Text("Withdraw").tag(Action.withdraw)
+                VStack(spacing: 0) {
+                    HStack(spacing: 28) {
+                        actionTab("Add", .add)
+                        actionTab("Withdraw", .withdraw)
                     }
-                    .pickerStyle(.segmented)
-
-                    Text("ERTH · \(token.symbol)")
-                        .font(EarthType.bodySmall)
-                        .foregroundStyle(theme.colors.textTertiary)
+                    .padding(.top, 12)
+                    .padding(.bottom, 22)
 
                     if action == .add { addFields } else { withdrawFields }
                 }
-                .padding(theme.space.gutter)
+                .padding(.horizontal, theme.space.gutter)
+                .padding(.bottom, 24)
             }
-            .navigationTitle(action == .add ? "Add liquidity" : "Withdraw liquidity")
+            .safeAreaInset(edge: .bottom) {
+                Group {
+                    if action == .add {
+                        EarthButton(title: "Review deposit") { reviewAdd() }
+                            .disabled(erthUnits <= 0 || tokenUnits <= 0 || overERTH || overToken)
+                    } else {
+                        EarthButton(title: "Review withdrawal") { reviewWithdraw() }
+                            .disabled(sharesUnits <= 0 || sharesUnits > shareBalance)
+                    }
+                }
+                .padding(.horizontal, theme.space.gutter)
+                .padding(.top, 12)
+                .padding(.bottom, 16)
+                .background(theme.colors.bgPrimary)
+            }
+            .navigationTitle("ERTH / \(token.symbol)")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button { dismiss() } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(theme.colors.textPrimary)
+                    }
+                    .accessibilityLabel("Close")
+                }
+            }
             .background(theme.colors.bgPrimary)
             .scrollContentBackground(.hidden)
         }
     }
 
+    private func actionTab(_ title: String, _ target: Action) -> some View {
+        let active = action == target
+        return Button {
+            action = target
+        } label: {
+            VStack(spacing: 6) {
+                Text(title)
+                    .font(.system(size: 16, weight: active ? .bold : .semibold))
+                    .foregroundStyle(active ? theme.colors.textPrimary : theme.colors.textDisabled)
+                Capsule()
+                    .fill(active ? theme.colors.textPrimary : Color.clear)
+                    .frame(width: 24, height: 2.5)
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+    }
+
     // MARK: - add
 
     private var addFields: some View {
-        VStack(alignment: .leading, spacing: theme.space.x16) {
-            // Two panels rather than two labelled fields: both sides go in
-            // together, and stacking them says that better than a column of
-            // inputs would.
+        VStack(alignment: .leading, spacing: 12) {
             depositField(
                 label: "ERTH",
                 text: erthText,
@@ -74,13 +111,17 @@ struct PoolActionSheet: View {
             )
 
             if overERTH || overToken {
-                Text("That is more \(overERTH ? "ERTH" : token.symbol) than you hold. Both sides go in together, at the pool's ratio.")
+                Text("Exceeds available \(overERTH ? "ERTH" : token.symbol). Both sides deposit at the pool's ratio.")
                     .font(EarthType.bodySmall)
                     .foregroundStyle(theme.colors.textError)
+                    .padding(.top, 4)
+            } else {
+                Text("Both sides deposit together at the current pool ratio.")
+                    .font(.system(size: 13))
+                    .foregroundStyle(theme.colors.textTertiary)
+                    .padding(.top, 4)
+                    .padding(.horizontal, 4)
             }
-
-            EarthButton(title: "Review deposit") { reviewAdd() }
-                .disabled(erthUnits <= 0 || tokenUnits <= 0 || overERTH || overToken)
         }
     }
 
@@ -113,42 +154,58 @@ struct PoolActionSheet: View {
     // MARK: - withdraw
 
     private var withdrawFields: some View {
-        VStack(alignment: .leading, spacing: theme.space.x16) {
-            EarthLabel("Shares to withdraw")
-            HStack {
+        VStack(spacing: 16) {
+            VStack(spacing: 10) {
                 TextField("0", text: $sharesText)
-                    .font(EarthType.amountField)
+                    .font(.system(size: 52, weight: .bold).monospacedDigit())
+                    .tracking(-1.4)
+                    .foregroundStyle(theme.colors.textPrimary)
+                    .multilineTextAlignment(.center)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.5)
+                    .minimumScaleFactor(0.45)
                     .keyboardType(.decimalPad)
                     .onChange(of: sharesText) { previous, new in
                         sharesText = Amounts.filterAmountInput(new, previous: previous)
                     }
-                Button("Half") { sharesText = Amounts.fromBaseUnits(shareBalance / 2) }
-                    .font(EarthType.bodySmall)
-                    .foregroundStyle(theme.colors.accentInk)
-                Button("Max") { sharesText = Amounts.fromBaseUnits(shareBalance) }
-                    .font(EarthType.bodySmall)
-                    .foregroundStyle(theme.colors.accentInk)
-            }
-            FigureText("Your shares \(Figures.when(holdingsLoaded, Figures.balance(shareBalance)))")
-                .font(EarthType.bodySmall)
-                .foregroundStyle(theme.colors.textTertiary)
 
-            // Not a detail to bury. The payout is priced when it matures, and
-            // the shares keep earning and keep their exposure the whole time —
-            // so withdrawing to escape a price move does not escape it.
+                HStack(spacing: 8) {
+                    FigureText("\(Figures.when(holdingsLoaded, Figures.balance(shareBalance))) shares available")
+                        .font(.system(size: 14, weight: .medium).monospacedDigit())
+                        .foregroundStyle(theme.colors.textTertiary)
+                    Button {
+                        sharesText = Amounts.fromBaseUnits(shareBalance / 2)
+                    } label: {
+                        Text("50%")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(theme.colors.textPrimary)
+                            .padding(.horizontal, 10)
+                            .frame(height: 24)
+                            .background(theme.colors.bgSecondary, in: .capsule)
+                    }
+                    .buttonStyle(EarthPressStyle())
+                    Button {
+                        sharesText = Amounts.fromBaseUnits(shareBalance)
+                    } label: {
+                        Text("Max")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(theme.colors.accentInk)
+                            .padding(.horizontal, 10)
+                            .frame(height: 24)
+                            .background(theme.colors.accentTint, in: .capsule)
+                    }
+                    .buttonStyle(EarthPressStyle())
+                }
+            }
+            .padding(.vertical, 8)
+
             EarthCard {
-                FigureText("This starts a \(waitDescription) wait")
-                    .font(EarthType.body)
+                FigureText("\(waitDescription.capitalized) unbonding wait")
+                    .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(theme.colors.textPrimary)
-                Text("Your shares stay in the pool until then — still earning, and still exposed to the price. The payout is worked out when it matures, not now, and arrives on its own with nothing more to sign.")
-                    .font(EarthType.bodySmall)
-                    .foregroundStyle(theme.colors.textSecondary)
+                Text("Your shares keep earning until maturity. Payout is priced when the wait ends and arrives automatically.")
+                    .font(.system(size: 14))
+                    .foregroundStyle(theme.colors.textTertiary)
             }
-
-            EarthButton(title: "Review withdrawal") { reviewWithdraw() }
-                .disabled(sharesUnits <= 0 || sharesUnits > shareBalance)
         }
     }
 
@@ -210,24 +267,37 @@ struct PoolActionSheet: View {
         token: Token,
         onChange: @escaping (String) -> Void
     ) -> some View {
-        VStack(alignment: .leading, spacing: theme.space.x8) {
-            EarthLabel(label)
-            HStack {
-                TextField("0", text: Binding(get: { text }, set: onChange))
-                    .font(EarthType.amountField)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.5)
-                    .keyboardType(.decimalPad)
-                Button("Max") { onChange(Amounts.fromBaseUnits(available, exponent: token.decimals)) }
-                    .font(EarthType.bodySmall)
-                    .foregroundStyle(theme.colors.accentInk)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                CoinMark(token: token, size: 22)
+                Text(label)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(theme.colors.textPrimary)
+                Spacer()
+                Button {
+                    onChange(Amounts.fromBaseUnits(available, exponent: token.decimals))
+                } label: {
+                    Text("Max")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(theme.colors.accentInk)
+                        .padding(.horizontal, 10)
+                        .frame(height: 24)
+                        .background(theme.colors.accentTint, in: .capsule)
+                }
+                .buttonStyle(EarthPressStyle())
             }
-            FigureText("Available \(Figures.when(holdingsLoaded, Figures.balance(available, token)))")
-                .font(EarthType.bodySmall)
+            TextField("0", text: Binding(get: { text }, set: onChange))
+                .font(.system(size: 34, weight: .bold).monospacedDigit())
+                .foregroundStyle(theme.colors.textPrimary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
+                .keyboardType(.decimalPad)
+            FigureText("\(Figures.when(holdingsLoaded, Figures.balance(available, token))) available")
+                .font(.system(size: 13, weight: .medium).monospacedDigit())
                 .foregroundStyle(theme.colors.textTertiary)
         }
-        .padding(theme.space.x12)
-        .background(theme.colors.bgSecondary, in: .rect(cornerRadius: theme.space.radiusMd))
+        .padding(16)
+        .background(theme.colors.bgSecondary, in: .rect(cornerRadius: 20))
     }
 
     // MARK: - intents
@@ -240,13 +310,22 @@ struct PoolActionSheet: View {
         let tokenDenom = pool.tokenDenom
         let symbol = token.symbol
         let client = model.client
+        let pubOpt = OptimisticEffect(
+            publicDeltas: ["uerth": -erthIn, tokenDenom: -tokenIn],
+            activityTitle: "Added liquidity",
+            activityGlyph: .swap,
+            activityCoins: [ActivityCoin("uerth", -Int64(clamping: erthIn))],
+            activityCounterparty: "ERTH / \(symbol)",
+            isPrivate: false
+        )
         tx.request(.init(
             action: "Add liquidity",
             rows: [
                 ("Deposit", "\(Figures.balance(erthIn)) ERTH + \(Figures.balance(tokenIn, token))"),
                 ("Pool", "ERTH / \(symbol)"),
                 ("Fee", "\(Token.erth.format(TransactionSigner.defaultFeeUerth)) ERTH"),
-            ]
+            ],
+            optimistic: pubOpt
         )) { key in
             // The same bound as the shielded deposit's, from fresh reads at confirm.
             let minShares = try await Self.minShares(client: client, poolID: poolID, erthIn: erthIn, tokenIn: tokenIn)
@@ -269,13 +348,22 @@ struct PoolActionSheet: View {
         let poolID = pool.id
         let tokenDenom = pool.tokenDenom
         let client = model.client
+        let privOpt = OptimisticEffect(
+            shieldedDeltas: ["uerth": -Int64(clamping: erthIn), tokenDenom: -Int64(clamping: tokenIn)],
+            activityTitle: "Added liquidity",
+            activityGlyph: .swap,
+            activityCoins: [ActivityCoin("uerth", -Int64(clamping: erthIn))],
+            activityCounterparty: "ERTH / \(token.symbol)",
+            isPrivate: true
+        )
         tx.requestPrivate(.private(
             action: "Add liquidity",
             rows: [
                 ("Deposit", "\(Figures.balance(erthUnits)) ERTH + \(Figures.balance(tokenUnits, token)) from shielded"),
                 ("LP shares to", "your private balance"),
                 ("Fee (estimate)", "\(Token.erth.format(Fees.forGas(PrivacyWallet.privateGasEstimate))) ERTH, shielded"),
-            ]
+            ],
+            optimistic: privOpt
         )) { w in
             let minShares = try await Self.minShares(client: client, poolID: poolID, erthIn: BigInt(erthIn), tokenIn: BigInt(tokenIn))
             return try await w.addLiquidityShielded(poolID: poolID, token: tokenDenom, tokenAmount: tokenIn, erthAmount: erthIn,

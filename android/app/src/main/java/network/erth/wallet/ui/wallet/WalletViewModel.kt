@@ -5,6 +5,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -83,74 +85,100 @@ class WalletViewModel(app: Application) : AndroidViewModel(app) {
         }
 
         val prev = _state.value?.takeIf { it.address == address }
+        // Instant cold-start hydration from cached public balances (private
+        // state already hydrates immediately from encrypted PrivacyStore).
+        if (prev == null) {
+            val cached = withContext(Dispatchers.IO) {
+                network.erth.wallet.ui.session.ChainCache.loadPublicBalances(ctx, address)
+            }
+            if (cached != null) {
+                val cachedErth = cached[Constants.UERTH_DENOM]?.toLongOrNull() ?: 0L
+                val cachedAnml = cached["uanml"]?.toLongOrNull() ?: 0L
+                _state.value = WalletUiState.EMPTY.copy(
+                    name = runCatching { SecureWalletManager.getCurrentWalletName() }.getOrDefault(""),
+                    address = address,
+                    balanceUerth = cachedErth,
+                    anmlBalance = cachedAnml.takeIf { it > 0 }?.let(::formatUerth),
+                    holdings = Tokens.holdings(cached),
+                )
+            }
+        }
+
         val loaded = withContext(Dispatchers.IO) {
-            // One balances call for every denom, rather than one call
-            // per denom the app knows the name of: every token held
-            // is in the response.
-            val balances = runCatching { Bank.balances(address) }.getOrNull()
-                ?.also { lastBalances = address to it }
-                ?: lastBalances?.takeIf { it.first == address }?.second
-                // Never read: nothing to show yet, rather than zeroes.
-                ?: return@withContext null
-            val holdings = Tokens.holdings(balances)
+            coroutineScope {
+                val balancesJob = async {
+                    runCatching { Bank.balances(address) }.getOrNull()
+                        ?.also {
+                            lastBalances = address to it
+                            network.erth.wallet.ui.session.ChainCache.savePublicBalances(ctx, address, it)
+                        }
+                        ?: lastBalances?.takeIf { it.first == address }?.second
+                }
+                val stakedJob = async {
+                    runCatching {
+                        Staking.delegations(address).sumOf { it.amount.toLongOrNull() ?: 0L }
+                    }.getOrNull() ?: prev?.stakedUerth ?: 0L
+                }
+                val rewardsJob = async {
+                    runCatching {
+                        Staking.totalRewards(address).toLongOrNull() ?: 0L
+                    }.getOrNull() ?: prev?.rewardsUerth ?: 0L
+                }
+                val tipJob = async { runCatching { LcdChainRoots.latestHeight() }.getOrNull() }
+                val privacyJob = async {
+                    val privacy = runCatching { PrivacySession.wallet(ctx) }.getOrNull()
+                    val syncFailure = privacy?.let { w -> runCatching { w.syncIfStale() }.exceptionOrNull() }
+                    Triple(privacy, syncFailure, privacy?.balances().orEmpty())
+                }
 
-            val erth = balances[Constants.UERTH_DENOM]?.toLongOrNull() ?: 0L
-            val anml = balances["uanml"]?.toLongOrNull() ?: 0L
+                val balances = balancesJob.await() ?: return@coroutineScope null
+                val holdings = Tokens.holdings(balances)
+                val (privacy, syncFailure, rawShielded) = privacyJob.await()
+                val syncError = privacy?.let { w ->
+                    syncFailure?.message
+                        ?: w.store.state.rootsError?.takeIf { !w.store.state.rootsVerified }
+                        ?: w.pendingRegistration?.failure
+                }
+                if (privacy != null && syncFailure == null) {
+                    runCatching { Notifications.syncAnml(ctx, runCatching { privacy.claimOpensAt() }.getOrNull()) }
+                }
 
-            val staked = runCatching {
-                Staking.delegations(address).sumOf { it.amount.toLongOrNull() ?: 0L }
-            }.getOrNull() ?: prev?.stakedUerth ?: 0L
+                val erthDelta = network.erth.wallet.ui.session.OptimisticLedger.publicDelta(Constants.UERTH_DENOM)
+                val shieldedErthDelta = network.erth.wallet.ui.session.OptimisticLedger.shieldedDelta(Constants.UERTH_DENOM)
+                val shieldedAnmlDelta = network.erth.wallet.ui.session.OptimisticLedger.shieldedDelta("uanml")
+                val erth = ((balances[Constants.UERTH_DENOM]?.toLongOrNull() ?: 0L) + erthDelta).coerceAtLeast(0L)
+                val anml = balances["uanml"]?.toLongOrNull() ?: 0L
+                val shielded = rawShielded.toMutableMap().apply {
+                    if (shieldedErthDelta != 0L) put("uerth", ((this["uerth"] ?: 0L) + shieldedErthDelta).coerceAtLeast(0L))
+                    if (shieldedAnmlDelta != 0L) put("uanml", ((this["uanml"] ?: 0L) + shieldedAnmlDelta).coerceAtLeast(0L))
+                }
 
-            // The private side: notes and registration, from a full
-            // sync of the indexer's streams (nothing asked about us).
-            val privacy = runCatching { PrivacySession.wallet(ctx) }.getOrNull()
-            // A sync error, else roots the chain has not vouched for
-            // (no private tx is built on them), else a registration
-            // whose leaf did not match: each is shown, none is hidden.
-            val syncFailure = privacy?.let { w -> runCatching { w.syncIfStale() }.exceptionOrNull() }
-            val syncError = privacy?.let { w ->
-                syncFailure?.message
-                    ?: w.store.state.rootsError?.takeIf { !w.store.state.rootsVerified }
-                    ?: w.pendingRegistration?.failure
+                WalletUiState(
+                    name = runCatching {
+                        SecureWalletManager.getCurrentWalletName()
+                    }.getOrDefault(""),
+                    address = address,
+                    balanceUerth = erth,
+                    anmlBalance = (anml + (shielded["uanml"] ?: 0L)).takeIf { it > 0 }?.let(::formatUerth),
+                    stakedUerth = stakedJob.await(),
+                    rewardsUerth = rewardsJob.await(),
+                    holdings = holdings,
+                    registered = privacy?.let { runCatching { it.identityStatus() }.getOrNull() } == WalletSync.IdentityStatus.LIVE,
+                    registeredBefore = privacy?.let { it.registeredBefore() && runCatching { it.identityStatus() }.getOrNull() != WalletSync.IdentityStatus.LIVE } == true,
+                    anmlClaimableAt = privacy?.let { runCatching { it.claimOpensAt() }.getOrNull() },
+                    anmlClaim = privacy?.let { runCatching { it.claimOutlook() }.getOrNull() },
+                    shieldedErthUerth = shielded["uerth"] ?: 0L,
+                    shielded = shielded,
+                    unstaking = privacy?.pendingUnbonds.orEmpty(),
+                    shieldedAddress = privacy?.address?.encode().orEmpty(),
+                    privacySyncError = syncError,
+                    unshieldableErthUerth = privacy?.let {
+                        ShieldMove.maxUnshield(it.notes, runCatching { it.maxActions() }.getOrDefault(DEFAULT_MAX_ACTIONS))
+                    } ?: 0L,
+                    syncedHeight = privacy?.store?.state?.notesHeight?.takeIf { it > 0 },
+                    tipHeight = tipJob.await(),
+                )
             }
-            // Only a sync that went through says whether the registration
-            // is live; without one the claim alarms stay as they are.
-            if (privacy != null && syncFailure == null) {
-                runCatching { Notifications.syncAnml(ctx, runCatching { privacy.claimOpensAt() }.getOrNull()) }
-            }
-            val shielded = privacy?.balances().orEmpty()
-
-            val rewards = runCatching {
-                Staking.totalRewards(address).toLongOrNull() ?: 0L
-            }.getOrNull() ?: prev?.rewardsUerth ?: 0L
-
-            WalletUiState(
-                name = runCatching {
-                    SecureWalletManager.getCurrentWalletName()
-                }.getOrDefault(""),
-                address = address,
-                balanceUerth = erth,
-                anmlBalance = (anml + (shielded["uanml"] ?: 0L)).takeIf { it > 0 }?.let(::formatUerth),
-                stakedUerth = staked,
-                rewardsUerth = rewards,
-                holdings = holdings,
-                registered = privacy?.let { runCatching { it.identityStatus() }.getOrNull() } == WalletSync.IdentityStatus.LIVE,
-                registeredBefore = privacy?.let { it.registeredBefore() && runCatching { it.identityStatus() }.getOrNull() != WalletSync.IdentityStatus.LIVE } == true,
-                // Null without a live registration; otherwise now, or
-                // the next UTC midnight the chain will take a claim.
-                anmlClaimableAt = privacy?.let { runCatching { it.claimOpensAt() }.getOrNull() },
-                anmlClaim = privacy?.let { runCatching { it.claimOutlook() }.getOrNull() },
-                shieldedErthUerth = shielded["uerth"] ?: 0L,
-                shielded = shielded,
-                unstaking = privacy?.pendingUnbonds.orEmpty(),
-                shieldedAddress = privacy?.address?.encode().orEmpty(),
-                privacySyncError = syncError,
-                unshieldableErthUerth = privacy?.let {
-                    ShieldMove.maxUnshield(it.notes, runCatching { it.maxActions() }.getOrDefault(DEFAULT_MAX_ACTIONS))
-                } ?: 0L,
-                syncedHeight = privacy?.store?.state?.notesHeight?.takeIf { it > 0 },
-                tipHeight = runCatching { LcdChainRoots.latestHeight() }.getOrNull(),
-            )
         }
         _unreachable.value = loaded == null
         if (loaded == null) return@Loader

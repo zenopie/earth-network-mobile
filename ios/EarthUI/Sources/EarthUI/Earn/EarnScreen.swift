@@ -30,38 +30,52 @@ struct EarnScreen: View {
     /// sheet cannot present over another closing, and a confirm drawn while
     /// it is up would sit behind it.
     @State private var afterDismiss: (() -> Void)?
-    @State private var mode = Mode.stake
+    @State private var mode = EarnScreen.initialMode
     @State private var round = StakeRoundModel()
 
-    enum Mode: Hashable { case stake, liquidity }
+    enum Mode: String, Hashable { case stake, liquidity }
+
+    static var initialMode: Mode {
+        #if targetEnvironment(simulator)
+        if let name = UserDefaults.standard.string(forKey: "demoEarnMode"),
+           let m = Mode(rawValue: name) {
+            return m
+        }
+        #endif
+        return .stake
+    }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                Spacer().frame(height: theme.space.x16)
-                Picker("", selection: $mode) {
-                    Text("Stake").tag(Mode.stake)
-                    Text("Liquidity").tag(Mode.liquidity)
-                }
-                .pickerStyle(.segmented)
-                Spacer().frame(height: theme.space.x16)
-
-                if mode == .liquidity {
-                    PoolList()
-                } else {
-                    stakeContent
-                }
-
-                Spacer().frame(height: theme.space.x32)
+        VStack(spacing: 0) {
+            HStack(spacing: 24) {
+                modeTab("Stake", .stake)
+                modeTab("Liquidity", .liquidity)
+                Spacer()
             }
             .padding(.horizontal, theme.space.gutter)
-        }
-        .refreshable {
-            await model.refresh()
-            await round.load(rest: model.client.rest)
+            .padding(.top, 6)
+            .padding(.bottom, 10)
+            .background(theme.colors.bgPrimary)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    if mode == .liquidity {
+                        PoolList()
+                    } else {
+                        stakeContent
+                    }
+
+                    Spacer().frame(height: theme.space.x32)
+                }
+                .padding(.horizontal, theme.space.gutter)
+            }
+            .refreshable {
+                await model.refresh()
+                await round.load(rest: model.client.rest)
+            }
+            .scrollContentBackground(.hidden)
         }
         .background(theme.colors.bgPrimary)
-        .scrollContentBackground(.hidden)
         .sheet(item: $staking, onDismiss: {
             let next = afterDismiss
             afterDismiss = nil
@@ -89,6 +103,24 @@ struct EarnScreen: View {
 
     private var stakeContent: some View {
         StakeOverview(round: round, open: { staking = $0 }, checkIn: checkIn, withdraw: withdraw)
+    }
+
+    private func modeTab(_ title: String, _ target: Mode) -> some View {
+        let active = mode == target
+        return Button {
+            mode = target
+        } label: {
+            VStack(spacing: 6) {
+                Text(title)
+                    .font(.system(size: 16, weight: active ? .bold : .semibold))
+                    .foregroundStyle(active ? theme.colors.textPrimary : theme.colors.textDisabled)
+                Capsule()
+                    .fill(active ? theme.colors.textPrimary : Color.clear)
+                    .frame(width: 24, height: 2.5)
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
     }
 
     private var feeRow: (String, String) {

@@ -131,7 +131,7 @@ struct BalanceWidget: View {
                     .resizable().scaledToFit()
                     .frame(width: 30, height: 30)
                 if model.balancesVisible {
-                    SplitAmount(amount: Figures.when(balancesLoaded, Figures.plain(model.balance(.erth) + BigInt(model.shieldedErth))))
+                    SplitAmount(amount: Figures.when(balancesLoaded, Figures.plain(model.displayErth)))
                 } else {
                     Text("-----")
                         .font(EarthType.header2)
@@ -147,7 +147,7 @@ struct BalanceWidget: View {
                     .resizable().scaledToFit()
                     .frame(width: 16, height: 16)
                 FigureText(model.balancesVisible
-                     ? "\(Figures.when(balancesLoaded, Figures.plain(model.balance(.anml) + BigInt(model.shielded["uanml"] ?? 0)))) ANML"
+                     ? "\(Figures.when(balancesLoaded, Figures.plain(model.displayAnml))) ANML"
                      : "---")
                     .font(.system(size: 15, weight: .medium).monospacedDigit())
                     .foregroundStyle(theme.colors.textTertiary)
@@ -194,27 +194,23 @@ struct BalanceWidget: View {
     }
 }
 
-/// Whether the private side is caught up, as a dot and a word; a tap shows
-/// the block numbers behind it.
+/// Unified live freshness indicator across the app: Updating (pending tx),
+/// Syncing, Offline, or Synced. Tapping reveals block heights.
 struct SyncStatus: View {
     @Environment(\.earth) private var theme
     @Environment(AppModel.self) private var model
     @State private var detailed = false
 
-    /// A few blocks behind is a sync in flight, not a wallet out of date.
-    private static let slackBlocks: UInt64 = 3
-
     var body: some View {
-        // Never synced is behind, whether or not the tip has been read.
-        let behind = !model.has(.privacy) || model.chainHeight > model.syncedHeight + Self.slackBlocks
+        let status = model.liveStatus
         Button { detailed.toggle() } label: {
             HStack(spacing: 6) {
                 Circle()
-                    .fill(behind ? theme.colors.warnInk : theme.colors.accentLive)
+                    .fill(dotColor(status))
                     .frame(width: 7, height: 7)
-                FigureText(detailed ? numbers : (behind ? "Syncing…" : "Synced"))
+                FigureText(detailed ? numbers : label(status))
                     .font(EarthType.caption.monospacedDigit())
-                    .foregroundStyle(theme.colors.textTertiary)
+                    .foregroundStyle(status == .updating ? theme.colors.accentInk : theme.colors.textTertiary)
             }
             .padding(.vertical, 2)
             .contentShape(.rect)
@@ -222,7 +218,24 @@ struct SyncStatus: View {
         .buttonStyle(.plain)
     }
 
+    private func dotColor(_ status: LiveStatus) -> Color {
+        switch status {
+        case .live, .updating: return theme.colors.accentLive
+        case .syncing, .offline: return theme.colors.warnInk
+        }
+    }
+
+    private func label(_ status: LiveStatus) -> String {
+        switch status {
+        case .updating: return "Updating…"
+        case .syncing: return "Syncing…"
+        case .offline: return "Offline"
+        case .live: return "Synced"
+        }
+    }
+
     private var numbers: String {
+        if model.liveStatus == .offline { return "Showing last known state" }
         let synced = Figures.when(model.syncedHeight > 0, Figures.grouped(Int64(clamping: model.syncedHeight)))
         guard model.chainHeight > 0 else { return "Synced to block \(synced)" }
         return "Synced to \(synced) of \(Figures.grouped(Int64(clamping: model.chainHeight)))"
@@ -263,9 +276,10 @@ struct HomeActions: View {
     let onRegister: () -> Void
 
     private var notRegistered: Bool { !model.isRegistered }
-    private var showHero: Bool { model.has(.privacy) && (notRegistered || model.canClaimAnml) }
+    private var showHero: Bool { model.has(.privacy) && (notRegistered || model.canClaimAnml || model.isClaimingAnml) }
 
     private var heroLabel: String {
+        if model.isClaimingAnml { return "Claiming ANML…" }
         if notRegistered { return "Verify to claim ANML" }
         if let days = model.claimOutlook?.days, days > 0 { return "Claim \(days) ANML" }
         return "Claim ANML"
@@ -279,6 +293,7 @@ struct HomeActions: View {
                     image: EarthAsset.anml,
                     style: .brandGreen,
                     height: 54,
+                    enabled: !model.isClaimingAnml,
                     action: notRegistered ? onRegister : { requestAnmlClaim(model, tx) }
                 )
             }
@@ -320,7 +335,17 @@ func requestAnmlClaim(_ model: AppModel, _ tx: TxController) {
         if let outlook, outlook.days <= 0 { return }
         // Unknown (the read failed): the sheet says what the claim does, not a guess.
         let amount = outlook.map { "\($0.days) ANML" } ?? "every unclaimed day"
-        tx.requestPrivate(.private(action: "Claim", rows: [("Token", "ANML"), ("Amount", amount), ("Paid as", "a private note")])) { w in
+        let days = Int64(outlook?.days ?? 1)
+        let optUnits = days * 1_000_000
+        let opt = OptimisticEffect(
+            shieldedDeltas: ["uanml": optUnits],
+            claimingAnml: true,
+            activityTitle: "Claimed ANML",
+            activityGlyph: .receive,
+            activityCoins: [ActivityCoin("uanml", optUnits)],
+            isPrivate: true
+        )
+        tx.requestPrivate(.private(action: "Claim", rows: [("Token", "ANML"), ("Amount", amount), ("Paid as", "a private note")], optimistic: opt)) { w in
             try await w.claimAnml()
         }
     }
@@ -403,7 +428,7 @@ struct HomePanel: View {
 
                 if panel == .portfolio {
                     portfolio
-                } else if let activity = model.activity {
+                } else if let activity = model.displayActivity {
                     ActivityList(entries: activity) { opened = $0 }
                 } else {
                     // Placeholder rows rather than a spinner: the list keeps

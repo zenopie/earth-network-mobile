@@ -84,6 +84,13 @@ struct StakeOverview: View {
                 VStack(spacing: 0) {
                     // Notes not read yet: no rows is not "no stake".
                     if !model.has(.privacy) { ActivityPlaceholder().padding(.horizontal, -24) }
+            else if empty {
+                VStack(spacing: 14) {
+                    infoHighlight(icon: "lock.shield.fill", title: "Private staking", detail: "Your stake and rewards stay shielded on-chain.")
+                    infoHighlight(icon: "arrow.triangle.2.circlepath", title: "Auto-compounding", detail: "Rewards compound into your validator rate each epoch.")
+                }
+                .padding(.top, 8)
+            }
                     ForEach(cards, id: \.validator) { c in
                         StakeRow(validator: c.validator, value: amount(c.value), status: c.status,
                                  detail: c.holding.flatMap { Self.checkInLine($0, now: now) }) {
@@ -101,7 +108,7 @@ struct StakeOverview: View {
     // MARK: - hero
 
     private func hero(_ cards: [StakeCard]) -> some View {
-        let total = cards.reduce(UInt64(0)) { PrivateMsgs.saturatingAdd($0, $1.value) }
+        let total = model.displayStakedErth
         return VStack(spacing: 0) {
             if model.balancesVisible {
                 SplitAmount(amount: Figures.when(model.stakeValuesLoaded, Figures.plain(BigInt(total))))
@@ -112,18 +119,43 @@ struct StakeOverview: View {
                     .font(EarthType.header2).fontWeight(.semibold)
                     .foregroundStyle(theme.colors.textPrimary)
             }
-            Text("ERTH")
-                .font(EarthType.body)
+            Text("ERTH staked")
+                .font(.system(size: 15, weight: .medium))
                 .foregroundStyle(theme.colors.textTertiary)
-            if model.stakeValuesLoaded, model.has(.bonded), let line = heroLine(cards, total: total) {
+                .padding(.top, 4)
+            if model.has(.bonded), let line = heroLine(cards, total: total) {
                 Text(line.text)
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(line.color)
-                    .padding(.top, theme.space.x12)
+                    .padding(.top, 10)
             }
+            Text("Auto-compounding · private rewards")
+                .font(.system(size: 13))
+                .foregroundStyle(theme.colors.textDisabled)
+                .padding(.top, 4)
         }
         .frame(maxWidth: .infinity)
         .padding(.top, theme.space.x24)
+    }
+
+    private func infoHighlight(icon: String, title: String, detail: String) -> some View {
+        HStack(spacing: 14) {
+            Image(systemName: icon)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(theme.colors.accentInk)
+                .frame(width: 40, height: 40)
+                .background(theme.colors.accentTint, in: .circle)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(theme.colors.textPrimary)
+                Text(detail)
+                    .font(.system(size: 13))
+                    .foregroundStyle(theme.colors.textTertiary)
+            }
+            Spacer()
+        }
+        .padding(.vertical, 4)
     }
 
     /// The hero's one line: what it earns a day and at what rate. The rate

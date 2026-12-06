@@ -142,6 +142,61 @@ public struct ActivityEntry: Identifiable, Equatable, Sendable {
         gas = nil
     }
 
+    // MARK: - optimistic pending row
+
+    /// Instant UI row shown the moment a tx is broadcast, reconciled once its
+    /// block lands and the real chain/private row arrives.
+    public static func optimistic(
+        hash: String,
+        title: String,
+        glyph: Glyph,
+        coins: [ActivityCoin],
+        counterparty: String = "",
+        isPrivate: Bool = false,
+        now: Int64 = Int64(Date().timeIntervalSince1970)
+    ) -> ActivityEntry {
+        ActivityEntry(
+            optimisticID: "opt:\(hash.isEmpty ? UUID().uuidString : hash)",
+            title: title,
+            glyph: glyph,
+            coins: coins,
+            counterparty: counterparty,
+            isPrivate: isPrivate,
+            hash: hash.isEmpty ? nil : hash,
+            time: now
+        )
+    }
+
+    private init(
+        optimisticID: String,
+        title: String,
+        glyph: Glyph,
+        coins: [ActivityCoin],
+        counterparty: String,
+        isPrivate: Bool,
+        hash: String?,
+        time: Int64
+    ) {
+        self.id = optimisticID
+        self.title = title
+        self.typeName = title
+        self.glyph = glyph
+        self.coins = coins
+        self.counterparty = counterparty
+        self.status = .pending
+        self.failure = nil
+        self.time = time
+        self.timeExact = true
+        self.fee = []
+        self.feePayer = nil
+        self.height = nil
+        self.isPrivate = isPrivate
+        self.hash = hash
+        self.memo = nil
+        self.gas = nil
+        self.kind = nil
+    }
+
     /// Short, as the list says it.
     static func title(_ k: PrivateActivityKind, counterparty: String) -> String {
         switch k {

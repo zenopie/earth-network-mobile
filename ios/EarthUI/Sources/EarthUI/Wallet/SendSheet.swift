@@ -295,13 +295,23 @@ struct SendSheet: View {
         if fromNotes {
             let amount = UInt64(value)
             let shieldedTo = toShielded ? try? ShieldedAddress.decode(to) : nil
+            let signedDelta = -Int64(clamping: amount)
+            let opt = OptimisticEffect(
+                shieldedDeltas: [denom: signedDelta],
+                activityTitle: shieldedTo != nil ? "Sent" : "Unshielded",
+                activityGlyph: .send,
+                activityCoins: [ActivityCoin(denom, signedDelta)],
+                activityCounterparty: Handles.truncate(to),
+                isPrivate: true
+            )
             tx.requestPrivate(.private(
                 action: shieldedTo != nil ? "Send \(token.symbol) privately" : "Unshield \(token.symbol)",
                 rows: [
                     ("Amount", "\(token.format(value)) \(token.symbol)"),
                     ("To", to),
                     ("Fee (estimate)", "\(Token.erth.format(Fees.forGas(PrivacyWallet.privateGasEstimate))) ERTH, shielded"),
-                ]
+                ],
+                optimistic: opt
             )) { w in
                 if let shieldedTo { return try await w.send(to: shieldedTo, denom: denom, amount: amount, counterparty: Handles.truncate(to)) }
                 return try await w.unshield(receiver: to, denom: denom, amount: amount)
@@ -309,13 +319,22 @@ struct SendSheet: View {
             dismiss()
             return
         }
+        let pubOpt = OptimisticEffect(
+            publicDeltas: [denom: -value],
+            activityTitle: "Sent",
+            activityGlyph: .send,
+            activityCoins: [ActivityCoin(denom, -Int64(clamping: value))],
+            activityCounterparty: Handles.truncate(to),
+            isPrivate: false
+        )
         tx.request(.init(
             action: "Send",
             rows: [
                 ("Amount", "\(token.format(value)) \(token.symbol)"),
                 ("To", to),
                 ("Fee", "\(Token.erth.format(TransactionSigner.defaultFeeUerth)) ERTH"),
-            ]
+            ],
+            optimistic: pubOpt
         )) { key in
             [model.client.msgSend(from: key.address, to: to, denom: denom, amount: String(value))]
         }

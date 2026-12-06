@@ -136,6 +136,14 @@ struct StakeSheet: View {
                     // what clearing a moved-in label costs, sent as shown.
                     let q = try await w.quoteUndelegate(validator: validator, amount: amount)
                     let cut = q.haircut
+                    let opt = OptimisticEffect(
+                        stakedErthDelta: -Int64(clamping: q.value),
+                        activityTitle: "Unstaked",
+                        activityGlyph: .stake,
+                        activityCoins: [ActivityCoin("uerth", Int64(clamping: q.value))],
+                        activityCounterparty: name,
+                        isPrivate: true
+                    )
                     tx.requestPrivate(.private(
                         action: "Unstake",
                         rows: [
@@ -143,7 +151,8 @@ struct StakeSheet: View {
                             ("From validator", name),
                             fee,
                         ],
-                        notes: [StakeNotes.haircut(cut, from: nil)].compactMap { $0 }
+                        notes: [StakeNotes.haircut(cut, from: nil)].compactMap { $0 },
+                        optimistic: opt
                     )) { w in
                         // A stake proof spends two notes (at most one holding
                         // moved-in stake): spread over more, it is refused
@@ -153,6 +162,15 @@ struct StakeSheet: View {
                 } else {
                     // The quote: the derth the chain credits at the live rate, less a margin.
                     let q = try await w.quoteDelegate(validator: validator, amount: amount)
+                    let opt = OptimisticEffect(
+                        shieldedDeltas: ["uerth": -Int64(clamping: amount)],
+                        stakedErthDelta: Int64(clamping: amount),
+                        activityTitle: "Staked",
+                        activityGlyph: .stake,
+                        activityCoins: [ActivityCoin("uerth", -Int64(clamping: amount))],
+                        activityCounterparty: name,
+                        isPrivate: true
+                    )
                     tx.requestPrivate(.private(
                         action: "Stake privately",
                         rows: [
@@ -161,7 +179,8 @@ struct StakeSheet: View {
                             ("Validator", name),
                             fee,
                         ],
-                        notes: [StakeNotes.haircut(q.haircut, from: nil)].compactMap { $0 }
+                        notes: [StakeNotes.haircut(q.haircut, from: nil)].compactMap { $0 },
+                        optimistic: opt
                     )) { w in
                         try await w.delegate(q)
                     }

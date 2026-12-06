@@ -58,24 +58,30 @@ public final class TxController {
         /// message the way the chain will, and shields the gas to `pcGas`.
         public var registration: (msg: MsgRegisterPrivate, pcGas: Data, ciphertextGas: Data)?
 
+        /// Optional optimistic UI effect applied immediately once broadcast succeeds.
+        public var optimistic: OptimisticEffect?
+
         public init(
             action: String,
             rows: [(String, String)],
             gasLimit: UInt64 = TransactionSigner.defaultGasLimit,
             shielded: Bool = false,
-            registration: (msg: MsgRegisterPrivate, pcGas: Data, ciphertextGas: Data)? = nil
+            registration: (msg: MsgRegisterPrivate, pcGas: Data, ciphertextGas: Data)? = nil,
+            optimistic: OptimisticEffect? = nil
         ) {
             self.action = action
             self.rows = rows
             self.gasLimit = gasLimit
             self.shielded = shielded
             self.registration = registration
+            self.optimistic = optimistic
         }
 
         /// A private action's sheet: its fee estimated from the private gas estimate.
         public static func `private`(action: String, rows: [(String, String)], notes: [String] = [], gas: UInt64 = PrivacyWallet.privateGasEstimate,
-                                     registration: (msg: MsgRegisterPrivate, pcGas: Data, ciphertextGas: Data)? = nil) -> Details {
-            var d = Details(action: action, rows: rows, gasLimit: gas, shielded: true, registration: registration)
+                                     registration: (msg: MsgRegisterPrivate, pcGas: Data, ciphertextGas: Data)? = nil,
+                                     optimistic: OptimisticEffect? = nil) -> Details {
+            var d = Details(action: action, rows: rows, gasLimit: gas, shielded: true, registration: registration, optimistic: optimistic)
             d.notes = notes
             return d
         }
@@ -329,6 +335,10 @@ public final class TxController {
                 hash = try await broadcast(details: details, build: build!, model: model)
             }
             landed.hash = hash
+            if var opt = details.optimistic {
+                opt.hash = hash
+                model.applyOptimistic(opt)
+            }
             outcome = .succeeded(action: details.action, hash: hash)
         } catch let e as PrivateTxEngine.FeeAboveQuote {
             // Nothing was proven or sent: show the sheet again at the chain's
@@ -346,6 +356,10 @@ public final class TxController {
             // it again while the first may yet land.
             if runPrivate != nil { model.publishPrivacy() }
             landed.hash = hash
+            if var opt = details.optimistic {
+                opt.hash = hash
+                model.applyOptimistic(opt)
+            }
             outcome = .unconfirmed(action: details.action, hash: hash)
         } catch let error where details.registration != nil && TxGate.duplicateRegistration(error) {
             // Refused at CheckTx as already registered. If this wallet's

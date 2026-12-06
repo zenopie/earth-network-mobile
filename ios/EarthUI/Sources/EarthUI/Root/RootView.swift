@@ -164,8 +164,6 @@ struct TabsView: View {
             // should not compete for the first round trip.
             await update.check()
         }
-        // The LP option's share moves with Groundworks votes: re-read with the rest.
-        .task(id: model.dataVersion) { await model.loadLPShare() }
         // A notification tapped while the tabs are up.
         .onChange(of: EarthNotifications.Router.shared.tab) { _, tab in
             guard let tab else { return }
@@ -228,7 +226,7 @@ struct EarthTopBar: View {
                 Text(title)
                     .font(.system(size: 24, weight: .bold))
                     .foregroundStyle(theme.colors.textPrimary)
-                if showsBalances, model.syncedHeight > 0 { SyncStatus() }
+                if showsBalances { SyncStatus() }
             }
             Spacer()
             HStack(spacing: 4) {

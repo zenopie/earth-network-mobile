@@ -143,11 +143,10 @@ struct SwapScreen: View {
                 .frame(width: 18, height: 18)
                 .frame(width: Self.reverseSize - 6, height: Self.reverseSize - 6)
                 .background(theme.colors.bgSecondary, in: .circle)
-                .overlay { Circle().strokeBorder(theme.colors.strokeSecondary, lineWidth: 1) }
                 .padding(3)
                 .background(theme.colors.bgPrimary, in: .circle)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(EarthPressStyle())
         // Aligned bottom-to-bottom, so this moves its centre down to the
         // panel's edge and then half the gap further.
         .offset(y: Self.reverseSize / 2 + theme.space.x8 / 2)
@@ -199,8 +198,8 @@ struct SwapScreen: View {
     private var fromToken: Token { erthIn ? .erth : .anml }
     private var toToken: Token { erthIn ? .anml : .erth }
     // Shielded balances: both legs of a note swap are notes.
-    private var fromUnits: BigInt { BigInt(model.shielded[fromToken.denom] ?? 0) }
-    private var toUnits: BigInt { BigInt(model.shielded[toToken.denom] ?? 0) }
+    private var fromUnits: BigInt { BigInt(model.displayShielded(fromToken.denom)) }
+    private var toUnits: BigInt { BigInt(model.displayShielded(toToken.denom)) }
 
     private var simulationKey: String { "\(erthIn)/\(amount)" }
 
@@ -256,6 +255,20 @@ struct SwapScreen: View {
         let floor = minimumOut
         let paying = "\(Figures.balance(input)) \(fromToken.symbol)"
 
+        let opt = OptimisticEffect(
+            shieldedDeltas: [
+                inDenom: -Int64(clamping: input),
+                outDenom: Int64(clamping: quote.amountOut),
+            ],
+            activityTitle: "Swapped",
+            activityGlyph: .swap,
+            activityCoins: [
+                ActivityCoin(inDenom, -Int64(clamping: input)),
+                ActivityCoin(outDenom, Int64(clamping: quote.amountOut)),
+            ],
+            isPrivate: true
+        )
+
         // The network fee is paid from an ERTH note either way (for ERTH in,
         // the same notes being spent; for ANML in, an ERTH note beside them).
         tx.requestPrivate(.private(
@@ -266,7 +279,8 @@ struct SwapScreen: View {
                 ("Minimum", "\(Amounts.fromBaseUnits(floor)) \(toToken.symbol)"),
                 ("Pool fee", "\(Amounts.fromBaseUnits(quote.feeErth)) ERTH"),
                 ("Network fee (estimate)", "\(Token.erth.format(Fees.forGas(PrivacyWallet.privateGasEstimate))) ERTH, shielded"),
-            ]
+            ],
+            optimistic: opt
         ), onSuccess: { amount = "" }) { w in
             // An amount past a note's range is refused, never trapped on.
             guard let amountIn = UInt64(input.description), amountIn <= UInt64(Int64.max),
@@ -309,15 +323,16 @@ struct SwapPanel: View {
             HStack(spacing: 0) {
                 if let value {
                     TextField("0", text: value)
-                        .font(EarthType.body).fontWeight(.medium)
+                        .font(.system(size: 32, weight: .bold).monospacedDigit())
+                        .foregroundStyle(theme.colors.textPrimary)
                         .keyboardType(.decimalPad)
                         .onChange(of: value.wrappedValue) { previous, new in
                             value.wrappedValue = Amounts.filterAmountInput(new, previous: previous)
                         }
                 } else {
                     Text(readOnlyValue?.isEmpty == false ? readOnlyValue! : "0")
-                        .font(EarthType.headline)
-                        .foregroundStyle(theme.colors.textTertiary)
+                        .font(.system(size: 32, weight: .bold).monospacedDigit())
+                        .foregroundStyle(readOnlyValue?.isEmpty == false ? theme.colors.textPrimary : theme.colors.textDisabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 Spacer().frame(width: theme.space.x12)
