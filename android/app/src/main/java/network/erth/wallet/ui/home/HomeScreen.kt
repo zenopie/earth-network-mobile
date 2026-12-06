@@ -358,7 +358,7 @@ private fun HomeActions(
             )
             EarthBigIconButton(
                 modifier = Modifier.weight(1f),
-                state = BigIconButtonState(stringRes("Send"), onClick = onSend),
+                state = BigIconButtonState(stringRes("Send"), onClick = onSend, dark = true),
             )
         }
     }

@@ -14,8 +14,8 @@ struct WalletScreen: View {
     @Environment(AppModel.self) private var model
     @Environment(TxController.self) private var tx
 
-    @State private var sending = false
-    @State private var receiving = false
+    @State private var sending = WalletScreen.initialDemoSheet == "send"
+    @State private var receiving = WalletScreen.initialDemoSheet == "receive"
     @State private var registering = false
     /// The coin whose sheet is open.
     @State private var coin: CoinPick?
@@ -35,6 +35,14 @@ struct WalletScreen: View {
         }
         #endif
         return .activity
+    }
+
+    static var initialDemoSheet: String? {
+        #if targetEnvironment(simulator)
+        return UserDefaults.standard.string(forKey: "demoWalletSheet")
+        #else
+        return nil
+        #endif
     }
 
     struct CoinPick: Identifiable {
@@ -283,7 +291,7 @@ struct HomeActions: View {
                 )
                 ActionPillButton(
                     label: "Send",
-                    style: .neutral,
+                    style: .primaryDark,
                     height: 50,
                     action: onSend
                 )

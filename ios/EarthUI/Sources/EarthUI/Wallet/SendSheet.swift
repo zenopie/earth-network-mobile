@@ -38,19 +38,30 @@ struct SendSheet: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: theme.space.x16) {
-                    sourcePicker
-                    picker
+                VStack(spacing: 0) {
+                    Spacer().frame(height: 12)
+                    amountHero
+                    Spacer().frame(height: 20)
+                    selectorRow
+                    Spacer().frame(height: 28)
                     recipientField
-                    amountField
-                    Spacer(minLength: theme.space.x16)
-                    EarthButton(title: "Review") { review() }
-                        .disabled(!isValid)
+                    Spacer().frame(height: 24)
                 }
-                .padding(theme.space.gutter)
+                .padding(.horizontal, theme.space.gutter)
+            }
+            .safeAreaInset(edge: .bottom) {
+                EarthButton(title: "Review") { review() }
+                    .disabled(!isValid)
+                    .padding(.horizontal, theme.space.gutter)
+                    .padding(.top, 12)
+                    .padding(.bottom, 16)
+                    .background(theme.colors.bgPrimary)
             }
             .sheet(isPresented: $scanning) {
                 QRScanSheet { recipient = $0 }.earthThemed()
+            }
+            .onChange(of: source) { _, _ in
+                if !tokens.contains(token), let first = tokens.first { token = first }
             }
             .task(id: recipient) {
                 resolution = nil
@@ -64,118 +75,178 @@ struct SendSheet: View {
             }
             .navigationTitle("Send")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button { dismiss() } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(theme.colors.textPrimary)
+                    }
+                    .accessibilityLabel("Close")
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { scanning = true } label: {
+                        Image(systemName: "qrcode.viewfinder")
+                            .font(.system(size: 18, weight: .medium))
+                            .foregroundStyle(theme.colors.textPrimary)
+                    }
+                    .accessibilityLabel("Scan QR code")
+                }
+            }
             .earthBackground()
             .scrollContentBackground(.hidden)
         }
     }
 
-    @ViewBuilder
-    private var sourcePicker: some View {
-        if !toShielded {
-            VStack(alignment: .leading, spacing: theme.space.x8) {
-                EarthLabel("From")
-                Picker("From", selection: $source) {
-                    Text("Account").tag(Source.account)
-                    Text("Shielded").tag(Source.shielded)
+    private var amountHero: some View {
+        VStack(spacing: 10) {
+            TextField("0", text: $amount)
+                .font(.system(size: 56, weight: .bold).monospacedDigit())
+                .tracking(-1.5)
+                .foregroundStyle(theme.colors.textPrimary)
+                .multilineTextAlignment(.center)
+                .lineLimit(1)
+                .minimumScaleFactor(0.45)
+                .keyboardType(.decimalPad)
+                .onChange(of: amount) { previous, new in
+                    amount = Amounts.filterAmountInput(new, previous: previous)
                 }
-                .pickerStyle(.segmented)
+
+            HStack(spacing: 8) {
+                FigureText("\(Figures.when(model.has(fromNotes ? .privacy : .balances), token.format(available(token)))) \(token.symbol) available")
+                    .font(.system(size: 14, weight: .medium).monospacedDigit())
+                    .foregroundStyle(theme.colors.textTertiary)
+                Button {
+                    amount = maxSendable
+                } label: {
+                    Text("Max")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(theme.colors.accentInk)
+                        .padding(.horizontal, 10)
+                        .frame(height: 24)
+                        .background(theme.colors.accentTint, in: .capsule)
+                }
+                .buttonStyle(EarthPressStyle())
             }
-        } else {
-            Text("Sending privately to a shielded address: from your shielded balance, nothing about it public.")
-                .font(EarthType.bodySmall)
-                .foregroundStyle(theme.colors.textTertiary)
         }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 8)
+    }
+
+    private var selectorRow: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 8) {
+                ForEach(tokens) { t in
+                    let active = t == token
+                    Button { token = t } label: {
+                        HStack(spacing: 6) {
+                            CoinMark(token: t, size: 18)
+                            Text(t.symbol)
+                                .font(.system(size: 14, weight: .semibold))
+                        }
+                        .foregroundStyle(active ? theme.colors.bgPrimary : theme.colors.textPrimary)
+                        .padding(.horizontal, 14)
+                        .frame(height: 36)
+                        .background(active ? theme.colors.textPrimary : theme.colors.bgSecondary, in: .capsule)
+                    }
+                    .buttonStyle(EarthPressStyle())
+                }
+
+                if !toShielded {
+                    Spacer().frame(width: 4)
+                    sourceTogglePill
+                }
+            }
+
+            if toShielded {
+                HStack(spacing: 5) {
+                    Image(systemName: "lock.fill")
+                        .font(.system(size: 11))
+                    Text("Private transfer — nothing public")
+                        .font(.system(size: 13, weight: .medium))
+                }
+                .foregroundStyle(theme.colors.accentInk)
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private var sourceTogglePill: some View {
+        Button {
+            source = source == .shielded ? .account : .shielded
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: source == .shielded ? "lock.fill" : "globe")
+                    .font(.system(size: 12, weight: .semibold))
+                Text(source == .shielded ? "Private" : "Public")
+                    .font(.system(size: 14, weight: .semibold))
+            }
+            .foregroundStyle(source == .shielded ? theme.colors.accentInk : theme.colors.textSecondary)
+            .padding(.horizontal, 14)
+            .frame(height: 36)
+            .background(source == .shielded ? theme.colors.accentTint : theme.colors.bgSecondary, in: .capsule)
+        }
+        .buttonStyle(EarthPressStyle())
+        .accessibilityLabel("Switch between private and public balance")
     }
 
     /// The tokens this source holds: shielded ERTH and ANML from notes, every
     /// held token from the account (ANML exists only shielded).
     private var tokens: [Token] {
-        fromNotes ? [.erth, .anml] : model.holdings.map(\.token).filter { $0 != .anml }
+        let list = fromNotes ? [.erth, .anml] : model.holdings.map(\.token).filter { $0 != .anml }
+        return list.isEmpty ? [.erth] : list
     }
 
     private func available(_ t: Token) -> BigInt {
         fromNotes ? BigInt(model.shielded[t.denom] ?? 0) : model.balance(t)
     }
 
-    private var picker: some View {
-        VStack(alignment: .leading, spacing: theme.space.x8) {
-            EarthLabel("Token")
-            Picker("Token", selection: $token) {
-                ForEach(tokens) { Text($0.symbol).tag($0) }
-            }
-            .pickerStyle(.segmented)
-        }
-    }
-
     private var recipientField: some View {
-        VStack(alignment: .leading, spacing: theme.space.x8) {
-            EarthLabel("To")
-            HStack(spacing: theme.space.x8) {
-                TextField("earth1…, erthz1… or @handle", text: $recipient, axis: .vertical)
-                    .font(EarthType.mono)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .center, spacing: 12) {
+                Text("To")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(theme.colors.textTertiary)
+                TextField("@handle, erthz1… or earth1…", text: $recipient, axis: .vertical)
+                    .font(.system(size: 16))
+                    .foregroundStyle(theme.colors.textPrimary)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
-                // Inside the field rather than beside it: scanning is a way of
-                // filling this in, not a separate action on the screen.
-                Button { scanning = true } label: {
-                    Image(systemName: "qrcode.viewfinder")
-                        .font(.system(size: 20))
-                        .foregroundStyle(theme.colors.accentInk)
+                if !recipient.isEmpty {
+                    Button { recipient = "" } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 17))
+                            .foregroundStyle(theme.colors.textDisabled)
+                    }
                 }
             }
-                .padding(theme.space.x12)
-                .background(theme.colors.bgPrimary, in: .rect(cornerRadius: theme.space.radiusMd))
-                .overlay {
-                    RoundedRectangle(cornerRadius: theme.space.radiusMd)
-                        .strokeBorder(recipientStroke, lineWidth: theme.space.stroke)
-                }
-            // Validated as typed rather than on submit: a bech32 checksum
-            // catches a mistyped address before a fee is spent finding out, and
-            // the chain's error for one is not readable.
+            .padding(.horizontal, 16)
+            .padding(.vertical, 15)
+            .background(theme.colors.bgSecondary, in: .rect(cornerRadius: 16))
+
             if toHandle {
                 if let h = handleTarget {
                     Text("@\(h.entry.handle) → \(Handles.truncate(h.entry.address)) · " + (fromNotes ? "sent privately" : "shielded from your public balance"))
                         .font(EarthType.bodySmall)
-                        .foregroundStyle(theme.colors.textTertiary)
+                        .foregroundStyle(theme.colors.accentInk)
+                        .padding(.horizontal, 4)
                 } else if resolving {
-                    Text("Looking up the handle…").font(EarthType.bodySmall).foregroundStyle(theme.colors.textTertiary)
+                    Text("Looking up handle…")
+                        .font(EarthType.bodySmall)
+                        .foregroundStyle(theme.colors.textTertiary)
+                        .padding(.horizontal, 4)
                 } else if let why = handleError {
-                    Text(why).font(EarthType.bodySmall).foregroundStyle(theme.colors.textError)
+                    Text(why)
+                        .font(EarthType.bodySmall)
+                        .foregroundStyle(theme.colors.textError)
+                        .padding(.horizontal, 4)
                 }
             } else if !recipient.isEmpty, !recipientValid {
                 Text(toShielded ? "Not a valid shielded address." : "Not a valid earth address.")
                     .font(EarthType.bodySmall)
                     .foregroundStyle(theme.colors.textError)
+                    .padding(.horizontal, 4)
             }
-        }
-    }
-
-    private var amountField: some View {
-        VStack(alignment: .leading, spacing: theme.space.x8) {
-            HStack {
-                EarthLabel("Amount")
-                Spacer()
-                Button("Max") { amount = maxSendable }
-                    .font(EarthType.bodySmall)
-                    .foregroundStyle(theme.colors.accentInk)
-            }
-            HStack {
-                TextField("0", text: $amount)
-                    .font(EarthType.amountField)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.5)
-                    .keyboardType(.decimalPad)
-                    .onChange(of: amount) { previous, new in
-                        amount = Amounts.filterAmountInput(new, previous: previous)
-                    }
-                Text(token.symbol)
-                    .font(EarthType.title)
-                    .foregroundStyle(theme.colors.textTertiary)
-            }
-            FigureText("\(fromNotes ? "Shielded" : "Balance") \(Figures.when(model.has(fromNotes ? .privacy : .balances), token.format(available(token)))) \(token.symbol)")
-                .font(EarthType.bodySmall)
-                .foregroundStyle(theme.colors.textTertiary)
         }
     }
 
@@ -211,11 +282,6 @@ struct SendSheet: View {
 
     private var isValid: Bool {
         recipientValid && parsedAmount != nil && (!fromNotes || model.shieldedErth > 0)
-    }
-
-    private var recipientStroke: Color {
-        if recipient.isEmpty { return theme.colors.strokePrimary }
-        return recipientValid ? theme.colors.strokePrimary : theme.colors.textError
     }
 
     private func review() {
