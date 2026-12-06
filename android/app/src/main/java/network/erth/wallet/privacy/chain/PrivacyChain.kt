@@ -393,6 +393,7 @@ object PrivacyQueries {
         return network.erth.wallet.privacy.PrivacyChainReads.VintageBookEntry(
             validator = o.optString("validator"), vintage = month(o, "vintage"), denom = o.optString("denom"), state = state,
             supply = if (o.isNull("supply")) java.math.BigInteger.ZERO else bigInt(o.optString("supply")), retiresAt = i64(o, "retires_at"), retired = retired, expectedCompletion = expected,
+            scale = i64(o, "scale").coerceAtLeast(1L),
         )
     }
 

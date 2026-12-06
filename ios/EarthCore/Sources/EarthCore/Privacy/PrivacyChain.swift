@@ -198,13 +198,15 @@ public enum PrivacyReads {
         public let expectedCompletion: Int64
         /// Retiring: about when it can be withdrawn (the current epoch's end; 0 otherwise).
         public let withdrawFrom: Int64
+        /// Immutable power-of-10 derth scale for this vintage (>= 1; 1 before v1.6.0).
+        public let scale: UInt64
 
         public init(validator: String, vintage: UInt32, denom: String, state: State, retiresAt: Int64,
                     remainingSupply: BigUInt = 0, remainingValue: BigUInt = 0, retiredAt: Int64 = 0,
-                    expectedCompletion: Int64 = 0, withdrawFrom: Int64 = 0) {
+                    expectedCompletion: Int64 = 0, withdrawFrom: Int64 = 0, scale: UInt64 = 1) {
             self.validator = validator; self.vintage = vintage; self.denom = denom; self.state = state; self.retiresAt = retiresAt
             self.remainingSupply = remainingSupply; self.remainingValue = remainingValue; self.retiredAt = retiredAt
-            self.expectedCompletion = expectedCompletion; self.withdrawFrom = withdrawFrom
+            self.expectedCompletion = expectedCompletion; self.withdrawFrom = withdrawFrom; self.scale = max(1, scale)
         }
 
         /// Whether a retired vintage's held payout has matured: a withdrawal is then paid in the next block.
@@ -292,12 +294,14 @@ public enum PrivacyReads {
         /// x/staking's bonded tokens (the validator's whole stake, not the module's).
         public var tokens: BigUInt
         public var redelegations: [String: RedelegationLoad]
+        /// Current finest derth scale of the validator book (power of 10, >= 1).
+        public var scale: UInt64
 
         public init(validator: String, backing: BigUInt, supply: BigUInt, pendingDelegation: BigUInt = 0, pendingUndelegation: BigUInt = 0,
                     delegation: BigUInt? = nil, rewards: BigUInt = 0, rate: Decimal? = nil, epochRate: Decimal? = nil,
                     status: String = PrivacyReads.bondStatusBonded,
                     jailed: Bool = false, tombstoned: Bool = false, delegatable: Bool = true, refusal: String = "", moniker: String = "",
-                    commission: Double = 0, tokens: BigUInt = 0, redelegations: [String: RedelegationLoad] = [:]) {
+                    commission: Double = 0, tokens: BigUInt = 0, redelegations: [String: RedelegationLoad] = [:], scale: UInt64 = 1) {
             self.validator = validator; self.backing = backing; self.supply = supply
             self.pendingDelegation = pendingDelegation; self.pendingUndelegation = pendingUndelegation
             self.delegation = delegation ?? (backing + pendingUndelegation > pendingDelegation ? backing + pendingUndelegation - pendingDelegation : 0)
@@ -306,7 +310,7 @@ public enum PrivacyReads {
             self.epochRate = epochRate ?? self.rate
             self.status = status; self.jailed = jailed; self.tombstoned = tombstoned; self.delegatable = delegatable
             self.refusal = refusal; self.moniker = moniker; self.commission = commission; self.tokens = tokens
-            self.redelegations = redelegations
+            self.redelegations = redelegations; self.scale = max(1, scale)
         }
 
         public var removed: Bool { status.isEmpty }
@@ -643,19 +647,20 @@ public struct PrivacyQueries: PrivacyChainReads {
             else { continue }
             let retiresAt = Vintage.retiresAt(m)
             let completion = max(0, e.expected_completion.int64(default: 0))
+            let scale = max(1, e.scale.uint64(default: 1))
             switch state {
             case .live:
-                out[denom] = .init(validator: v, vintage: m, denom: denom, state: .live, retiresAt: retiresAt)
+                out[denom] = .init(validator: v, vintage: m, denom: denom, state: .live, retiresAt: retiresAt, scale: scale)
             case .retiring:
                 out[denom] = .init(validator: v, vintage: m, denom: denom, state: .retiring, retiresAt: retiresAt,
-                                   expectedCompletion: completion, withdrawFrom: max(epochEnd, retiresAt))
+                                   expectedCompletion: completion, withdrawFrom: max(epochEnd, retiresAt), scale: scale)
             case .retired:
                 let rv = e.retired
                 guard let sup = BigUInt(rv.remaining_supply.string(default: "0")), let val = BigUInt(rv.remaining_value.string(default: "0"))
                 else { continue }
                 out[denom] = .init(validator: v, vintage: m, denom: denom, state: .retired, retiresAt: retiresAt,
                                    remainingSupply: sup, remainingValue: val, retiredAt: rv.retired_at.int64(default: 0),
-                                   expectedCompletion: completion)
+                                   expectedCompletion: completion, scale: scale)
             }
         }
         return out

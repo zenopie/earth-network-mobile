@@ -2555,11 +2555,11 @@ public final class PrivacyWallet: @unchecked Sendable {
     public func quoteDelegate(validator: String, amount: UInt64) async throws -> DelegateQuote {
         try require(amount > 0, "the amount must be positive")
         let min = try await reads.minDelegation()
-        try require(amount >= min, "a private delegation is at least \(min)uerth")
+        if min > 0 { try require(amount >= min, "a private delegation is at least \(min)uerth") }
         let list = try await reads.validators()
         let book = try Self.takesStake(try list.of(validator))
         let derth = try Self.creditFor(BigUInt(amount), book, bonded: list.bondedTokens)
-        try require(derth >= min && derth > 0, "\(amount)uerth buys less than the least derth a delegation may credit; stake more")
+        try require(derth > 0, "\(amount)uerth buys 0 derth at the live rate; stake more")
         let c = try await vintageCtx()
         return try await locked {
             noteVintages(c)
@@ -2719,8 +2719,11 @@ public final class PrivacyWallet: @unchecked Sendable {
             return (Self.haircutOf(try leave(denom, amount: amount, d)), denom)
         }
         let book = try await reads.validators().of(validator)
-        try require(book.supply > 0 && BigUInt(amount) <= book.supply, "more derth than this validator has")
-        let value = BigUInt(amount) * book.backing / book.supply
+        let vScale = (try? await reads.vintageBooks())?[denom]?.scale ?? 1
+        let factor = book.scale >= vScale && book.scale % vScale == 0 ? book.scale / vScale : 1
+        let canon = BigUInt(amount) * BigUInt(factor)
+        try require(book.supply > 0 && canon <= book.supply, "more derth than this validator has")
+        let value = canon * book.backing / book.supply
         return UndelegateQuote(validator: validator, amount: amount, value: UInt64(Swift.min(value, BigUInt(Int64.max))), haircut: haircut,
                                denom: denom)
     }
@@ -2825,11 +2828,15 @@ public final class PrivacyWallet: @unchecked Sendable {
         let list = try await reads.validators()
         let a = try list.of(src)
         let b = try Self.takesStake(try list.of(dst))
-        try require(a.supply > 0 && BigUInt(amount) <= a.supply, "more derth than this validator has")
-        let u = BigUInt(amount) * a.backing / a.supply
-        try require(u >= BigUInt(min), "this stake is worth \(u)uerth, less than the \(min)uerth a move must carry")
+        let srcVScale = (try? await reads.vintageBooks())?[srcDenom]?.scale ?? 1
+        let srcFactor = a.scale >= srcVScale && a.scale % srcVScale == 0 ? a.scale / srcVScale : 1
+        let canonSrc = BigUInt(amount) * BigUInt(srcFactor)
+        try require(a.supply > 0 && canonSrc <= a.supply, "more derth than this validator has")
+        let u = canonSrc * a.backing / a.supply
+        try require(u > 0, "this stake is worth 0 uerth")
+        if min > 0 { try require(u >= BigUInt(min), "this stake is worth \(u)uerth, less than the \(min)uerth a move must carry") }
         let credit = try Self.creditFor(Self.arrives(a, u), b, bonded: list.bondedTokens)
-        try require(credit >= min && credit > 0, "this move would credit less than the least derth a move may credit; move more")
+        try require(credit > 0, "this move would credit 0 derth; move more")
         let merges = await locked { creditTarget(Self.stakeDenom(dst, c?.current ?? 0, c)) != nil }
         let load = a.redelegations[dst]
         return MoveQuote(src: src, dst: dst, amount: amount, value: UInt64(Swift.min(u, BigUInt(Int64.max))), dstDerth: credit,
@@ -2945,8 +2952,15 @@ public final class PrivacyWallet: @unchecked Sendable {
                 throw PrivacyError(Self.lockedText(notes, d) ?? (notes.isEmpty ? "nothing to check in" : "nothing here can move now"))
             }
             let current = Self.stakeDenom(k.validator, c.current, c)
+            let vBooks = try? await reads.vintageBooks()
+            let bookScale = (try? await reads.validators().of(k.validator))?.scale ?? 1
+            let fromScale = vBooks?[denom]?.scale ?? 1
+            let toScale = vBooks?[current]?.scale ?? bookScale
+            let ratio = toScale >= fromScale && toScale % fromScale == 0 ? toScale / fromScale : 1
+            let (creditAmt, overflow) = amount.multipliedReportingOverflow(by: ratio)
+            try require(!overflow && creditAmt <= UInt64(Int64.max), "check-in scaled derth exceeds one note")
             let target = creditTarget(current)
-            let credit = try StakePlan.checkInCredit(keys, denom: current, spend: target, path: target.map { store.stakeTree.path($0.position) }, vIn: amount)
+            let credit = try StakePlan.checkInCredit(keys, denom: current, spend: target, path: target.map { store.stakeTree.path($0.position) }, vIn: creditAmt)
             let stake = try laneA(denom, spends: ins, vIn: 0, vOut: amount, d, credit: credit, gw: gw)
             return try await run(Act(kind: .checkIn, counterparty: k.validator)) { fee in
                 Assembled(bundles: [try self.feeBundle(fee, maxActions: mx)], stake: stake) { bs, sp, _ in
@@ -3049,7 +3063,8 @@ public final class PrivacyWallet: @unchecked Sendable {
         case .retiring:
             // Still in the validator's book, earning at its live rate until the epoch end books it.
             let book = try? await reads.validators().of(k.validator)
-            let value = book.map { $0.supply > 0 ? BigUInt(derth) * $0.backing / $0.supply : 0 } ?? 0
+            let factor = book.map { $0.scale >= b.scale && $0.scale % b.scale == 0 ? $0.scale / b.scale : 1 } ?? 1
+            let value = book.map { $0.supply > 0 ? BigUInt(derth) * BigUInt(factor) * $0.backing / $0.supply : 0 } ?? 0
             return WithdrawQuote(validator: k.validator, month: k.month, denom: denom, derth: derth,
                                  value: UInt64(Swift.min(value, BigUInt(Int64.max))), paidAt: b.expectedCompletion, retiredAt: 0,
                                  withdrawFrom: max(1, b.withdrawFrom))
@@ -3824,8 +3839,9 @@ public final class PrivacyWallet: @unchecked Sendable {
         let split: [UInt64: UInt64]
         let min: UInt64
         let list: PrivacyReads.ValidatorList?
+        let books: [String: PrivacyReads.VintageBook]?
 
-        static let none = GroundworksContext(split: [:], min: 0, list: nil)
+        static let none = GroundworksContext(split: [:], min: 0, list: nil, books: nil)
 
         /// The msg's split: the chosen one when an output of `plan` votes.
         func split(for plan: StakePlan) -> [Msg.AllocationWeight] {
@@ -3851,7 +3867,8 @@ public final class PrivacyWallet: @unchecked Sendable {
         guard let min = try? await reads.minGroundworksVote(), let list = try? await reads.validators() else {
             throw PrivacyError("could not read what a Groundworks vote needs (to keep yours); try again")
         }
-        return GroundworksContext(split: split, min: min, list: list)
+        let books = try? await reads.vintageBooks()
+        return GroundworksContext(split: split, min: min, list: list, books: books)
     }
 
     /// Whether `split` names only options the Groundworks fund still has (nil: unknown).
@@ -3865,7 +3882,9 @@ public final class PrivacyWallet: @unchecked Sendable {
     /// epoch rate (the chain refuses less).
     static func votes(_ c: GroundworksContext, denom: String, unexposed: UInt64) -> Bool {
         guard !c.split.isEmpty, unexposed > 0, let v = try? parseDerth(denom), let book = c.list?[v] else { return false }
-        return derthValue(unexposed, rate: book.epochRate) >= c.min
+        let vScale = c.books?[denom]?.scale ?? book.scale
+        let factor = book.scale >= vScale && book.scale % vScale == 0 ? book.scale / vScale : 1
+        return derthValue(unexposed, rate: book.epochRate * Decimal(factor)) >= c.min
     }
 
     /// The Groundworks split this wallet votes with (empty: none). Every stake
@@ -3949,7 +3968,8 @@ public final class PrivacyWallet: @unchecked Sendable {
             guard let min = try? await reads.minGroundworksVote(), let list = try? await reads.validators() else {
                 throw PrivacyError("could not read what a Groundworks vote needs; try again")
             }
-            let gw = GroundworksContext(split: split, min: min, list: list)
+            let books = try? await reads.vintageBooks()
+            let gw = GroundworksContext(split: split, min: min, list: list, books: books)
             let all = try await reads.groundworksVotes()
             let mine = await myTags()
             // The vintages whose notes hold a vote (a vote names its validator, not its vintage's denom).

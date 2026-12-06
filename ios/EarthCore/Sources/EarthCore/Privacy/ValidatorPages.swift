@@ -118,7 +118,8 @@ public enum ValidatorPages {
             moniker: String(str(st.description.moniker).prefix(70)),
             commission: commission,
             tokens: try int(st.tokens, "tokens"),
-            redelegations: loads)
+            redelegations: loads,
+            scale: max(1, v.book.scale.uint64(default: 1)))
     }
 
     /// `j`'s string, "" when absent or null.

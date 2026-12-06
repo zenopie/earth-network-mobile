@@ -212,6 +212,7 @@ interface PrivacyChainReads {
         val retiresAt: Long = 0,
         val retired: RetiredVintage? = null,
         val expectedCompletion: Long = 0,
+        val scale: Long = 1L,
     ) {
         companion object {
             const val LIVE = "live"
@@ -290,6 +291,7 @@ interface PrivacyChainReads {
         /** x/staking's bonded tokens (the validator's whole stake, not the module's). */
         val tokens: java.math.BigInteger = java.math.BigInteger.ZERO,
         val redelegations: Map<String, RedelegationLoad> = emptyMap(),
+        val scale: Long = 1L,
     ) {
         val removed: Boolean get() = status.isEmpty()
         val bonded: Boolean get() = status == PrivacyChainReads.BOND_STATUS_BONDED
@@ -2314,11 +2316,11 @@ class PrivacyWallet(
     fun quoteDelegate(validator: String, amount: Long): DelegateQuote {
         require(amount > 0)
         val min = reads.minDelegation()
-        if (amount < min) throw IllegalArgumentException("a private delegation is at least ${min}uerth")
+        if (min > 0 && amount < min) throw IllegalArgumentException("a private delegation is at least ${min}uerth")
         val list = reads.validators()
         val book = takesStake(list.of(validator))
         val derth = creditFor(java.math.BigInteger.valueOf(amount), book, list.bondedTokens)
-        if (derth < min || derth <= 0) throw IllegalArgumentException("${amount}uerth buys less than the least derth a delegation may credit; stake more")
+        if (derth <= 0) throw IllegalArgumentException("${amount}uerth buys 0 derth at the live rate; stake more")
         val ctx = vintageContext()
         val denom = ctx?.currentDenom(validator) ?: derthDenom(validator)
         val d = debtView()
@@ -2441,8 +2443,12 @@ class PrivacyWallet(
         val validator = parseDerth(denom)
         val haircut = leaveHaircut(denom, amount)
         val book = reads.validators().of(validator)
-        check(book.supply.signum() > 0 && java.math.BigInteger.valueOf(amount) <= book.supply) { "more derth than this validator has" }
-        val value = java.math.BigInteger.valueOf(amount).multiply(book.backing).divide(book.supply)
+        val m = ctx?.monthOf(denom) ?: 0
+        val vScale = (if (m > 0) runCatching { vintageBooks(fresh = false)?.of(validator, m)?.scale }.getOrNull() else null)?.coerceAtLeast(1L) ?: 1L
+        val factor = if (book.scale >= vScale && book.scale % vScale == 0L) book.scale / vScale else 1L
+        val canon = java.math.BigInteger.valueOf(amount).multiply(java.math.BigInteger.valueOf(factor))
+        check(book.supply.signum() > 0 && canon <= book.supply) { "more derth than this validator has" }
+        val value = canon.multiply(book.backing).divide(book.supply)
         return UndelegateQuote(validator, amount, value.min(java.math.BigInteger.valueOf(Long.MAX_VALUE)).toLong(), haircut, denom)
     }
 
@@ -2550,11 +2556,16 @@ class PrivacyWallet(
         val list = reads.validators()
         val a = list.of(srcValidator)
         val b = takesStake(list.of(dst))
-        check(a.supply.signum() > 0 && java.math.BigInteger.valueOf(amount) <= a.supply) { "more derth than this validator has" }
-        val u = java.math.BigInteger.valueOf(amount).multiply(a.backing).divide(a.supply)
-        if (u < java.math.BigInteger.valueOf(min)) throw IllegalArgumentException("this stake is worth ${u}uerth, less than the ${min}uerth a move must carry")
+        val srcMonth = ctx?.monthOf(srcDenom) ?: 0
+        val srcVScale = (if (srcMonth > 0) runCatching { vintageBooks(fresh = false)?.of(srcValidator, srcMonth)?.scale }.getOrNull() else null)?.coerceAtLeast(1L) ?: 1L
+        val srcFactor = if (a.scale >= srcVScale && a.scale % srcVScale == 0L) a.scale / srcVScale else 1L
+        val canonSrc = java.math.BigInteger.valueOf(amount).multiply(java.math.BigInteger.valueOf(srcFactor))
+        check(a.supply.signum() > 0 && canonSrc <= a.supply) { "more derth than this validator has" }
+        val u = canonSrc.multiply(a.backing).divide(a.supply)
+        if (u.signum() <= 0) throw IllegalArgumentException("this stake is worth 0 uerth")
+        if (min > 0 && u < java.math.BigInteger.valueOf(min)) throw IllegalArgumentException("this stake is worth ${u}uerth, less than the ${min}uerth a move must carry")
         val credit = creditFor(arrives(a, u), b, list.bondedTokens)
-        if (credit < min || credit <= 0) throw IllegalArgumentException("this move would credit less than the least derth a move may credit; move more")
+        if (credit <= 0) throw IllegalArgumentException("this move would credit 0 derth; move more")
         val load = a.redelegations[dst]
         return MoveQuote(
             srcValidator, dst, amount, u.min(java.math.BigInteger.valueOf(Long.MAX_VALUE)).toLong(), credit, haircutOf(plan), creditTarget(dstDenom) != null,
@@ -2671,8 +2682,14 @@ class PrivacyWallet(
         if (cur.amount != c.amount || cur.haircut > c.haircut) throw QuoteChanged("this stake changed since the sheet was shown; review it again")
         val validator = parseDerth(note.denom)
         val dst = ctx.currentDenom(validator)
+        val vBooks = runCatching { vintageBooks(fresh = true) }.getOrNull()
+        val bookScale = runCatching { reads.validators().of(validator).scale }.getOrNull()?.coerceAtLeast(1L) ?: 1L
+        val fromScale = vBooks?.of(validator, from)?.scale?.coerceAtLeast(1L) ?: 1L
+        val toScale = vBooks?.of(validator, ctx.current)?.scale?.coerceAtLeast(1L) ?: bookScale
+        val ratio = if (toScale >= fromScale && toScale % fromScale == 0L) toScale / fromScale else 1L
+        val creditAmt = Math.multiplyExact(cur.amount, ratio)
         val target = creditTarget(dst)
-        val credit = StakePlan.credit(keys, dst, target, target?.let { store.stakeTree.path(it.position) }, cur.amount, 0)
+        val credit = StakePlan.credit(keys, dst, target, target?.let { store.stakeTree.path(it.position) }, creditAmt, 0)
         val stake = laneA(note.denom, listOf(note), 0, cur.amount, d, credit, gw)
         return run(Act(PrivateActivityKind.CHECK_IN, validator)) { fee ->
             Assembled(listOf(feeBundle(fee)), stake) { bs, sp, _ ->
@@ -3282,12 +3299,17 @@ class PrivacyWallet(
      * validator list (each validator's epoch rate, what the chain weighs a
      * vote at). Chain reads only, taken before the tx is laid out.
      */
-    internal class GroundworksContext(val split: Map<Long, Long>, val min: Long, val list: PrivacyChainReads.ValidatorList?) {
+    internal class GroundworksContext(
+        val split: Map<Long, Long>,
+        val min: Long,
+        val list: PrivacyChainReads.ValidatorList?,
+        val books: PrivacyChainReads.VintageBooks? = null,
+    ) {
         /** The msg's split: the chosen one when an output of [plan] votes. */
         fun split(plan: StakePlan): List<AllocationWeight> = if (plan.vote || plan.creditVote) weights(split) else emptyList()
 
         companion object {
-            val NONE = GroundworksContext(emptyMap(), 0, null)
+            val NONE = GroundworksContext(emptyMap(), 0, null, null)
         }
     }
 
@@ -3311,7 +3333,8 @@ class PrivacyWallet(
         val min = runCatching { reads.minGroundworksVote() }.getOrNull()
         val list = runCatching { reads.validators() }.getOrNull()
         if (min == null || list == null) throw IllegalStateException("could not read what a Groundworks vote needs (to keep yours); try again")
-        return GroundworksContext(split, min, list)
+        val books = runCatching { vintageBooks(fresh = false) }.getOrNull()
+        return GroundworksContext(split, min, list, books)
     }
 
     /** Whether [split] names only options the Groundworks fund still has (null: unknown). */
@@ -3402,7 +3425,8 @@ class PrivacyWallet(
             val min = runCatching { reads.minGroundworksVote() }.getOrNull()
             val list = runCatching { reads.validators() }.getOrNull()
             if (min == null || list == null) throw IllegalStateException("could not read what a Groundworks vote needs; try again")
-            val gw = GroundworksContext(split, min, list)
+            val books = runCatching { vintageBooks(fresh = false) }.getOrNull()
+            val gw = GroundworksContext(split, min, list, books)
             val all = reads.groundworksVotes()
             val mine = myTags()
             val voting = all.map { it.tag }.filter { it in mine }.toSet()
@@ -3898,7 +3922,9 @@ class PrivacyWallet(
             if (c.split.isEmpty() || unexposed <= 0) return false
             val v = runCatching { parseDerth(denom) }.getOrNull() ?: return false
             val book = c.list?.get(v) ?: return false
-            return derthValue(unexposed, book.epochRate) >= c.min
+            val vScale = c.books?.entries?.firstOrNull { it.denom == denom }?.scale?.coerceAtLeast(1L) ?: book.scale
+            val factor = if (book.scale >= vScale && book.scale % vScale == 0L) book.scale / vScale else 1L
+            return derthValue(unexposed, book.epochRate.multiply(BigDecimal.valueOf(factor))) >= c.min
         }
 
         /**

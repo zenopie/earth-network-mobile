@@ -116,6 +116,7 @@ object ValidatorPages {
                 ?.toDoubleOrNull()?.takeIf { it in 0.0..1.0 } ?: 0.0,
             tokens = int(st, "tokens"),
             redelegations = loads,
+            scale = str(book, "scale").toLongOrNull()?.takeIf { it > 0L } ?: 1L,
         )
     }
 
