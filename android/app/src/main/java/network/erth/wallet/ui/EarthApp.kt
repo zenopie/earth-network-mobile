@@ -125,6 +125,7 @@ fun EarthApp(
     val marketsState by markets.state.collectAsStateWithLifecycle()
     val exploreState by explore.state.collectAsStateWithLifecycle()
     val privacyState by privacy.state.collectAsStateWithLifecycle()
+    val personal by privacy.personal.collectAsStateWithLifecycle()
     val walletsState by wallets.state.collectAsStateWithLifecycle()
     val draftMnemonic by wallets.draftMnemonic.collectAsStateWithLifecycle()
     val walletsError by wallets.error.collectAsStateWithLifecycle()
@@ -292,6 +293,12 @@ fun EarthApp(
                     } else {
                         route.label
                     },
+                    handle = if (route == EarthRoute.Wallet && state?.registered == true) {
+                        personal?.handle?.takeIf { it.isNotEmpty() }
+                    } else {
+                        null
+                    },
+                    onHandle = { nav.push(EarthRoute.Handle) },
                     balancesVisible = balancesVisible,
                     onToggleBalances = { balancesVisible = !balancesVisible },
                     onSettings = { nav.push(EarthRoute.Settings) },

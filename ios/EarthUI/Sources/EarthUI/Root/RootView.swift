@@ -98,6 +98,7 @@ struct TabsView: View {
     @Environment(\.earth) private var theme
     @Environment(AppModel.self) private var model
     @State private var settingsOpen = false
+    @State private var handleOpen = false
     @State private var update = AppUpdateModel()
     /// `-demoSheet settings` opens straight into one, for the same reason
     /// `-demoTab` exists: nothing can tap a simulator from the command line.
@@ -123,6 +124,8 @@ struct TabsView: View {
                 // tabs are named for what they do. "Wallet" over a balance
                 // says nothing the balance does not.
                 title: model.tab == .wallet ? model.walletName : model.tab.label,
+                handle: model.tab == .wallet && model.isRegistered && !model.handle.isEmpty ? model.handle : nil,
+                onHandle: { handleOpen = true },
                 // Wallet only. Earn had it too, but `balancesVisible` is read
                 // in exactly one place — the wallet's own figures — so the eye
                 // there toggled state that masked nothing.
@@ -171,6 +174,7 @@ struct TabsView: View {
             EarthNotifications.Router.shared.tab = nil
         }
         .sheet(isPresented: $settingsOpen) { SettingsSheet().earthThemed() }
+        .sheet(isPresented: $handleOpen) { HandleScreen().earthThemed() }
         .sheet(item: $demoSheet) { sheet in
             switch sheet {
             case .settings: SettingsSheet().earthThemed()
@@ -203,6 +207,8 @@ struct EarthTopBar: View {
     /// yours on screen, a control that hides nothing teaches you it does
     /// nothing.
     let title: String
+    var handle: String? = nil
+    var onHandle: (() -> Void)? = nil
     let showsBalances: Bool
     var tabAction: TabAction?
     let onSettings: () -> Void
@@ -223,12 +229,19 @@ struct EarthTopBar: View {
     var body: some View {
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.system(size: 24, weight: .bold))
-                    .foregroundStyle(theme.colors.textPrimary)
+                HStack(alignment: .center, spacing: 7) {
+                    Text(title)
+                        .font(.system(size: 24, weight: .bold))
+                        .foregroundStyle(theme.colors.textPrimary)
+                        .lineLimit(1)
+                        .layoutPriority(1)
+                    if let handle {
+                        handleIndicator(handle)
+                    }
+                }
                 if showsBalances { SyncStatus() }
             }
-            Spacer()
+            Spacer(minLength: 8)
             HStack(spacing: 4) {
                 if showsBalances {
                     topBarIcon(
@@ -248,6 +261,28 @@ struct EarthTopBar: View {
         .padding(.horizontal, theme.space.x20)
         .padding(.vertical, theme.space.x8)
         .background(theme.colors.bgPrimary)
+    }
+
+    private func handleIndicator(_ handle: String) -> some View {
+        Button {
+            onHandle?()
+        } label: {
+            HStack(spacing: 1) {
+                Text("@")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(theme.colors.accentInk)
+                Text(handle)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(theme.colors.textSecondary)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 4)
+            .background(theme.colors.bgSecondary, in: .capsule)
+            .contentShape(.capsule)
+        }
+        .buttonStyle(EarthPressStyle())
+        .accessibilityLabel("Handle @\(handle)")
     }
 
     private func topBarIcon(_ systemName: String, label: String, tint: Color? = nil, action: @escaping () -> Void) -> some View {

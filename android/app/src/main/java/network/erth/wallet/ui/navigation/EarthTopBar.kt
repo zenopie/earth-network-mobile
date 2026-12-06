@@ -24,9 +24,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import network.erth.wallet.R
 import network.erth.wallet.ui.designsystem.component.EarthIconButton
 import network.erth.wallet.ui.designsystem.component.EarthSmallTopAppBar
@@ -43,6 +46,8 @@ fun EarthMainTopBar(
     balancesVisible: Boolean,
     onToggleBalances: () -> Unit,
     onSettings: () -> Unit,
+    handle: String? = null,
+    onHandle: (() -> Unit)? = null,
     showsBalances: Boolean = true,
     tabAction: TabAction? = null,
     syncedHeight: Long? = null,
@@ -58,12 +63,43 @@ fun EarthMainTopBar(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column {
-                    Text(
-                        text = walletName,
-                        style = EarthTypography.header6,
-                        fontWeight = FontWeight.Bold,
-                        color = EarthColors.Text.textPrimary,
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = walletName,
+                            style = EarthTypography.header6,
+                            fontWeight = FontWeight.Bold,
+                            color = EarthColors.Text.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (!handle.isNullOrEmpty()) {
+                            Spacer(Modifier.width(7.dp))
+                            Row(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(EarthColors.Surfaces.bgSecondary)
+                                    .clickable(enabled = onHandle != null) { onHandle?.invoke() }
+                                    .padding(horizontal = 9.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "@",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = EarthAccent.ink,
+                                )
+                                Spacer(Modifier.width(1.dp))
+                                Text(
+                                    text = handle,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = EarthColors.Text.textSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
                     if (syncedHeight != null && syncedHeight > 0) SyncStatus(syncedHeight, tipHeight)
                 }
             }
