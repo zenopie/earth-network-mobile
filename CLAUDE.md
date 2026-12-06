@@ -148,3 +148,23 @@ approach.** This codebase has few comments and the ones present are load-bearing
   SIGN_MODE_DIRECT.
 - Match the surrounding code's comment density and naming; explain *why*, not
   *what*.
+
+## Store Releases (iOS & Android)
+
+### Android — Google Play (`network.erth.wallet`)
+
+- **Build signed AAB:** Bump `versionCode` and `versionName` in `android/app/build.gradle`, then run `cd android && ./gradlew :app:bundleRelease` (signed using `android/keystore.properties`; outputs `android/app/build/outputs/bundle/release/app-release.aab`).
+- **Keyless Play Developer API auth:** GCP org policy `constraints/iam.managed.disableServiceAccountKeyCreation` blocks static JSON keys on project `earth-network-app`. Instead, mint short-lived tokens via service-account impersonation:
+  - CLI: `$HOME/.local/google-cloud-sdk/bin/gcloud` (logged in as `braydnl@erth.network`, project `earth-network-app`).
+  - Service account: `play-publisher@earth-network-app.iam.gserviceaccount.com` (granted admin in Google Play Console).
+  - Mint a 1-hour `androidpublisher`-scoped token by `POST`ing `{"scope":["https://www.googleapis.com/auth/androidpublisher"]}` to `https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/play-publisher@earth-network-app.iam.gserviceaccount.com:generateAccessToken` with `Authorization: Bearer $(gcloud auth print-access-token)`.
+- **Publish via Play Developer API v3** (`https://androidpublisher.googleapis.com/androidpublisher/v3/applications/network.erth.wallet` and `/upload/...`):
+  - Open an edit (`POST /edits`), upload the `.aab` (`POST /upload/.../edits/{id}/bundles?uploadType=media`), update the track (`PUT /edits/{id}/tracks/production` or `internal`/`beta`), update `en-US` listing/images (`icon` 512×512 PNG, `featureGraphic` 1024×500 PNG, `phoneScreenshots` 1080×2340 PNG), and commit (`POST /edits/{id}:commit`). Delete the edit on failure.
+
+### iOS — App Store Connect & TestFlight (`network.erth.EarthWallet`)
+
+- **IDs:** App ID `6810469794`, Team ID `XD8VH8WKVX`, manual App Store profile `Earth Wallet App Store (manual) 2026-10-07`. Keep App Store Connect's `versionString` aligned with `MARKETING_VERSION` in `ios/EarthWallet/EarthWallet.xcodeproj/project.pbxproj`.
+- **Archive & export:** Bump `CURRENT_PROJECT_VERSION` in `project.pbxproj`. Run `xcodebuild -project ios/EarthWallet/EarthWallet.xcodeproj -scheme EarthWallet -configuration Release -destination 'generic/platform=iOS' -archivePath <path>.xcarchive archive` — **do not** pass `PROVISIONING_PROFILE_SPECIFIER` on the CLI, because SwiftPM resource bundle targets (`EarthUI_EarthUI`) reject manual profiles. Then run `xcodebuild -exportArchive` with `ExportOptions.plist` (`method: app-store-connect`, `signingStyle: manual`, `signingCertificate: Apple Distribution`).
+- **Upload:** Source repo-root `.env` (`ASC_KEY_ID`, `ASC_ISSUER_ID`; `.p8` key lives at `~/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8`) and run:
+  `xcrun altool --upload-app --type ios --file "$IPA" --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID"`
+- **Metadata & submission:** Use `https://api.appstoreconnect.apple.com/v1/...` with an ES256 JWT signed by `AuthKey_${ASC_KEY_ID}.p8`. Screenshots must be opaque RGB PNGs (no alpha channel; `APP_IPHONE_67` accepts `1320×2868` 6.9" captures). Store copy lives in `ios/EarthWallet/STORE_COPY.md`. Note: App Privacy nutrition labels and new-app compliance forms have no REST API and must be published once in the App Store Connect web UI.
