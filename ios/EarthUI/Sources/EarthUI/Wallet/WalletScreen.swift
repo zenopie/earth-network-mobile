@@ -276,10 +276,9 @@ struct HomeActions: View {
     let onRegister: () -> Void
 
     private var notRegistered: Bool { !model.isRegistered }
-    private var showHero: Bool { model.has(.privacy) && (notRegistered || model.canClaimAnml || model.isClaimingAnml) }
+    private var showHero: Bool { model.has(.privacy) && (notRegistered || model.canClaimAnml) }
 
     private var heroLabel: String {
-        if model.isClaimingAnml { return "Claiming ANML…" }
         if notRegistered { return "Verify to claim ANML" }
         if let days = model.claimOutlook?.days, days > 0 { return "Claim \(days) ANML" }
         return "Claim ANML"
@@ -293,7 +292,6 @@ struct HomeActions: View {
                     image: EarthAsset.anml,
                     style: .brandGreen,
                     height: 54,
-                    enabled: !model.isClaimingAnml,
                     action: notRegistered ? onRegister : { requestAnmlClaim(model, tx) }
                 )
             }
@@ -335,17 +333,7 @@ func requestAnmlClaim(_ model: AppModel, _ tx: TxController) {
         if let outlook, outlook.days <= 0 { return }
         // Unknown (the read failed): the sheet says what the claim does, not a guess.
         let amount = outlook.map { "\($0.days) ANML" } ?? "every unclaimed day"
-        let days = Int64(outlook?.days ?? 1)
-        let optUnits = days * 1_000_000
-        let opt = OptimisticEffect(
-            shieldedDeltas: ["uanml": optUnits],
-            claimingAnml: true,
-            activityTitle: "Claimed ANML",
-            activityGlyph: .receive,
-            activityCoins: [ActivityCoin("uanml", optUnits)],
-            isPrivate: true
-        )
-        tx.requestPrivate(.private(action: "Claim", rows: [("Token", "ANML"), ("Amount", amount), ("Paid as", "a private note")], optimistic: opt)) { w in
+        tx.requestPrivate(.private(action: "Claim", rows: [("Token", "ANML"), ("Amount", amount), ("Paid as", "a private note")])) { w in
             try await w.claimAnml()
         }
     }

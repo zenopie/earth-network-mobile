@@ -27,8 +27,6 @@ public struct OptimisticEffect: Sendable {
     public var shieldedDeltas: [String: Int64]
     /// Signed delta to staked ERTH display value (uerth).
     public var stakedErthDelta: Int64
-    /// True when this tx claims daily ANML.
-    public var claimingAnml: Bool
     /// Optional optimistic Activity row displayed immediately at the top of the feed.
     public var activityTitle: String?
     public var activityGlyph: ActivityEntry.Glyph
@@ -45,7 +43,6 @@ public struct OptimisticEffect: Sendable {
         publicDeltas: [String: BigInt] = [:],
         shieldedDeltas: [String: Int64] = [:],
         stakedErthDelta: Int64 = 0,
-        claimingAnml: Bool = false,
         activityTitle: String? = nil,
         activityGlyph: ActivityEntry.Glyph = .other,
         activityCoins: [ActivityCoin] = [],
@@ -58,7 +55,6 @@ public struct OptimisticEffect: Sendable {
         self.publicDeltas = publicDeltas
         self.shieldedDeltas = shieldedDeltas
         self.stakedErthDelta = stakedErthDelta
-        self.claimingAnml = claimingAnml
         self.activityTitle = activityTitle
         self.activityGlyph = activityGlyph
         self.activityCoins = activityCoins

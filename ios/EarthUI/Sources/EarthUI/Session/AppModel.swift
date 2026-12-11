@@ -874,9 +874,15 @@ public final class AppModel {
         var h = height
         if h == nil, let hash, !hash.isEmpty { h = await txHeight(hash) }
         if let h, gen == generation, let w = privacy {
-            await w.catchUp(height: h)
+            let caughtUp = await w.catchUp(height: h)
             // What the tx minted shows now, not after the public reads below.
-            if gen == generation, w === privacy { publishPrivacy() }
+            if gen == generation, w === privacy {
+                publishPrivacy()
+                // Clear optimistic shielded deltas as soon as the synced store
+                // contains the tx's block, so balances are never double-counted
+                // while public reads finish in `refresh()`.
+                if caughtUp { reconcileOptimisticShielded(hash: hash) }
+            }
         }
         guard gen == generation else { return }
         // A handle tx changes the directory the cache holds for ten minutes.
@@ -902,16 +908,29 @@ public final class AppModel {
         dataVersion &+= 1
     }
 
+    private func reconcileOptimisticShielded(hash: String?) {
+        pruneExpiredOptimistic()
+        guard let hash, !hash.isEmpty else { return }
+        var changed = false
+        optimisticEffects = optimisticEffects.compactMap { effect in
+            guard effect.hash.caseInsensitiveCompare(hash) == .orderedSame else { return effect }
+            changed = true
+            var updated = effect
+            updated.shieldedDeltas = [:]
+            if updated.publicDeltas.isEmpty && updated.stakedErthDelta == 0 {
+                return nil
+            }
+            return updated
+        }
+        if changed { dataVersion &+= 1 }
+    }
+
     private func pruneExpiredOptimistic() {
         optimisticEffects.removeAll { $0.isExpired }
     }
 
     public var hasPendingTx: Bool {
         optimisticEffects.contains { !$0.isExpired }
-    }
-
-    public var isClaimingAnml: Bool {
-        optimisticEffects.contains { !$0.isExpired && $0.claimingAnml }
     }
 
     public var liveStatus: LiveStatus {

@@ -18,7 +18,6 @@ data class OptimisticEffect(
     val publicDeltas: Map<String, Long> = emptyMap(),
     val shieldedDeltas: Map<String, Long> = emptyMap(),
     val stakedErthDelta: Long = 0L,
-    val claimingAnml: Boolean = false,
 ) {
     fun isExpired(nowMs: Long = System.currentTimeMillis()): Boolean =
         nowMs - createdAtMs > TTL_MS
