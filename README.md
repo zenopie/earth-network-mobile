@@ -15,7 +15,7 @@ private: every private transaction is proven on the phone.
 |---|---|
 | [PRIVACY_FORMATS.md](PRIVACY_FORMATS.md) | Every private format, tag, size and public-input order |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Android structure and conventions |
-| [CLAUDE.md](CLAUDE.md) | Working notes and the version pins that must not float |
+| [AGENTS.md](AGENTS.md) | Working notes and the version pins that must not float |
 | [AUDIT_HISTORY.md](AUDIT_HISTORY.md) | Audit rounds, what changed, what is still open |
 | [LICENSES.md](LICENSES.md) | Third-party code |
 
@@ -34,7 +34,7 @@ iOS (full Xcode; details in [ios/README.md](ios/README.md)):
       CODE_SIGNING_ALLOWED=NO ARCHS=arm64 ONLY_ACTIVE_ARCH=NO build
     # arm64 only: the Swoirenberg simulator slice has no x86_64
 
-Circuits (nargo `1.0.0-beta.22`, bb `5.0.0`; see the lockstep in CLAUDE.md):
+Circuits (nargo `1.0.0-beta.22`, bb `5.0.0`; see the lockstep in AGENTS.md):
 
     cd circuits && nargo compile --workspace && nargo test --workspace
 
