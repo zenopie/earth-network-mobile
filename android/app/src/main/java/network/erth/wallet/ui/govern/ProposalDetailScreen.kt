@@ -26,7 +26,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import network.erth.wallet.ui.earn.PillButton
+import network.erth.wallet.ui.components.PillButton
 import network.erth.wallet.chain.Assembly
 import network.erth.wallet.chain.Gov
 import network.erth.wallet.ui.components.EarthDetailRow

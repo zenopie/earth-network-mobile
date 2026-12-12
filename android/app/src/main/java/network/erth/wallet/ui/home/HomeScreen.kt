@@ -57,6 +57,7 @@ import network.erth.wallet.ui.designsystem.component.rememberEarthShimmer
 import network.erth.wallet.ui.designsystem.theme.colors.EarthColors
 import network.erth.wallet.ui.designsystem.theme.typography.EarthTypography
 import network.erth.wallet.ui.designsystem.util.stringRes
+import network.erth.wallet.ui.components.SplitAmount
 import network.erth.wallet.ui.components.formatUerth
 import network.erth.wallet.ui.theme.EarthAccent
 import network.erth.wallet.ui.wallet.ActivityEntry
@@ -290,26 +291,6 @@ private fun BalanceWidget(
                 )
             }
         }
-    }
-}
-
-/** The whole in bold display size, the fraction quietly stepped down. */
-@Composable
-private fun SplitAmount(amount: String) {
-    val whole = amount.substringBefore('.')
-    val frac = amount.substringAfter('.', "")
-    Text(
-        text = whole,
-        style = EarthTypography.header2.copy(fontWeight = FontWeight.Bold),
-        color = EarthColors.Text.textPrimary,
-    )
-    if (frac.isNotEmpty()) {
-        Text(
-            text = ".$frac",
-            style = EarthTypography.textMd.copy(fontWeight = FontWeight.SemiBold),
-            color = EarthColors.Text.textTertiary,
-            modifier = Modifier.padding(top = 8.dp),
-        )
     }
 }
 

@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import network.erth.wallet.ui.components.PillButton
 import network.erth.wallet.ui.designsystem.component.EarthButton
 import network.erth.wallet.ui.designsystem.theme.colors.EarthColors
 import network.erth.wallet.ui.designsystem.theme.typography.EarthTypography
@@ -218,7 +219,7 @@ fun SecurityScreen(modifier: Modifier = Modifier) {
         }
 
         Spacer(Modifier.height(32.dp))
-        network.erth.wallet.ui.earn.PillButton("Change how you unlock") { confirming = true }
+        PillButton("Change how you unlock") { confirming = true }
         Spacer(Modifier.height(dimens.space32))
     }
 }

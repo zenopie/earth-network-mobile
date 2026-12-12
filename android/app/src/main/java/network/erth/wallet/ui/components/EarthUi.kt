@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentHeight
@@ -30,11 +31,15 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.PlatformTextInputMethodRequest
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import network.erth.wallet.ui.designsystem.component.EarthButton
+import network.erth.wallet.ui.designsystem.component.EarthButtonDefaults
 import network.erth.wallet.ui.designsystem.theme.colors.EarthColors
 import network.erth.wallet.ui.designsystem.theme.typography.EarthTypography
 import network.erth.wallet.ui.theme.EarthAccent
@@ -349,4 +354,51 @@ fun Modifier.dismissKeyboardOnTap(): Modifier {
     return pointerInput(Unit) {
         detectTapGestures(onTap = { focus.clearFocus() })
     }
+}
+
+/** The whole in display size, the fraction quietly stepped down. */
+@Composable
+fun SplitAmount(
+    amount: String,
+    wholeWeight: FontWeight = FontWeight.Bold,
+    fracStyle: TextStyle = EarthTypography.textMd.copy(fontWeight = FontWeight.SemiBold),
+    fracColor: Color = EarthColors.Text.textTertiary,
+) {
+    Row {
+        Text(
+            text = amount.substringBefore('.'),
+            style = EarthTypography.header2.copy(fontWeight = wholeWeight),
+            color = EarthColors.Text.textPrimary,
+            maxLines = 1,
+        )
+        val frac = amount.substringAfter('.', "")
+        if (frac.isNotEmpty()) {
+            Text(
+                text = ".$frac",
+                style = fracStyle,
+                color = fracColor,
+                modifier = Modifier.padding(top = 8.dp),
+            )
+        }
+    }
+}
+
+/** A big capsule action: the screen's headline buttons and the sheets' one confirm. */
+@Composable
+fun PillButton(
+    text: String,
+    enabled: Boolean = true,
+    primary: Boolean = true,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    EarthButton(
+        text = text,
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.fillMaxWidth().heightIn(min = 56.dp),
+        shape = RoundedCornerShape(50),
+        style = EarthTypography.textMd.copy(fontSize = 17.sp, fontWeight = FontWeight.SemiBold),
+        colors = if (primary) brandButtonColors() else EarthButtonDefaults.secondaryColors(borderColor = Color.Unspecified),
+    )
 }

@@ -52,7 +52,7 @@ import network.erth.wallet.ui.components.fromBaseUnits
 import network.erth.wallet.ui.components.toUerthOrNull
 import network.erth.wallet.ui.components.HeroAmount
 import network.erth.wallet.ui.components.HeroLine
-import network.erth.wallet.ui.earn.PillButton
+import network.erth.wallet.ui.components.PillButton
 import network.erth.wallet.ui.components.formatUerth
 import network.erth.wallet.ui.designsystem.theme.colors.EarthColors
 import network.erth.wallet.ui.designsystem.theme.typography.EarthTypography

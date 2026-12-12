@@ -26,6 +26,7 @@ import network.erth.wallet.chain.Allocation
 import network.erth.wallet.privacy.chain.PrivacyQueries
 import network.erth.wallet.ui.components.EarthDetailRow
 import network.erth.wallet.ui.components.EarthLabel
+import network.erth.wallet.ui.components.PillButton
 import network.erth.wallet.ui.components.brandButtonColors
 import network.erth.wallet.ui.components.destructiveButtonColors
 import network.erth.wallet.ui.components.formatUerth
@@ -111,7 +112,7 @@ fun NotesScreen(
                 )
             }
             if (count != null) {
-                network.erth.wallet.ui.earn.PillButton("Merge", primary = false, modifier = Modifier.width(110.dp)) { onMerge(denom) }
+                PillButton("Merge", primary = false, modifier = Modifier.width(110.dp)) { onMerge(denom) }
             }
         }
     }

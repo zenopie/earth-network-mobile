@@ -25,6 +25,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import network.erth.wallet.ui.components.PieChart
 import network.erth.wallet.ui.components.PieLegend
+import network.erth.wallet.ui.components.PillButton
 import network.erth.wallet.ui.components.brandButtonColors
 import network.erth.wallet.ui.designsystem.component.EarthButton
 import network.erth.wallet.ui.designsystem.component.EarthButtonDefaults
@@ -154,7 +155,7 @@ fun StreamDetailScreen(
             }
         } else if (lens == Lens.Preferred && eligibility == null) {
             Spacer(Modifier.height(dimens.space24))
-            network.erth.wallet.ui.earn.PillButton(if (stream.slices.isEmpty()) "Allocate" else "Change allocation", onClick = onEdit)
+            PillButton(if (stream.slices.isEmpty()) "Allocate" else "Change allocation", onClick = onEdit)
         }
         onAddOption?.let {
             Spacer(Modifier.height(dimens.space24))
@@ -232,7 +233,7 @@ private fun OptionSheet(
         val mine = address.isNotEmpty() && (option.recipient == address || option.claimer == address)
         if (onClaim != null && !option.integrated && mine) {
             Spacer(Modifier.height(dimens.space16))
-            network.erth.wallet.ui.earn.PillButton(
+            PillButton(
                 "Claim ${network.erth.wallet.ui.components.formatUerth(owed)} ERTH",
                 enabled = owed > 0 && (option.claimer.isEmpty() || option.claimer == address),
             ) { onClaim(owed) }
@@ -310,7 +311,7 @@ fun GroundworksVoteControls(
 ) {
     val dimens = EarthTheme.dimens
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-        network.erth.wallet.ui.earn.PillButton(if (split.isEmpty()) "Vote" else "Change vote", onClick = onVote)
+        PillButton(if (split.isEmpty()) "Vote" else "Change vote", onClick = onVote)
         // The split names an option the fund no longer has, struck (still listed, removed) or pruned (gone): the chain refuses it as it is.
         fun removed(s: Map<Long, Long>) = options.isNotEmpty() && s.keys.any { id -> options.none { it.id == id && !it.removed } }
         if (split.isNotEmpty() && removed(split)) {

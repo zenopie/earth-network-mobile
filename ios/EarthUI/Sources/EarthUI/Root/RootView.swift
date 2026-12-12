@@ -100,6 +100,7 @@ struct TabsView: View {
     @State private var settingsOpen = false
     @State private var handleOpen = false
     @State private var update = AppUpdateModel()
+    #if targetEnvironment(simulator)
     /// `-demoSheet settings` opens straight into one, for the same reason
     /// `-demoTab` exists: nothing can tap a simulator from the command line.
     @State private var demoSheet = TabsView.demoSheet
@@ -110,14 +111,11 @@ struct TabsView: View {
     }
 
     static var demoSheet: DemoSheet? {
-        #if targetEnvironment(simulator)
-        return UserDefaults.standard.string(forKey: "demoSheet").flatMap(DemoSheet.init)
-        #else
-        return nil
-        #endif
+        UserDefaults.standard.string(forKey: "demoSheet").flatMap(DemoSheet.init)
     }
+    #endif
 
-    var body: some View {
+    private var mainContent: some View {
         VStack(spacing: 0) {
             EarthTopBar(
                 // The Wallet tab is named for whose wallet it is; the other
@@ -175,7 +173,11 @@ struct TabsView: View {
         }
         .sheet(isPresented: $settingsOpen) { SettingsSheet().earthThemed() }
         .sheet(isPresented: $handleOpen) { HandleScreen().earthThemed() }
-        .sheet(item: $demoSheet) { sheet in
+    }
+
+    var body: some View {
+        #if targetEnvironment(simulator)
+        mainContent.sheet(item: $demoSheet) { sheet in
             switch sheet {
             case .settings: SettingsSheet().earthThemed()
             case .wallets: WalletsScreen().earthThemed()
@@ -190,6 +192,9 @@ struct TabsView: View {
             case .move: SwitchIdentityScreen().earthThemed()
             }
         }
+        #else
+        mainContent
+        #endif
     }
 }
 

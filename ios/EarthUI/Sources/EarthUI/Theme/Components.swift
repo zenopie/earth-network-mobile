@@ -366,3 +366,96 @@ struct EarthBackground: ViewModifier {
 extension View {
     func earthBackground() -> some View { modifier(EarthBackground()) }
 }
+
+/// The whole in display size, the fraction one step down.
+struct SplitAmount: View {
+    @Environment(\.earth) private var theme
+    let amount: String
+
+    var body: some View {
+        let parts = amount.split(separator: ".", maxSplits: 1)
+        HStack(alignment: .top, spacing: 0) {
+            FigureText(parts.first.map(String.init) ?? amount)
+                .font(EarthType.header2)
+                .tracking(-1.4)
+                .foregroundStyle(theme.colors.textPrimary)
+            if parts.count > 1 {
+                Text(".\(parts[1])")
+                    .font(.system(size: 17, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(theme.colors.textTertiary)
+                    .padding(.top, 9)
+            }
+        }
+    }
+}
+
+/// Cash App-style full-capsule action pill: zero borders, clean typography, crisp fill.
+struct ActionPillButton: View {
+    @Environment(\.earth) private var theme
+    let label: String
+    var image: Image? = nil
+    var style: Style = .neutral
+    var height: CGFloat = 50
+    var enabled = true
+    let action: () -> Void
+
+    enum Style { case neutral, primaryDark, brandGreen }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                if let image {
+                    image.resizable().scaledToFit()
+                        .frame(width: 22, height: 22)
+                }
+                FigureText(label)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(ink)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: height)
+            .background(fill, in: .capsule)
+            .contentShape(.capsule)
+        }
+        .buttonStyle(EarthPressStyle())
+        .disabled(!enabled)
+    }
+
+    private var fill: Color {
+        guard enabled else { return theme.colors.buttonDisabledBg }
+        switch style {
+        case .neutral: return theme.colors.secondaryButtonBg
+        case .primaryDark: return theme.colors.textPrimary
+        case .brandGreen: return theme.colors.brandButtonBg
+        }
+    }
+
+    private var ink: Color {
+        guard enabled else { return theme.colors.buttonDisabledFg }
+        switch style {
+        case .neutral: return theme.colors.secondaryButtonFg
+        case .primaryDark: return theme.colors.bgPrimary
+        case .brandGreen: return theme.colors.brandButtonFg
+        }
+    }
+}
+
+struct ActivityPlaceholder: View {
+    @Environment(\.earth) private var theme
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Circle().fill(theme.colors.bgTertiary).frame(width: 44, height: 44)
+            VStack(alignment: .leading, spacing: 6) {
+                RoundedRectangle(cornerRadius: 4).fill(theme.colors.bgTertiary)
+                    .frame(width: 96, height: 14)
+                RoundedRectangle(cornerRadius: 4).fill(theme.colors.bgTertiary)
+                    .frame(width: 140, height: 12)
+            }
+            Spacer()
+        }
+        .padding(.horizontal, 24)
+        .padding(.vertical, 12)
+    }
+}

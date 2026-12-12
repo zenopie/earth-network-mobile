@@ -22,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import network.erth.wallet.ui.components.EarthSheet
+import network.erth.wallet.ui.components.PillButton
 import network.erth.wallet.ui.components.brandButtonColors
 import network.erth.wallet.ui.designsystem.component.EarthButton
 import network.erth.wallet.ui.designsystem.theme.colors.EarthColors
@@ -118,7 +119,7 @@ fun AllocationEditSheet(
             )
         }
         Spacer(Modifier.height(dimens.space16))
-        network.erth.wallet.ui.earn.PillButton("Review", enabled = remaining == 0L) { onConfirm(weights.toMap()) }
+        PillButton("Review", enabled = remaining == 0L) { onConfirm(weights.toMap()) }
         Spacer(Modifier.height(dimens.space16))
     }
 }

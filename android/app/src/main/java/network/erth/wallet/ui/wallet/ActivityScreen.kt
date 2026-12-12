@@ -48,7 +48,7 @@ import network.erth.wallet.ui.components.Clipboard
 import network.erth.wallet.ui.components.EarthSheet
 import network.erth.wallet.ui.designsystem.theme.colors.EarthColors
 import network.erth.wallet.ui.designsystem.theme.typography.EarthTypography
-import network.erth.wallet.ui.earn.PillButton
+import network.erth.wallet.ui.components.PillButton
 import network.erth.wallet.ui.theme.EarthAccent
 
 /** How the activity list reads names and figures: shared by the list and its sheet. */

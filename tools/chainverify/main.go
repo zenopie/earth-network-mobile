@@ -1,5 +1,5 @@
 // Verifies a Swift-generated lean_poa proof with the chain's own verifier —
-// the same bb v5.0.0 build earth-1 runs. This is the real end of the Phase 1
+// the same bb v5.0.0 build earth-2 runs. This is the real end of the Phase 1
 // loop: proving on Apple silicon is only useful if this accepts the result.
 package main
 

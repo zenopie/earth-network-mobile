@@ -44,6 +44,8 @@ import network.erth.wallet.privacy.Amounts
 import network.erth.wallet.privacy.StakeRound
 import network.erth.wallet.ui.components.EarthSegmented
 import network.erth.wallet.ui.components.EarthSheet
+import network.erth.wallet.ui.components.PillButton
+import network.erth.wallet.ui.components.SplitAmount
 import network.erth.wallet.ui.components.brandButtonColors
 import network.erth.wallet.ui.components.formatUerth
 import network.erth.wallet.ui.designsystem.component.EarthButton
@@ -335,7 +337,12 @@ private fun StakeHero(view: StakeView, rows: List<PrivateStakeRow>, empty: Boole
         when {
             !view.loaded -> Box(Modifier.shimmer(rememberEarthShimmer())) { ShimmerRectangle(width = 160.dp, height = 48.dp) }
             !view.visible -> Text("-----", style = EarthTypography.header2.copy(fontWeight = FontWeight.SemiBold), color = EarthColors.Text.textPrimary)
-            else -> BigAmount(formatUerth(total))
+            else -> SplitAmount(
+                formatUerth(total),
+                wholeWeight = FontWeight.SemiBold,
+                fracStyle = EarthTypography.textXs.copy(fontWeight = FontWeight.SemiBold),
+                fracColor = EarthColors.Text.textPrimary,
+            )
         }
         Text("ERTH staked", style = EarthTypography.textMd, color = EarthColors.Text.textTertiary)
         if (view.loaded) heroLine(view, rows, total, empty)?.let { (text, color) ->
@@ -366,42 +373,6 @@ private fun heroLine(view: StakeView, rows: List<PrivateStakeRow>, total: Long, 
     if (daily <= 0 || apr == null) return "Not earning" to EarthColors.Text.textTertiary
     val rate = "${apr.asPercent()} APR"
     return (if (view.visible) "+${dailyText(daily)} ERTH / day · $rate" else rate) to EarthAccent.ink
-}
-
-/** The whole in display size, the fraction one step down: the wallet's balance. */
-@Composable
-private fun BigAmount(amount: String) {
-    Row {
-        Text(
-            text = amount.substringBefore('.'),
-            style = EarthTypography.header2.copy(fontWeight = FontWeight.SemiBold),
-            color = EarthColors.Text.textPrimary,
-            maxLines = 1,
-        )
-        val frac = amount.substringAfter('.', "")
-        if (frac.isNotEmpty()) {
-            Text(
-                text = ".$frac",
-                style = EarthTypography.textXs.copy(fontWeight = FontWeight.SemiBold),
-                color = EarthColors.Text.textPrimary,
-                modifier = Modifier.padding(top = 8.dp),
-            )
-        }
-    }
-}
-
-/** A big capsule action: the screen's two headline buttons and the sheets' one confirm. */
-@Composable
-internal fun PillButton(text: String, enabled: Boolean = true, primary: Boolean = true, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    EarthButton(
-        text = text,
-        onClick = onClick,
-        enabled = enabled,
-        modifier = modifier.fillMaxWidth().heightIn(min = 56.dp),
-        shape = RoundedCornerShape(50),
-        style = EarthTypography.textMd.copy(fontSize = 17.sp, fontWeight = FontWeight.SemiBold),
-        colors = if (primary) brandButtonColors() else EarthButtonDefaults.secondaryColors(borderColor = Color.Unspecified),
-    )
 }
 
 /** Green earning, grey not earning. */
@@ -530,7 +501,14 @@ private fun ValidatorStakeSheet(
                 )
             }
             Spacer(Modifier.height(24.dp))
-            if (view.visible) BigAmount(formatUerth(p.valueUerth))
+            if (view.visible) {
+                SplitAmount(
+                    formatUerth(p.valueUerth),
+                    wholeWeight = FontWeight.SemiBold,
+                    fracStyle = EarthTypography.textXs.copy(fontWeight = FontWeight.SemiBold),
+                    fracColor = EarthColors.Text.textPrimary,
+                )
+            }
             else Text("-----", style = EarthTypography.header2.copy(fontWeight = FontWeight.SemiBold), color = EarthColors.Text.textPrimary)
             Text("ERTH", style = EarthTypography.textMd, color = EarthColors.Text.textTertiary)
             Spacer(Modifier.height(12.dp))

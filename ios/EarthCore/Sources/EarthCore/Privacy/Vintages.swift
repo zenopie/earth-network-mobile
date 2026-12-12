@@ -140,14 +140,3 @@ public struct VintageCtx: Sendable, Equatable {
     public func live(_ m: UInt32) -> Bool { Vintage.live(resolve(m), current: current) }
     public func retired(_ m: UInt32) -> Bool { Vintage.retired(resolve(m), current: current) }
 }
-
-/// A held vintage's state in the wallet's own words.
-public enum VintageStanding: Sendable, Equatable {
-    /// Earning; checks in by `retiresAt` (`dueSoon`: within `Vintage.checkInLeadSeconds`).
-    case live(retiresAt: Int64, dueSoon: Bool)
-    /// Past its retirement, its value booked at the next epoch end: refuses
-    /// every msg, withdrawable from `withdrawFrom`.
-    case retiring(withdrawFrom: Int64)
-    /// Retired at `retiredAt`: earns nothing, can only be withdrawn.
-    case retired(retiredAt: Int64)
-}

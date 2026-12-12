@@ -21,7 +21,7 @@ import network.erth.wallet.ui.components.HeroIcon
 import network.erth.wallet.ui.components.HeroLine
 import network.erth.wallet.ui.components.HeroTitle
 import network.erth.wallet.ui.designsystem.theme.colors.EarthColors
-import network.erth.wallet.ui.earn.PillButton
+import network.erth.wallet.ui.components.PillButton
 import network.erth.wallet.ui.theme.EarthTheme
 
 /**

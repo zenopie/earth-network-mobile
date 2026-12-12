@@ -30,11 +30,6 @@ struct FigureText: View {
     }
 }
 
-/// Just the dots: a loading figure with nothing around it.
-struct LoadingDots: View {
-    var body: some View { FigureText(Figures.loading) }
-}
-
 enum LoadingText {
     enum Part: Equatable { case text(String), dots }
 

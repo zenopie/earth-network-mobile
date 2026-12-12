@@ -37,7 +37,7 @@ import network.erth.wallet.ui.components.rememberAddressScanner
 import network.erth.wallet.ui.designsystem.component.EarthTextField
 import network.erth.wallet.ui.designsystem.theme.colors.EarthColors
 import network.erth.wallet.ui.designsystem.theme.typography.EarthTypography
-import network.erth.wallet.ui.earn.PillButton
+import network.erth.wallet.ui.components.PillButton
 import network.erth.wallet.ui.theme.EarthAccent
 import network.erth.wallet.ui.theme.EarthTheme
 

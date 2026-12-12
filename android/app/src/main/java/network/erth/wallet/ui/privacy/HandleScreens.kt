@@ -36,7 +36,7 @@ import network.erth.wallet.ui.components.HeroGap
 import network.erth.wallet.ui.components.HeroIcon
 import network.erth.wallet.ui.components.HeroLine
 import network.erth.wallet.ui.components.HeroTitle
-import network.erth.wallet.ui.earn.PillButton
+import network.erth.wallet.ui.components.PillButton
 import network.erth.wallet.ui.theme.EarthAccent
 import network.erth.wallet.privacy.Reminders
 import network.erth.wallet.privacy.handles.HandleEntry
