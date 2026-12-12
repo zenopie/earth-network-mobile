@@ -282,7 +282,7 @@ data class UnstakingRow(
 )
 
 /** What every part of the stake half reads. */
-private class StakeView(val state: EarnUiState?, val now: Long, val visible: Boolean, val loaded: Boolean) {
+internal class StakeView(val state: EarnUiState?, val now: Long, val visible: Boolean, val loaded: Boolean) {
     fun amount(uerth: Long): String = if (visible) stakeAmount(uerth) else "••••"
 
     /** The validator's rate after its commission; null when unknown or it earns nothing now. */
@@ -308,10 +308,10 @@ internal fun validatorDetail(totalBondedUerth: Long, commission: Double): String
     return StakingApr.forValidator(totalBondedUerth, commission)?.let { "${it.asPercent()} APR · $cut" } ?: cut
 }
 
-private enum class StakeStatus { EARNING, IDLE }
+internal enum class StakeStatus { EARNING, IDLE }
 
 /** The row's dot. */
-private val PrivateStakeRow.status: StakeStatus
+internal val PrivateStakeRow.status: StakeStatus
     get() = if (retired || standing?.earns == false) StakeStatus.IDLE else StakeStatus.EARNING
 
 /**
@@ -377,7 +377,7 @@ private fun heroLine(view: StakeView, rows: List<PrivateStakeRow>, total: Long, 
 
 /** Green earning, grey not earning. */
 @Composable
-private fun StatusDot(status: StakeStatus, size: Dp = 8.dp) {
+internal fun StatusDot(status: StakeStatus, size: Dp = 8.dp) {
     Box(
         Modifier.size(size).background(
             when (status) {
@@ -463,80 +463,6 @@ private fun UnstakingListRow(u: UnstakingRow, view: StakeView) {
         Text(view.amount(u.valueUerth), style = EarthTypography.textMd.copy(fontSize = 17.sp), fontWeight = FontWeight.SemiBold,
             color = EarthColors.Text.textTertiary, maxLines = 1)
     }
-}
-
-/**
- * One validator: the big amount and Add / Move / Unstake. A window still
- * closed, or notes to merge get one short line each, and only when they apply.
- */
-@Composable
-private fun ValidatorStakeSheet(
-    p: PrivateStakeRow,
-    view: StakeView,
-    canAdd: Boolean,
-    onAdd: () -> Unit,
-    onMove: () -> Unit,
-    onUnstake: () -> Unit,
-    onMerge: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    EarthSheet(onDismiss = onDismiss) {
-        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-            Spacer(Modifier.height(8.dp))
-            ValidatorMark(p.moniker, muted = p.status == StakeStatus.IDLE, size = 56.dp)
-            Spacer(Modifier.height(12.dp))
-            Text(p.moniker, style = EarthTypography.textMd.copy(fontSize = 17.sp), fontWeight = FontWeight.SemiBold,
-                color = EarthColors.Text.textPrimary, maxLines = 1)
-            Spacer(Modifier.height(4.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                StatusDot(p.status)
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = when (p.status) {
-                        StakeStatus.EARNING -> view.apr(p)?.let { "Earning · ${it.asPercent()} APR" } ?: "Earning"
-                        StakeStatus.IDLE -> p.standing?.label ?: "Not earning"
-                    },
-                    style = EarthTypography.textSm,
-                    color = EarthColors.Text.textTertiary,
-                )
-            }
-            Spacer(Modifier.height(24.dp))
-            if (view.visible) {
-                SplitAmount(
-                    formatUerth(p.valueUerth),
-                    wholeWeight = FontWeight.SemiBold,
-                    fracStyle = EarthTypography.textXs.copy(fontWeight = FontWeight.SemiBold),
-                    fracColor = EarthColors.Text.textPrimary,
-                )
-            }
-            else Text("-----", style = EarthTypography.header2.copy(fontWeight = FontWeight.SemiBold), color = EarthColors.Text.textPrimary)
-            Text("ERTH", style = EarthTypography.textMd, color = EarthColors.Text.textTertiary)
-            Spacer(Modifier.height(12.dp))
-            if (p.locked > 0 && p.free == 0L) {
-                ShortLine(p.lockedUntil?.let { "Can move ${day(it)}" } ?: "Recently moved here")
-            }
-            if (p.notes > 1 && p.mergeable) {
-                Text(
-                    text = "Merge ${p.notes} notes",
-                    style = EarthTypography.textSm,
-                    fontWeight = FontWeight.SemiBold,
-                    color = EarthAccent.ink,
-                    modifier = Modifier.clickable(onClick = onMerge).padding(4.dp),
-                )
-            }
-            Spacer(Modifier.height(32.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PillButton("Add", enabled = canAdd, modifier = Modifier.weight(1f), onClick = onAdd)
-                PillButton("Move", enabled = p.free > 0, primary = false, modifier = Modifier.weight(1f), onClick = onMove)
-                PillButton("Unstake", enabled = p.free > 0, primary = false, modifier = Modifier.weight(1f), onClick = onUnstake)
-            }
-        }
-    }
-}
-
-@Composable
-private fun ShortLine(text: String) {
-    Text(text, style = EarthTypography.textSm, color = EarthColors.Text.textTertiary, modifier = Modifier.padding(vertical = 2.dp))
 }
 
 /** ERTH to at most three decimals, as the cards show it. */
