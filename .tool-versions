@@ -1,0 +1,4 @@
+# Compatible with asdf and mise.
+# iOS builds additionally require Xcode 16+ (Swift 5.9+); regenerating tools/privacyvectors requires golang 1.25.10.
+# ZK provers (noir_android / Swoirenberg) must remain on Barretenberg v5.0.0-final.
+java temurin-17
