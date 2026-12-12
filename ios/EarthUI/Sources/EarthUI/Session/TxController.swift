@@ -337,6 +337,7 @@ public final class TxController {
             landed.hash = hash
             if var opt = details.optimistic {
                 opt.hash = hash
+                if let h = landed.height, h > 0 { opt.height = h }
                 model.applyOptimistic(opt)
             }
             outcome = .succeeded(action: details.action, hash: hash)
@@ -358,6 +359,7 @@ public final class TxController {
             landed.hash = hash
             if var opt = details.optimistic {
                 opt.hash = hash
+                if let h = landed.height, h > 0 { opt.height = h }
                 model.applyOptimistic(opt)
             }
             outcome = .unconfirmed(action: details.action, hash: hash)

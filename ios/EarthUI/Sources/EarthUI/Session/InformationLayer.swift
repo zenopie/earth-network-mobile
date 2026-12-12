@@ -20,6 +20,10 @@ public enum LiveStatus: Equatable, Sendable {
 public struct OptimisticEffect: Sendable {
     public let id: UUID
     public var hash: String
+    /// Block height the tx landed in, when known. Any `publishPrivacy()` at or
+    /// past this height clears `shieldedDeltas` atomically so balances never
+    /// double-count.
+    public var height: UInt64?
     public let createdAt: Date
     /// Signed deltas to public balances (denom → base-unit delta, e.g. -10_000_000).
     public var publicDeltas: [String: BigInt]
@@ -39,6 +43,7 @@ public struct OptimisticEffect: Sendable {
     public init(
         id: UUID = UUID(),
         hash: String = "",
+        height: UInt64? = nil,
         createdAt: Date = Date(),
         publicDeltas: [String: BigInt] = [:],
         shieldedDeltas: [String: Int64] = [:],
@@ -51,6 +56,7 @@ public struct OptimisticEffect: Sendable {
     ) {
         self.id = id
         self.hash = hash
+        self.height = height
         self.createdAt = createdAt
         self.publicDeltas = publicDeltas
         self.shieldedDeltas = shieldedDeltas

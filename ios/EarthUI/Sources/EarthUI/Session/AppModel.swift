@@ -895,8 +895,15 @@ public final class AppModel {
 
     public func applyOptimistic(_ effect: OptimisticEffect) {
         pruneExpiredOptimistic()
-        optimisticEffects.removeAll { !$0.hash.isEmpty && $0.hash == effect.hash }
-        optimisticEffects.insert(effect, at: 0)
+        var e = effect
+        if let h = e.height, h <= syncedHeight {
+            e.shieldedDeltas = [:]
+            if e.publicDeltas.isEmpty && e.stakedErthDelta == 0 {
+                return
+            }
+        }
+        optimisticEffects.removeAll { !$0.hash.isEmpty && $0.hash == e.hash }
+        optimisticEffects.insert(e, at: 0)
         dataVersion &+= 1
     }
 
@@ -906,6 +913,19 @@ public final class AppModel {
             optimisticEffects.removeAll { $0.hash.caseInsensitiveCompare(hash) == .orderedSame }
         }
         dataVersion &+= 1
+    }
+
+    private func reconcileOptimisticShielded(upTo height: UInt64) {
+        guard height > 0, !optimisticEffects.isEmpty else { return }
+        optimisticEffects = optimisticEffects.compactMap { effect in
+            guard let h = effect.height, h <= height else { return effect }
+            var updated = effect
+            updated.shieldedDeltas = [:]
+            if updated.publicDeltas.isEmpty && updated.stakedErthDelta == 0 {
+                return nil
+            }
+            return updated
+        }
     }
 
     private func reconcileOptimisticShielded(hash: String?) {
@@ -1383,6 +1403,10 @@ public final class AppModel {
         syncedHeight = snap.syncedHeight
         // A sync that lands after the tip was read has seen a later block.
         chainHeight = max(chainHeight, snap.syncedHeight)
+        // Atomically drop optimistic shielded deltas once the synced store
+        // includes their block height so balances hand off cleanly with zero
+        // double-counting.
+        reconcileOptimisticShielded(upTo: snap.syncedHeight)
         mergeable = snap.mergeable.merging(snap.stakeMergeable) { a, _ in a }
         unshieldableErth = snap.unshieldableErth
         handle = snap.handle; handleMovedOut = snap.handleMovedOut

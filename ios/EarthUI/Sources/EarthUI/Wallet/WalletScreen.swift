@@ -333,7 +333,13 @@ func requestAnmlClaim(_ model: AppModel, _ tx: TxController) {
         if let outlook, outlook.days <= 0 { return }
         // Unknown (the read failed): the sheet says what the claim does, not a guess.
         let amount = outlook.map { "\($0.days) ANML" } ?? "every unclaimed day"
-        tx.requestPrivate(.private(action: "Claim", rows: [("Token", "ANML"), ("Amount", amount), ("Paid as", "a private note")])) { w in
+        // Apply the ANML balance delta immediately on tx success; height-gated
+        // reconciliation in `publishPrivacy()` hands off to the synced note
+        // atomically with zero double-counting and no redundant button state.
+        let opt = outlook.map {
+            OptimisticEffect(shieldedDeltas: ["uanml": Int64($0.days) * 1_000_000])
+        }
+        tx.requestPrivate(.private(action: "Claim", rows: [("Token", "ANML"), ("Amount", amount), ("Paid as", "a private note")], optimistic: opt)) { w in
             try await w.claimAnml()
         }
     }
