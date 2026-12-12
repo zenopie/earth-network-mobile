@@ -16,80 +16,6 @@ import network.erth.wallet.privacy.zk.Fr
 import network.erth.wallet.privacy.zk.Privacy
 
 /**
- * x/shielded Query/Root: a root the chain recorded, whether it is still an
- * anchor, its tree size, and the height of the block that produced it (null:
- * the node did not say). [expiresAt]: when the root stops being an anchor (0:
- * the latest root, which does not lapse; null: the node did not say).
- */
-data class NoteRootRecord(val valid: Boolean, val treeSize: Long, val height: Long? = null, val expiresAt: Long? = null)
-
-/** The chain's latest block: its height and time (unix seconds; null when the node did not say). */
-data class ChainTip(val height: Long, val time: Long?)
-
-/** What the chain says of a tx by hash: committed, failed in its block, or unknown to it. */
-enum class TxStatus { COMMITTED, FAILED, MISSING }
-
-/**
- * A tree's state as the chain reports it: size and latest recorded root
- * (null for an empty tree); [pinned] only when the node answered at exactly
- * the height asked for (its echoed `x-cosmos-block-height`), false when that
- * height was unavailable or the echo differed and the state is some other
- * height's.
- */
-data class TreeState(val size: Long, val root: Fr?, val pinned: Boolean = true)
-
-/**
- * The chain's own view of the three trees (the LCD in the app, the fake
- * chain in tests), against which every tree the indexer served is
- * checked: an indexer can omit, add or forge rows, and a wallet that
- * trusted it would show forged notes and build proofs nobody accepts.
- */
-interface ChainRoots {
-    /** x/shielded Query/Root for [root]: null when the chain never recorded it. */
-    fun noteRoot(root: Fr): NoteRootRecord?
-    /** x/personhood Query/IdentityTree at [height] (latest when null). */
-    fun identityTree(height: Long?): TreeState
-    /** x/shieldedstaking Query/StakeTree at [height] (latest when null). */
-    fun stakeTree(height: Long?): TreeState
-    /** x/shielded Query/Nullifier: whether [nf] is spent (null: the node could not say). */
-    fun nullifierSpent(nf: Fr): Boolean? = null
-    /** x/shieldedstaking Query/StakeNullifier likewise. */
-    fun stakeNullifierSpent(nf: Fr): Boolean? = null
-    /** The chain's latest block height (null: unknown). */
-    fun latestHeight(): Long? = null
-    /** A block's time (unix seconds): a registration's activated_at. Null when the node cannot say. */
-    fun blockTime(height: Long): Long? = null
-    /** The LCD's chain id and genesis key (first block hash, 16 hex); null when it cannot say. */
-    fun chainIdentity(): ChainIdentity? = null
-    /** The chain's latest block, with its time when the node says it (every indexer height and time is bounded by it). */
-    fun latestBlock(): ChainTip? = latestHeight()?.let { ChainTip(it, null) }
-    /** x/shielded Query/Tree at [height]: the note tree's size then (null: the node cannot say). */
-    fun noteTree(height: Long?): TreeState? = null
-    /**
-     * A tx by [hash] (one this wallet broadcast, so the node knows it
-     * already): null when the node could not say. A pending note is released
-     * only on MISSING or FAILED.
-     */
-    fun txStatus(hash: String): TxStatus? = null
-    /**
-     * x/shielded Query/Assets: (denom, asset id) pairs, at most
-     * [network.erth.wallet.privacy.note.Denoms.MAX]; null when the node
-     * cannot say. Each is learned only if the id is the denom's own hash.
-     */
-    fun assets(): List<Pair<String, Fr>>? = null
-    /**
-     * Every validator of Query/Validators (every status, and books whose
-     * validator x/staking removed; public): a stake ciphertext carries
-     * derth/<valoper>'s asset id only, so a wallet restored from the
-     * mnemonic names its stake by trying each (null: the node cannot say).
-     */
-    fun validatorOperators(): List<String>? = null
-}
-
-/** Which chain the LCD serves: its chain id and the first 16 lowercase hex digits of its block 1 hash (null: unavailable). */
-data class ChainIdentity(val chainId: String, val genesis: String?)
-
-/**
  * Brings a wallet's [PrivacyStore] up to the indexer's tip:
  *
  *  1. `/privacy/status`: refuse a halted indexer or another chain; a new
@@ -293,69 +219,26 @@ class WalletSync(
         /** The largest tree position the circuits take (u32). */
         private const val MAX_POSITION = 0xffffffffL
 
+
         /** Registration record memo: "ER", version 2 (PRIVACY_FORMATS.md §6). Version 1 (untagged) is ignored. */
         val REG_MAGIC = byteArrayOf(0x45, 0x52, 0x02)
 
         /** Bytes of the record memo's tag. */
         const val REG_TAG_BYTES = 16
 
-        /**
-         * The record's tag: the first 16 bytes of H(TAG_RECTAG, nk, dsc_key,
-         * U64(built_at)), with U64(generation) appended for an identity
-         * generation >= 1 (PrivacyKeys). Only the owner (nk) can make one;
-         * the tag alone says which generation registered.
-         */
-        fun regTag(nk: Fr, dscKey: Fr, builtAt: Long, generation: Int = 0): ByteArray =
-            (if (generation == 0) Privacy.h(Privacy.TAG_RECTAG, nk, dscKey, Privacy.u64(builtAt))
-            else Privacy.h(Privacy.TAG_RECTAG, nk, dscKey, Privacy.u64(builtAt), Privacy.u64(generation.toLong()))).toBytes().copyOf(REG_TAG_BYTES)
-
-        /** The 64-byte memo of a registration record note for identity [generation]. */
-        fun regMemo(nk: Fr, dscKey: Fr, country: String, builtAt: Long, generation: Int = 0): ByteArray {
-            val b = java.nio.ByteBuffer.allocate(NoteCipher.MEMO_BYTES)
-            b.put(REG_MAGIC)
-            val c = country.uppercase().takeIf { it.length == 2 && it.all { ch -> ch in 'A'..'Z' } }
-            b.put(c?.toByteArray(Charsets.US_ASCII) ?: ByteArray(2))
-            b.putLong(builtAt)
-            b.put(dscKey.toBytes())
-            b.put(regTag(nk, dscKey, builtAt, generation))
-            return b.array()
-        }
-
         /** A registration record: what the leaf is matched by, and the identity generation it registered. */
         data class RegMemo(val dscKey: Fr, val country: String, val builtAt: Long, val generation: Int = 0)
 
-        /**
-         * (dsc_key, country, built_at) if [memo] is a version-2 registration
-         * record whose tag is [nk]'s: anyone can send this wallet a
-         * value-0 note with any memo, and an untagged record would cost a
-         * leaf search per leaf at its height. The tag is checked before
-         * anything else is done with it.
-         */
-        fun parseRegMemo(nk: Fr, memo: ByteArray, maxGeneration: Int = 0): RegMemo? {
-            val m = memo.copyOf(NoteCipher.MEMO_BYTES)
-            if (!m.copyOf(3).contentEquals(REG_MAGIC)) return null
-            val b = java.nio.ByteBuffer.wrap(m, 3, m.size - 3)
-            val c = ByteArray(2).also { b.get(it) }
-            val country = when {
-                c.all { it.toInt() == 0 } -> ""
-                c.all { it in 'A'.code.toByte()..'Z'.code.toByte() } -> String(c, Charsets.US_ASCII)
-                else -> return null
-            }
-            val builtAt = b.long
-            val dsc = runCatching { Fr.fromBytes(ByteArray(32).also { b.get(it) }) }.getOrNull() ?: return null
-            val tag = ByteArray(REG_TAG_BYTES).also { b.get(it) }
-            if (m.copyOfRange(3 + 2 + 8 + 32 + REG_TAG_BYTES, m.size).any { it.toInt() != 0 }) return null
-            // Generations 0..[maxGeneration], each tag tried in turn.
-            val g = (0..maxGeneration).firstOrNull { java.security.MessageDigest.isEqual(tag, regTag(nk, dsc, builtAt, it)) } ?: return null
-            return RegMemo(dsc, country, builtAt, g)
-        }
+        fun regTag(nk: Fr, dscKey: Fr, builtAt: Long, generation: Int = 0): ByteArray =
+            SyncMemos.regTag(nk, dscKey, builtAt, generation)
 
-        /**
-         * State records (PRIVACY_FORMATS.md §6): value-0 notes
-         * whose memo says what this identity holds in a scope, so a wallet
-         * restored from the mnemonic knows its handle and caretaker split
-         * (or that it moved them away). "EH" handle, "EC" caretaker, version 1.
-         */
+        fun regMemo(nk: Fr, dscKey: Fr, country: String, builtAt: Long, generation: Int = 0): ByteArray =
+            SyncMemos.regMemo(nk, dscKey, country, builtAt, generation)
+
+        fun parseRegMemo(nk: Fr, memo: ByteArray, maxGeneration: Int = 0): RegMemo? =
+            SyncMemos.parseRegMemo(nk, memo, maxGeneration)
+
+        /** State records (PRIVACY_FORMATS.md §6): "EH" handle, "EC" caretaker, version 1. */
         val HANDLE_MAGIC = byteArrayOf(0x45, 0x48, 0x01)
         val CARETAKER_MAGIC = byteArrayOf(0x45, 0x43, 0x01)
 
@@ -369,9 +252,6 @@ class WalletSync(
         /** OR'd into a caretaker HOLDS kind: the split did not fit the memo and is not recorded. */
         const val SPLIT_UNRECORDED = 0x80
 
-        /** Entries of a recorded split: (option uvarint, percent u8)..., zero padded. */
-        private const val SPLIT_AT = 8
-
         /** The most options a caretaker split names (x/allocation MaxVoterOptions). */
         const val MAX_SPLIT_OPTIONS = 20
 
@@ -383,189 +263,17 @@ class WalletSync(
             data class Caretaker(val kind: Int, val expiresAt: Long, val split: Map<Long, Long>?, override val generation: Int = 0) : StateRecord
         }
 
-        /** H(TAG_STATETAG, nk, Bytes(memo[0..48))), with U64(generation) appended for a generation >= 1. */
-        private fun stateTag(nk: Fr, body: ByteArray, generation: Int): ByteArray {
-            val b = Privacy.bytes(body.copyOf(STATE_TAG_AT))
-            return (if (generation == 0) Privacy.h(Privacy.TAG_STATETAG, nk, b)
-            else Privacy.h(Privacy.TAG_STATETAG, nk, b, Privacy.u64(generation.toLong()))).toBytes().copyOf(REG_TAG_BYTES)
-        }
+        fun handleMemo(nk: Fr, kind: Int, handle: String = "", generation: Int = 0): ByteArray =
+            SyncMemos.handleMemo(nk, kind, handle, generation)
 
-        private fun sealState(nk: Fr, body: ByteArray, generation: Int): ByteArray {
-            val m = body.copyOf(NoteCipher.MEMO_BYTES)
-            stateTag(nk, m, generation).copyInto(m, STATE_TAG_AT)
-            return m
-        }
+        fun caretakerMemo(nk: Fr, kind: Int, expiresAt: Long = 0, split: Map<Long, Long> = emptyMap(), generation: Int = 0): ByteArray =
+            SyncMemos.caretakerMemo(nk, kind, expiresAt, split, generation)
 
-        /**
-         * A handle record for identity [generation] of the wallet whose nk is
-         * [nk]: HOLDS [handle], or RELEASED / MOVED_OUT (no handle).
-         */
-        fun handleMemo(nk: Fr, kind: Int, handle: String = "", generation: Int = 0): ByteArray {
-            require(kind in RECORD_HOLDS..RECORD_MOVED_OUT)
-            require(if (kind == RECORD_HOLDS) network.erth.wallet.privacy.handles.Handles.valid(handle) else handle.isEmpty())
-            val b = ByteArray(STATE_TAG_AT)
-            HANDLE_MAGIC.copyInto(b)
-            b[3] = kind.toByte()
-            handle.toByteArray(Charsets.US_ASCII).copyInto(b, 4)
-            return sealState(nk, b, generation)
-        }
+        fun parseStateMemo(nk: Fr, memo: ByteArray, maxGeneration: Int = 0): StateRecord? =
+            SyncMemos.parseStateMemo(nk, memo, maxGeneration)
 
-        /**
-         * A caretaker record: HOLDS with the split and its expiry (u32 unix
-         * seconds), or CLEARED / MOVED_OUT. A split whose entries do not fit
-         * 40 bytes is marked unrecorded (its expiry still is).
-         */
-        fun caretakerMemo(nk: Fr, kind: Int, expiresAt: Long = 0, split: Map<Long, Long> = emptyMap(), generation: Int = 0): ByteArray {
-            require(kind in RECORD_HOLDS..RECORD_MOVED_OUT)
-            val b = ByteArray(STATE_TAG_AT)
-            CARETAKER_MAGIC.copyInto(b)
-            var k = kind
-            if (kind == RECORD_HOLDS) {
-                java.nio.ByteBuffer.wrap(b, 4, 4).putInt(expiresAt.coerceIn(1, 0xffffffffL).toInt())
-                val entries = java.io.ByteArrayOutputStream()
-                var fits = split.isNotEmpty() && split.size <= MAX_SPLIT_OPTIONS
-                for ((option, percent) in split.toSortedMap()) {
-                    if (option < 0 || percent !in 1..100) fits = false
-                    var v = option
-                    while (v >= 0x80) { entries.write(((v and 0x7f) or 0x80).toInt()); v = v ushr 7 }
-                    entries.write(v.toInt())
-                    entries.write(percent.toInt())
-                }
-                val e = entries.toByteArray()
-                if (!fits || e.size > STATE_TAG_AT - SPLIT_AT) k = kind or SPLIT_UNRECORDED
-                else e.copyInto(b, SPLIT_AT)
-            }
-            b[3] = k.toByte()
-            return sealState(nk, b, generation)
-        }
-
-        /**
-         * The record in [memo] if it is a well-formed state record whose tag
-         * is [nk]'s (anyone can send this wallet a value-0 note with any
-         * memo; only the holder of nk can tag one). Checked before use.
-         */
-        fun parseStateMemo(nk: Fr, memo: ByteArray, maxGeneration: Int = 0): StateRecord? {
-            val m = memo.copyOf(NoteCipher.MEMO_BYTES)
-            val head = m.copyOf(3)
-            val isHandle = head.contentEquals(HANDLE_MAGIC)
-            if (!isHandle && !head.contentEquals(CARETAKER_MAGIC)) return null
-            val tag = m.copyOfRange(STATE_TAG_AT, STATE_TAG_AT + REG_TAG_BYTES)
-            val g = (0..maxGeneration).firstOrNull { java.security.MessageDigest.isEqual(tag, stateTag(nk, m, it)) } ?: return null
-            return parseStateBody(m, isHandle)?.let {
-                when (it) { is StateRecord.Handle -> it.copy(generation = g); is StateRecord.Caretaker -> it.copy(generation = g) }
-            }
-        }
-
-        private fun parseStateBody(m: ByteArray, isHandle: Boolean): StateRecord? {
-            if (m.copyOfRange(STATE_TAG_AT + REG_TAG_BYTES, m.size).any { it.toInt() != 0 }) return null
-            val kind = m[3].toInt() and 0xff
-            if (isHandle) {
-                if (kind !in RECORD_HOLDS..RECORD_MOVED_OUT) return null
-                val raw = m.copyOfRange(4, 36)
-                if (m.copyOfRange(36, STATE_TAG_AT).any { it.toInt() != 0 }) return null
-                val len = raw.indexOfFirst { it.toInt() == 0 }.let { if (it < 0) raw.size else it }
-                if (raw.copyOfRange(len, raw.size).any { it.toInt() != 0 }) return null
-                val h = String(raw, 0, len, Charsets.US_ASCII)
-                if (if (kind == RECORD_HOLDS) !network.erth.wallet.privacy.handles.Handles.valid(h) else h.isNotEmpty()) return null
-                return StateRecord.Handle(kind, h)
-            }
-            val base = kind and SPLIT_UNRECORDED.inv()
-            if (base !in RECORD_HOLDS..RECORD_MOVED_OUT || (kind != base && base != RECORD_HOLDS)) return null
-            val exp = java.nio.ByteBuffer.wrap(m, 4, 4).int.toLong() and 0xffffffffL
-            val entries = m.copyOfRange(SPLIT_AT, STATE_TAG_AT)
-            if (base != RECORD_HOLDS) {
-                if (exp != 0L || entries.any { it.toInt() != 0 }) return null
-                return StateRecord.Caretaker(base, 0, emptyMap())
-            }
-            if (exp == 0L) return null
-            if (kind != base) {
-                if (entries.any { it.toInt() != 0 }) return null
-                return StateRecord.Caretaker(base, exp, null)
-            }
-            val split = LinkedHashMap<Long, Long>()
-            var i = 0
-            var sum = 0L
-            while (i < entries.size && entries.copyOfRange(i, entries.size).any { it.toInt() != 0 }) {
-                var v = 0L
-                var shift = 0
-                while (true) {
-                    if (i >= entries.size || shift > 56) return null
-                    val byte = entries[i++].toInt() and 0xff
-                    v = v or ((byte and 0x7f).toLong() shl shift)
-                    if (byte < 0x80) break
-                    shift += 7
-                }
-                if (i >= entries.size || v < 0) return null
-                val pct = (entries[i++].toInt() and 0xff).toLong()
-                if (pct !in 1L..100L || split.containsKey(v)) return null
-                split[v] = pct; sum += pct
-            }
-            if (split.isEmpty() || split.size > MAX_SPLIT_OPTIONS || sum != 100L) return null
-            return StateRecord.Caretaker(base, exp, split)
-        }
-
-        /**
-         * Applies a state record found at note [position]: the
-         * newest record says what this identity holds, unless the wallet
-         * already applied a newer one (or acted since: a reset keeps the
-         * cursor), or the record's tx failed in its block ([height] void).
-         * A held split's expiry is bounded like any other lease time.
-         */
-        fun applyStateRecord(st: PrivacyState, position: Long, height: Long, rec: StateRecord, now: Long) {
-            if (height in st.voidRecordHeights) return
-            // What its generation holds; a later generation than the wallet
-            // acts as registered (only a registered identity writes one).
-            st.actAs(rec.generation)
-            val s = st.slot(rec.generation)
-            when (rec) {
-                is StateRecord.Handle -> {
-                    if (position <= s.handleRecordPos) return
-                    s.handleRecordPos = position
-                    when (rec.kind) {
-                        RECORD_HOLDS -> if (!s.handleMovedOut) s.handle = rec.handle
-                        RECORD_NONE -> s.handle = ""
-                        RECORD_MOVED_OUT -> { s.handle = ""; s.handleMovedOut = true }
-                    }
-                    s.handleSetAt = now
-                    // A move's record is in the chain: the move is no longer in doubt.
-                    settleMoves(s, PendingMove.HANDLE, rec.kind) { it.handle == rec.handle }
-                }
-                is StateRecord.Caretaker -> {
-                    if (position <= s.caretakerRecordPos) return
-                    s.caretakerRecordPos = position
-                    when (rec.kind) {
-                        RECORD_HOLDS -> if (!s.caretakerMovedOut) {
-                            val exp = minOf(rec.expiresAt, network.erth.wallet.privacy.handles.Handles.satAdd(now, network.erth.wallet.privacy.handles.Handles.MAX_AHEAD_SECONDS))
-                            val same = rec.split != null && rec.split == s.caretakerSplit
-                            // The chain's own expiry, when the wallet has it for this split, is later than the record's estimate.
-                            s.caretakerExpiresAt = if (same && s.caretakerExpiresAt > exp) s.caretakerExpiresAt else exp
-                            s.caretakerSplit = rec.split ?: emptyMap()
-                            s.caretakerSplitUnknown = rec.split == null
-                        }
-                        else -> {
-                            s.caretakerSplit = emptyMap(); s.caretakerExpiresAt = 0; s.caretakerSplitUnknown = false
-                            if (rec.kind == RECORD_MOVED_OUT) s.caretakerMovedOut = true
-                        }
-                    }
-                    settleMoves(s, PendingMove.CARETAKER, rec.kind) { true }
-                }
-            }
-        }
-
-        /**
-         * A HOLDS record settles an incoming move of [kind] ([matches] it), a
-         * MOVED_OUT one an outgoing move (kept, confirmed, until recorded in
-         * its target).
-         */
-        private fun settleMoves(s: IdentitySlot, kind: String, recordKind: Int, matches: (PendingMove) -> Boolean) {
-            val incoming = when (recordKind) { RECORD_HOLDS -> true; RECORD_MOVED_OUT -> false; else -> return }
-            s.pendingMoves.replaceAll { if (it.kind == kind && it.incoming == incoming && matches(it)) it.copy(confirmed = true) else it }
-            // A confirmed outgoing move fixes the switch target.
-            if (!incoming && s.switchTarget.isEmpty()) {
-                s.pendingMoves.firstOrNull { !it.incoming && it.confirmed && it.target.isNotEmpty() }?.let { s.switchTarget = it.target }
-            }
-            s.pendingMoves.removeAll { it.confirmed && (it.incoming || it.recorded) }
-        }
+        fun applyStateRecord(st: PrivacyState, position: Long, height: Long, rec: StateRecord, now: Long) =
+            SyncMemos.applyStateRecord(st, position, height, rec, now)
 
         /** Record notes kept (newest first); only this wallet's own registrations carry a valid tag. */
         const val MAX_RECORDS = 32

@@ -1,100 +1,5 @@
 import Foundation
 
-/// x/shielded Query/Root: a root the chain recorded, whether it is still an
-/// anchor, its tree size, and the height of the block that produced it (nil:
-/// the node did not say). `expiresAt`: when it stops being an anchor (0: the
-/// latest root, which does not lapse; nil: the node did not say).
-public struct NoteRootRecord: Sendable, Equatable {
-    public let valid: Bool
-    public let treeSize: UInt64
-    public let height: UInt64?
-    public let expiresAt: Int64?
-    public init(valid: Bool, treeSize: UInt64, height: UInt64? = nil, expiresAt: Int64? = nil) {
-        self.valid = valid; self.treeSize = treeSize; self.height = height; self.expiresAt = expiresAt
-    }
-}
-
-/// The chain's latest block: its height and time (unix seconds; nil when the node did not say).
-public struct ChainTip: Sendable, Equatable {
-    public let height: UInt64
-    public let time: UInt64?
-    public init(height: UInt64, time: UInt64?) { self.height = height; self.time = time }
-}
-
-/// What the chain says of a tx by hash: committed, failed in its block, or unknown to it.
-public enum TxStatus: Sendable, Equatable { case committed, failed, missing }
-
-/// A tree's state as the chain reports it: size and latest recorded root
-/// (nil for an empty tree); `pinned` only when the node answered at exactly
-/// the height asked for (its echoed `x-cosmos-block-height`), false when that
-/// height was unavailable or the echo differed and the state is some other
-/// height's.
-public struct TreeState: Sendable, Equatable {
-    public let size: UInt64
-    public let root: Fr?
-    public let pinned: Bool
-    public init(size: UInt64, root: Fr?, pinned: Bool = true) { self.size = size; self.root = root; self.pinned = pinned }
-}
-
-/// The chain's own view of the three trees (the LCD in the app, the fake
-/// chain in tests), against which every tree the indexer served is checked
-/// An indexer can omit, add or forge rows, and a wallet that
-/// trusted it would show forged notes and build proofs nobody accepts.
-public protocol ChainRoots: Sendable {
-    /// x/shielded Query/Root for `root`: nil when the chain never recorded it.
-    func noteRoot(_ root: Fr) async throws -> NoteRootRecord?
-    /// x/personhood Query/IdentityTree at `height` (latest when nil).
-    func identityTree(height: UInt64?) async throws -> TreeState
-    /// x/shieldedstaking Query/StakeTree at `height` (latest when nil).
-    func stakeTree(height: UInt64?) async throws -> TreeState
-    /// x/shielded Query/Nullifier: whether `nf` is spent (nil: the node could not say).
-    func nullifierSpent(_ nf: Fr) async -> Bool?
-    /// x/shieldedstaking Query/StakeNullifier likewise.
-    func stakeNullifierSpent(_ nf: Fr) async -> Bool?
-    /// The chain's latest block height (nil: unknown).
-    func latestHeight() async -> UInt64?
-    /// A block's time (unix seconds): a registration's activated_at. Nil when the node cannot say.
-    func blockTime(_ height: UInt64) async -> UInt64?
-    /// The LCD's chain id and genesis key (first block hash, 16 hex); nil when it cannot say.
-    func chainIdentity() async -> ChainIdentity?
-    /// The chain's latest block, with its time when the node says it (every indexer height and time is bounded by it).
-    func latestBlock() async -> ChainTip?
-    /// x/shielded Query/Tree at `height`: the note tree's size then (nil: the node cannot say).
-    func noteTree(height: UInt64?) async -> TreeState?
-    /// A tx by `hash` (one this wallet broadcast, so the node knows it
-    /// already): nil when the node could not say. A pending note is released
-    /// only on missing or failed.
-    func txStatus(_ hash: String) async -> TxStatus?
-    /// x/shielded Query/Assets: (denom, asset id) pairs, at most
-    /// `Denoms.max`; nil when the node cannot say. Each is learned only if
-    /// the id is the denom's own hash.
-    func assets() async -> [(denom: String, id: Fr)]?
-    /// x/staking's validators, every status (public): a stake ciphertext
-    /// carries derth/<valoper>'s asset id only, so a wallet restored from the
-    /// mnemonic names its stake by trying each (nil: the node cannot say).
-    func validatorOperators() async -> [String]?
-}
-
-public extension ChainRoots {
-    func nullifierSpent(_ nf: Fr) async -> Bool? { nil }
-    func stakeNullifierSpent(_ nf: Fr) async -> Bool? { nil }
-    func latestHeight() async -> UInt64? { nil }
-    func blockTime(_ height: UInt64) async -> UInt64? { nil }
-    func chainIdentity() async -> ChainIdentity? { nil }
-    func latestBlock() async -> ChainTip? { await latestHeight().map { ChainTip(height: $0, time: nil) } }
-    func noteTree(height: UInt64?) async -> TreeState? { nil }
-    func txStatus(_ hash: String) async -> TxStatus? { nil }
-    func assets() async -> [(denom: String, id: Fr)]? { nil }
-    func validatorOperators() async -> [String]? { nil }
-}
-
-/// Which chain the LCD serves: its chain id and the first 16 lowercase hex digits of its block 1 hash (nil: unavailable).
-public struct ChainIdentity: Sendable, Equatable {
-    public let chainID: String
-    public let genesis: String?
-    public init(chainID: String, genesis: String?) { self.chainID = chainID; self.genesis = genesis }
-}
-
 /// Brings a wallet's `PrivacyStore` up to the indexer's tip. Ports
 /// `privacy/sync/WalletSync.kt`:
 ///
@@ -194,300 +99,7 @@ public final class WalletSync {
     /// Blocks the indexer may trail the chain by before what it served is labelled stale.
     public static let staleBlocks: UInt64 = 30
 
-    /// Registration record memo: "ER", version 2 (PRIVACY_FORMATS.md 6). Version 1 (untagged) is ignored.
-    static let regMagic = Data([0x45, 0x52, 0x02])
-    /// Bytes of the record memo's tag.
-    static let regTagBytes = 16
 
-    /// The record's tag: the first 16 bytes of H(TAG_RECTAG, nk, dsc_key,
-    /// U64(built_at)), with U64(generation) appended for an identity
-    /// generation >= 1 (PrivacyKeys). Only the owner (nk) can make one; the
-    /// tag alone says which generation registered.
-    public static func regTag(nk: Fr, dscKey: Fr, builtAt: UInt64, generation: Int = 0) -> Data {
-        (generation == 0 ? PrivacyHash.h(PrivacyHash.tagRecTag, nk, dscKey, PrivacyHash.u64(builtAt))
-            : PrivacyHash.h(PrivacyHash.tagRecTag, nk, dscKey, PrivacyHash.u64(builtAt), PrivacyHash.u64(UInt64(generation)))).bytes.prefix(regTagBytes)
-    }
-
-    /// The 64-byte memo of a registration record note for identity `generation`.
-    public static func regMemo(nk: Fr, dscKey: Fr, country: String, builtAt: UInt64, generation: Int = 0) -> Data {
-        var b = regMagic
-        let c = country.uppercased()
-        let valid = c.utf8.count == 2 && c.utf8.allSatisfy { (0x41 ... 0x5a).contains($0) }
-        b += valid ? Data(c.utf8) : Data(count: 2)
-        b += PrivateMsgs.be64(builtAt)
-        b += dscKey.bytes
-        b += regTag(nk: nk, dscKey: dscKey, builtAt: builtAt, generation: generation)
-        return b + Data(count: NoteCipher.memoBytes - b.count)
-    }
-
-    /// (dsc_key, country, built_at) if `memo` is a version-2 registration
-    /// record whose tag is `nk`'s: anyone can send this wallet a value-0
-    /// note with any memo, and an untagged record would cost a leaf search
-    /// per leaf at its height. The tag is checked before anything else is
-    /// done with it.
-    public static func parseRegMemo(nk: Fr, _ memo: Data, maxGeneration: Int = 0) -> (dscKey: Fr, country: String, builtAt: UInt64, generation: Int)? {
-        guard memo.count <= NoteCipher.memoBytes else { return nil }
-        let m = [UInt8](memo) + [UInt8](repeating: 0, count: NoteCipher.memoBytes - memo.count)
-        guard Data(m[0 ..< 3]) == regMagic else { return nil }
-        let c = m[3 ..< 5]
-        let country: String
-        if c.allSatisfy({ $0 == 0 }) { country = "" } else if c.allSatisfy({ (0x41 ... 0x5a).contains($0) }) {
-            country = String(decoding: c, as: UTF8.self)
-        } else { return nil }
-        let builtAt = m[5 ..< 13].reduce(UInt64(0)) { $0 << 8 | UInt64($1) }
-        guard let dsc = try? Fr(bytes: Data(m[13 ..< 45])) else { return nil }
-        let tag = Data(m[45 ..< 45 + regTagBytes])
-        guard m[(45 + regTagBytes)...].allSatisfy({ $0 == 0 }) else { return nil }
-        // Generations 0...maxGeneration, each tag tried in turn.
-        guard let g = (0 ... max(0, maxGeneration)).first(where: { constantTimeEqual(tag, regTag(nk: nk, dscKey: dsc, builtAt: builtAt, generation: $0)) })
-        else { return nil }
-        return (dsc, country, builtAt, g)
-    }
-
-    static func constantTimeEqual(_ a: Data, _ b: Data) -> Bool {
-        guard a.count == b.count else { return false }
-        return zip(a, b).reduce(UInt8(0)) { $0 | ($1.0 ^ $1.1) } == 0
-    }
-
-    // MARK: state records (PRIVACY_FORMATS.md 6)
-
-    /// State records: value-0 notes whose memo says what this identity holds
-    /// in a scope, so a wallet restored from the mnemonic knows its handle
-    /// and caretaker split (or that it moved them away). "EH" handle, "EC"
-    /// caretaker, version 1.
-    static let handleMagic = Data([0x45, 0x48, 0x01])
-    static let caretakerMagic = Data([0x45, 0x43, 0x01])
-    /// The tag sits at `stateTagAt` and covers every byte before it.
-    static let stateTagAt = 48
-    public static let recordHolds: UInt8 = 1
-    /// Handle released / caretaker split cleared.
-    public static let recordNone: UInt8 = 2
-    public static let recordMovedOut: UInt8 = 3
-    /// OR'd into a caretaker HOLDS kind: the split did not fit the memo and is not recorded.
-    public static let splitUnrecorded: UInt8 = 0x80
-    /// Entries of a recorded split: (option uvarint, percent u8)..., zero padded.
-    static let splitAt = 8
-    /// The most options a caretaker split names (x/allocation MaxVoterOptions).
-    public static let maxSplitOptions = 20
-
-    public enum StateRecord: Equatable, Sendable {
-        case handle(kind: UInt8, handle: String)
-        /// `split` nil: held, but the split was not recorded.
-        case caretaker(kind: UInt8, expiresAt: Int64, split: [UInt64: UInt64]?)
-    }
-
-    /// H(TAG_STATETAG, nk, Bytes(memo[0..48))), with U64(generation) appended for a generation >= 1.
-    static func stateTag(nk: Fr, _ body: [UInt8], generation: Int = 0) -> Data {
-        let b = PrivacyHash.bytes(Data(body[0 ..< stateTagAt]))
-        return (generation == 0 ? PrivacyHash.h(PrivacyHash.tagStateTag, nk, b)
-            : PrivacyHash.h(PrivacyHash.tagStateTag, nk, b, PrivacyHash.u64(UInt64(generation)))).bytes.prefix(regTagBytes)
-    }
-
-    private static func sealState(nk: Fr, _ body: [UInt8], generation: Int) -> Data {
-        var m = body + [UInt8](repeating: 0, count: NoteCipher.memoBytes - body.count)
-        m.replaceSubrange(stateTagAt ..< stateTagAt + regTagBytes, with: stateTag(nk: nk, m, generation: generation))
-        return Data(m)
-    }
-
-    /// A handle record for identity `generation` of the wallet whose nk is
-    /// `nk`: HOLDS `handle`, or RELEASED / MOVED_OUT (no handle).
-    public static func handleMemo(nk: Fr, kind: UInt8, handle: String = "", generation: Int = 0) -> Data {
-        precondition((recordHolds ... recordMovedOut).contains(kind))
-        precondition(kind == recordHolds ? Handles.valid(handle) : handle.isEmpty)
-        var b = [UInt8](repeating: 0, count: stateTagAt)
-        b.replaceSubrange(0 ..< 3, with: handleMagic)
-        b[3] = kind
-        let h = Array(handle.utf8)
-        b.replaceSubrange(4 ..< 4 + h.count, with: h)
-        return sealState(nk: nk, b, generation: generation)
-    }
-
-    /// A caretaker record: HOLDS with the split and its expiry (u32 unix
-    /// seconds), or CLEARED / MOVED_OUT. A split whose entries do not fit 40
-    /// bytes is marked unrecorded (its expiry still is).
-    public static func caretakerMemo(nk: Fr, kind: UInt8, expiresAt: Int64 = 0, split: [UInt64: UInt64] = [:], generation: Int = 0) -> Data {
-        precondition((recordHolds ... recordMovedOut).contains(kind))
-        var b = [UInt8](repeating: 0, count: stateTagAt)
-        b.replaceSubrange(0 ..< 3, with: caretakerMagic)
-        var k = kind
-        if kind == recordHolds {
-            let e = UInt32(clamping: min(max(expiresAt, 1), 0xffff_ffff))
-            b.replaceSubrange(4 ..< 8, with: PrivateMsgs.be32(e))
-            var entries: [UInt8] = []
-            var fits = !split.isEmpty && split.count <= maxSplitOptions
-            for (option, percent) in split.sorted(by: { $0.key < $1.key }) {
-                if option > UInt64(Int64.max) || !(1 ... 100).contains(percent) { fits = false }
-                var v = option
-                while v >= 0x80 { entries.append(UInt8(v & 0x7f) | 0x80); v >>= 7 }
-                entries.append(UInt8(v))
-                entries.append(UInt8(truncatingIfNeeded: percent))
-            }
-            if !fits || entries.count > stateTagAt - splitAt { k = kind | splitUnrecorded }
-            else { b.replaceSubrange(splitAt ..< splitAt + entries.count, with: entries) }
-        }
-        b[3] = k
-        return sealState(nk: nk, b, generation: generation)
-    }
-
-    /// The record in `memo` if it is a well-formed state record whose tag is
-    /// `nk`'s (anyone can send this wallet a value-0 note with any memo;
-    /// only the holder of nk can tag one). Checked before use.
-    public static func parseStateMemo(nk: Fr, _ memo: Data) -> StateRecord? { parseStateRecord(nk: nk, memo)?.record }
-
-    /// The record and the identity generation its tag names (0...`maxGeneration` tried).
-    public static func parseStateRecord(nk: Fr, _ memo: Data, maxGeneration: Int = 0) -> (record: StateRecord, generation: Int)? {
-        guard memo.count <= NoteCipher.memoBytes else { return nil }
-        let m = [UInt8](memo) + [UInt8](repeating: 0, count: NoteCipher.memoBytes - memo.count)
-        let head = Data(m[0 ..< 3])
-        let isHandle = head == handleMagic
-        guard isHandle || head == caretakerMagic else { return nil }
-        let tag = Data(m[stateTagAt ..< stateTagAt + regTagBytes])
-        guard let g = (0 ... max(0, maxGeneration)).first(where: { constantTimeEqual(tag, stateTag(nk: nk, m, generation: $0)) }) else { return nil }
-        return parseStateBody(m, isHandle: isHandle).map { ($0, g) }
-    }
-
-    private static func parseStateBody(_ m: [UInt8], isHandle: Bool) -> StateRecord? {
-        guard m[(stateTagAt + regTagBytes)...].allSatisfy({ $0 == 0 }) else { return nil }
-        let kind = m[3]
-        if isHandle {
-            guard (recordHolds ... recordMovedOut).contains(kind) else { return nil }
-            let raw = Array(m[4 ..< 36])
-            guard m[36 ..< stateTagAt].allSatisfy({ $0 == 0 }) else { return nil }
-            let len = raw.firstIndex(of: 0) ?? raw.count
-            guard raw[len...].allSatisfy({ $0 == 0 }) else { return nil }
-            let h = String(decoding: raw[0 ..< len], as: UTF8.self)
-            if kind == recordHolds { guard Handles.valid(h) else { return nil } } else { guard h.isEmpty else { return nil } }
-            return .handle(kind: kind, handle: h)
-        }
-        let base = kind & ~splitUnrecorded
-        guard (recordHolds ... recordMovedOut).contains(base), kind == base || base == recordHolds else { return nil }
-        let exp = Int64(m[4 ..< 8].reduce(UInt32(0)) { $0 << 8 | UInt32($1) })
-        let entries = Array(m[splitAt ..< stateTagAt])
-        if base != recordHolds {
-            guard exp == 0, entries.allSatisfy({ $0 == 0 }) else { return nil }
-            return .caretaker(kind: base, expiresAt: 0, split: [:])
-        }
-        guard exp != 0 else { return nil }
-        if kind != base {
-            guard entries.allSatisfy({ $0 == 0 }) else { return nil }
-            return .caretaker(kind: base, expiresAt: exp, split: nil)
-        }
-        var split: [UInt64: UInt64] = [:]
-        var i = 0
-        var sum: UInt64 = 0
-        while i < entries.count, entries[i...].contains(where: { $0 != 0 }) {
-            var v: UInt64 = 0
-            var shift: UInt64 = 0
-            while true {
-                guard i < entries.count, shift <= 56 else { return nil }
-                let byte = entries[i]; i += 1
-                v |= UInt64(byte & 0x7f) << shift
-                if byte < 0x80 { break }
-                shift += 7
-            }
-            guard i < entries.count, v <= UInt64(Int64.max) else { return nil }
-            let pct = UInt64(entries[i]); i += 1
-            guard (1 ... 100).contains(pct), split[v] == nil else { return nil }
-            split[v] = pct; sum += pct
-        }
-        guard !split.isEmpty, split.count <= maxSplitOptions, sum == 100 else { return nil }
-        return .caretaker(kind: base, expiresAt: exp, split: split)
-    }
-
-    /// Applies a state record found at note `position`: the
-    /// newest record says what this identity holds, unless the wallet
-    /// already applied a newer one (or acted since: a reset keeps the
-    /// cursor), or the record's tx failed in its block (`height` void). A
-    /// held split's expiry is bounded like any other lease time.
-    public static func applyStateRecord(_ st: inout PrivacyState, position: UInt64, height: UInt64, _ rec: StateRecord, now: Int64, generation: Int = 0) {
-        if st.voidRecordHeights.contains(height) { return }
-        // What its generation holds; a later generation than the wallet acts
-        // as registered (only a registered identity writes one).
-        st.actAs(generation)
-        st.withSlot(generation) { applyStateRecord(&$0, position: position, rec, now: now) }
-    }
-
-    private static func applyStateRecord(_ s: inout IdentitySlot, position: UInt64, _ rec: StateRecord, now: Int64) {
-        switch rec {
-        case let .handle(kind, handle):
-            if let p = s.handleRecordPos, position <= p { return }
-            s.handleRecordPos = position
-            switch kind {
-            case recordHolds: if !s.handleMovedOut { s.handle = handle }
-            case recordNone: s.handle = ""
-            default: s.handle = ""; s.handleMovedOut = true
-            }
-            s.handleSetAt = now
-            // A move's record is in the chain: the move is no longer in doubt.
-            settleMoves(&s, kind: PendingMove.handleKind, recordKind: kind) { $0.handle == handle }
-        case let .caretaker(kind, expiresAt, split):
-            if let p = s.caretakerRecordPos, position <= p { return }
-            s.caretakerRecordPos = position
-            if kind == recordHolds {
-                if !s.caretakerMovedOut {
-                    let exp = min(expiresAt, Handles.satAdd(now, Handles.maxAheadSeconds))
-                    let same = split != nil && split == s.caretakerSplit
-                    // The chain's own expiry, when the wallet has it for this split, is later than the record's estimate.
-                    s.caretakerExpiresAt = same && s.caretakerExpiresAt > exp ? s.caretakerExpiresAt : exp
-                    s.caretakerSplit = split ?? [:]
-                    s.caretakerSplitUnknown = split == nil
-                }
-            } else {
-                s.caretakerSplit = [:]; s.caretakerExpiresAt = 0; s.caretakerSplitUnknown = false
-                if kind == recordMovedOut { s.caretakerMovedOut = true }
-            }
-            settleMoves(&s, kind: PendingMove.caretakerKind, recordKind: kind) { _ in true }
-        }
-    }
-
-    /// A HOLDS record settles an incoming move of `kind` (`matches` it), a
-    /// MOVED_OUT one an outgoing move (kept, confirmed, until recorded in its target).
-    private static func settleMoves(_ s: inout IdentitySlot, kind: String, recordKind: UInt8, _ matches: (PendingMove) -> Bool) {
-        let incoming: Bool
-        switch recordKind {
-        case recordHolds: incoming = true
-        case recordMovedOut: incoming = false
-        default: return
-        }
-        for i in s.pendingMoves.indices where s.pendingMoves[i].kind == kind && s.pendingMoves[i].incoming == incoming && matches(s.pendingMoves[i]) {
-            s.pendingMoves[i].confirmed = true
-        }
-        // A confirmed outgoing move fixes the switch target.
-        if !incoming, s.switchTarget.isEmpty,
-           let m = s.pendingMoves.first(where: { !$0.incoming && $0.confirmed && !$0.target.isEmpty }) {
-            s.switchTarget = m.target
-        }
-        s.pendingMoves.removeAll { $0.confirmed && ($0.incoming || $0.recorded) }
-    }
-
-    /// Record notes kept (newest first); only this wallet's own registrations carry a valid tag.
-    public static let maxRecords = 32
-    /// Generations past the highest the wallet knows whose record tags are
-    /// tried (N): the scan stops after N consecutive generations with no
-    /// record. A registration's record lands in its own tx, so an honest
-    /// wallet leaves no gap; a gap comes only from the generation floor,
-    /// raised by a structured 1130 refusal of a generation with no record
-    /// (PrivacyWallet.identityRefused), and the floor never goes more than N
-    /// past the highest recorded generation. So every registration is within
-    /// N of the one before it, and a restore that looks N past each record
-    /// it finds reaches them all. 8 absorbs seven record-less refusals in a
-    /// row, which honest use never meets, at up to (highest + N + 1) tag
-    /// hashes per value-0 record note. As Android.
-    public static let generationLookahead = 8
-    /// Record rescans (`rescanRecords`) one sync runs before leaving the rest to the next.
-    public static let maxRecordRescans = 4
-
-    /// Whether `memo` carries a registration or state record's magic (its tag not yet checked).
-    static func recordCandidate(_ memo: Data) -> Bool {
-        guard memo.count >= 3 else { return false }
-        let head = Data(memo.prefix(3))
-        return head == regMagic || head == handleMagic || head == caretakerMagic
-    }
-
-    /// The highest generation whose record tags `s`'s sync tries.
-    public static func maxRecordGeneration(_ s: PrivacyState) -> Int {
-        min(PrivacyKeys.maxGeneration, max(s.generation, s.nextGeneration()) + generationLookahead)
-    }
     /// Identity leaves kept per record (registrations sharing its block).
     public static let maxRecordLeaves = 64
     /// Leaf hashes the fallback search may spend in one sync, across all
@@ -538,34 +150,34 @@ public final class WalletSync {
 
     static func countryOrZero(_ c: String) -> Fr { c.isEmpty ? .zero : PrivacyHash.countryField(c) }
 
-    private let indexer: PrivacyIndexer
-    private let store: PrivacyStore
-    private let keys: PrivacyKeys
-    private let chainID: String
-    private let chain: ChainRoots
-    private let now: () -> Int64
-    private let searchBudget: UInt64
-    private let syncTimeout: Double
-    private let monotonic: () -> Double
-    private var deadline = Double.infinity
-    private let poolSample = Reservoir(WalletSync.nullifierSample)
-    private let stakeSample = Reservoir(WalletSync.nullifierSample)
+    let indexer: PrivacyIndexer
+    let store: PrivacyStore
+    let keys: PrivacyKeys
+    let chainID: String
+    let chain: ChainRoots
+    let now: () -> Int64
+    let searchBudget: UInt64
+    let syncTimeout: Double
+    let monotonic: () -> Double
+    var deadline = Double.infinity
+    let poolSample = Reservoir(WalletSync.nullifierSample)
+    let stakeSample = Reservoir(WalletSync.nullifierSample)
     /// The chain's tip (LCD) every indexer height and row time this sync is bounded by.
-    private var tip: ChainTip?
+    var tip: ChainTip?
     /// Our own tx landed but the indexer never reported its spend: what it served is not the chain's.
-    private var ownSpendMissing = false
+    var ownSpendMissing = false
     /// The asset-id lookup, built once per sync from the
     /// persisted denoms and grown as notes of our own name new ones.
-    private var assetDenoms = AssetDenoms()
+    var assetDenoms = AssetDenoms()
     /// Whether this sync has read the chain's asset list (at most once a sync, and only when a note of ours needs it).
-    private var chainAssetsRead = false
+    var chainAssetsRead = false
     /// Whether this sync has read the chain's validator list (at most once, and only when a stake note of ours needs it).
-    private var validatorsRead = false
+    var validatorsRead = false
     /// The validator list as read for naming stake notes.
-    private var stakeOperators: [String] = []
+    var stakeOperators: [String] = []
 
     @discardableResult
-    private func readTip() async throws -> ChainTip {
+    func readTip() async throws -> ChainTip {
         guard let t = await chain.latestBlock() else { throw PrivacyError("the node did not say its latest height; nothing was synced") }
         tip = t
         return t
@@ -575,7 +187,7 @@ public final class WalletSync {
     /// the chain's tip plus `tipSlack`: past it the tip is read
     /// again once (the chain moved), then the page is Inconsistent.
     @discardableResult
-    private func bounded(_ name: String, _ h: UInt64) async throws -> UInt64 {
+    func bounded(_ name: String, _ h: UInt64) async throws -> UInt64 {
         let t0: ChainTip
         if let t = tip { t0 = t } else { t0 = try await readTip() }
         if h <= t0.height &+ Self.tipSlack { return h }
@@ -584,21 +196,21 @@ public final class WalletSync {
     }
 
     /// A height page's heights and cursors, bounded by the tip.
-    private func bounded<T>(_ name: String, _ page: HeightPage<T>) async throws {
+    func bounded<T>(_ name: String, _ page: HeightPage<T>) async throws {
         try await bounded("\(name) synced", page.syncedHeight)
         try await bounded("\(name) next", page.nextHeight == 0 ? 0 : page.nextHeight - 1)
         for b in page.blocks { try await bounded(name, b.height) }
     }
 
     /// The latest block time an indexer row may carry: the tip's (or, unknown, the wallet's clock) plus `timeSlack`.
-    private func maxTime() -> UInt64 {
+    func maxTime() -> UInt64 {
         let base = tip?.time ?? UInt64(max(now(), 0))
         let (v, o) = base.addingReportingOverflow(Self.timeSlack)
         return o ? .max : v
     }
 
     /// Whether `t` can be a block time of this chain: never 0, never before `minBlockTime`, never past the tip.
-    private func timeOK(_ t: UInt64) -> Bool { t >= Self.minBlockTime && t <= maxTime() }
+    func timeOK(_ t: UInt64) -> Bool { t >= Self.minBlockTime && t <= maxTime() }
 
     public init(indexer: PrivacyIndexer, store: PrivacyStore, keys: PrivacyKeys, chainID: String, chain: ChainRoots,
                 now: @escaping () -> Int64 = { Int64(Date().timeIntervalSince1970) }, searchBudget: UInt64 = WalletSync.syncSearchBudget,
@@ -608,7 +220,7 @@ public final class WalletSync {
         self.searchBudget = searchBudget; self.syncTimeout = syncTimeout; self.monotonic = monotonic
     }
 
-    private func tick() throws {
+    func tick() throws {
         if monotonic() > deadline { throw SyncTimeout(message: "the privacy sync did not finish in \(Int(syncTimeout))s") }
     }
 
@@ -630,7 +242,7 @@ public final class WalletSync {
     /// forged notes and then breaks a later stream) leaves nothing labelled
     /// verified. Only `verifyRoots` at the end of this same sync sets the new
     /// generation verified.
-    private func markSyncing() throws {
+    func markSyncing() throws {
         store.mutate { s in
             s.syncGeneration &+= 1
             s.rootsVerified = false
@@ -640,7 +252,7 @@ public final class WalletSync {
     }
 
     /// A 404 means the indexer's base moved (a relaunch): read the status again, once.
-    private func syncRetryingBase(_ limit: Int) async throws -> Result {
+    func syncRetryingBase(_ limit: Int) async throws -> Result {
         do {
             return try await syncOnce(limit)
         } catch is IndexerBaseMoved {
@@ -648,7 +260,7 @@ public final class WalletSync {
         }
     }
 
-    private func syncOnce(_ limit: Int) async throws -> Result {
+    func syncOnce(_ limit: Int) async throws -> Result {
         try markSyncing()
         try tick()
         let status = try await indexer.status()
@@ -715,7 +327,7 @@ public final class WalletSync {
     /// the identity record (its leaf is re-verified against the new tree by
     /// `identityStatus`), the pending registration and the passport
     /// nullifier; everything else is the old chain's and goes.
-    private func switchChain(_ genesis: String?) async throws {
+    func switchChain(_ genesis: String?) async throws {
         let old = store.state
         let switching = old.chainID == chainID && old.genesis != nil
         let id = await chain.chainIdentity()
@@ -736,7 +348,7 @@ public final class WalletSync {
     }
 
     /// Every height /roots/latest names, bounded by the chain's tip.
-    private func boundRoots(_ roots: LatestRoots) async throws {
+    func boundRoots(_ roots: LatestRoots) async throws {
         try await bounded("roots synced", roots.syncedHeight)
         for r in [roots.note, roots.identity, roots.stake].compactMap({ $0 }) { try await bounded("root", r.height) }
     }
@@ -744,7 +356,7 @@ public final class WalletSync {
     /// Whether every local tree is the indexer's latest; a tree of the same
     /// size with another root, or a larger one, is inconsistent (the stream
     /// and the roots disagree), a smaller one just means the indexer moved on.
-    private func atIndexerTip(_ roots: LatestRoots) throws -> Bool {
+    func atIndexerTip(_ roots: LatestRoots) throws -> Bool {
         var tip = true
         func check(_ name: String, _ r: RootRecord?, _ tree: MerkleTree) throws {
             let size = r?.treeSize ?? 0
@@ -772,7 +384,7 @@ public final class WalletSync {
     /// root; the two look the same), a tree read at another height, the
     /// indexer still moving, a sampled nullifier the chain does not hold
     /// spent, or the indexer trailing the chain's tip.
-    private func verifyRoots(_ roots: LatestRoots) async throws -> Bool {
+    func verifyRoots(_ roots: LatestRoots) async throws -> Bool {
         var problems: [String] = []
         var mismatch: String?
         if store.noteTree.size > 0 {
@@ -850,14 +462,14 @@ public final class WalletSync {
         return problems.isEmpty
     }
 
-    private func checkPage(_ n: Int, _ limit: Int) throws {
+    func checkPage(_ n: Int, _ limit: Int) throws {
         if n > limit { throw Inconsistent(message: "the indexer sent \(n) rows in a page of \(limit)") }
     }
 
     /// The rows of an aligned position page past `held` (the backend's
     /// paging rule): the page starts at `from`, so the rows before `held` are
     /// ones the wallet holds already, and each must be the very leaf it holds.
-    private func fresh<R>(_ name: String, _ rows: [R], from: UInt64, held: UInt64, _ position: (R) -> UInt64, same: (R) -> Bool) throws -> [R] {
+    func fresh<R>(_ name: String, _ rows: [R], from: UInt64, held: UInt64, _ position: (R) -> UInt64, same: (R) -> Bool) throws -> [R] {
         try checkPositions(rows.map(position), from: from, name)
         let n = Int(held - from)
         if rows.count < n { throw Inconsistent(message: "a \(name) page from \(from) ends before the \(held) held") }
@@ -866,7 +478,7 @@ public final class WalletSync {
     }
 
     /// Positions must follow the cursor one by one and stay within the tree.
-    private func checkPositions(_ positions: [UInt64], from next: UInt64, _ what: String) throws {
+    func checkPositions(_ positions: [UInt64], from next: UInt64, _ what: String) throws {
         for (i, p) in positions.enumerated() {
             let (want, o) = next.addingReportingOverflow(UInt64(i))
             if o || p != want { throw Inconsistent(message: "\(what) at position \(p), expected \(o ? "none" : String(want))") }
@@ -877,14 +489,14 @@ public final class WalletSync {
     /// A position page must say where it ends (next = from + rows)
     /// and a page that says more follows must carry rows; otherwise the same
     /// page could be asked for forever while the wallet lock is held.
-    private func checkPositions(_ name: String, from: UInt64, rows: Int, next: UInt64, complete: Bool) throws {
+    func checkPositions(_ name: String, from: UInt64, rows: Int, next: UInt64, complete: Bool) throws {
         let (want, o) = from.addingReportingOverflow(UInt64(rows))
         if o || next != want { throw Inconsistent(message: "a \(name) page from \(from) with \(rows) rows names next \(next)") }
         if complete && rows == 0 { throw Inconsistent(message: "an empty \(name) page from \(from) says more follows") }
     }
 
     /// A height page never moves backwards, and one that says more follows moves forwards.
-    private func checkHeights<T>(_ name: String, from: UInt64, _ page: HeightPage<T>) async throws {
+    func checkHeights<T>(_ name: String, from: UInt64, _ page: HeightPage<T>) async throws {
         try await bounded(name, page)
         if page.nextHeight < from || (page.complete && page.nextHeight <= from) {
             throw Inconsistent(message: "a \(name) page from height \(from) names next \(page.nextHeight)")
@@ -892,7 +504,7 @@ public final class WalletSync {
         if page.blocks.contains(where: { $0.height < from }) { throw Inconsistent(message: "a \(name) page from height \(from) holds an earlier height") }
     }
 
-    private func syncNotes(_ limit: Int) async throws -> [OwnedNote] {
+    func syncNotes(_ limit: Int) async throws -> [OwnedNote] {
         var found: [OwnedNote] = []
         while true {
             try tick()
@@ -931,7 +543,7 @@ public final class WalletSync {
     /// note position, so a record seen again changes nothing); the notes are
     /// the ones held, each checked against the local tree. Repeats while the
     /// window keeps growing, up to `maxRecordRescans` a sync. As Android.
-    private func rescanRecords(_ limit: Int) async throws {
+    func rescanRecords(_ limit: Int) async throws {
         var rounds = 0
         while let start = store.state.unmatchedRecordFrom, start < store.state.notesNext,
               Self.maxRecordGeneration(store.state) > store.state.unmatchedRecordWindow, rounds < Self.maxRecordRescans {
@@ -1035,7 +647,7 @@ public final class WalletSync {
     }
 
     /// A denom a note of ours carries (its cm binds it): learned and kept.
-    private func learnOwn(_ denom: String) {
+    func learnOwn(_ denom: String) {
         if assetDenoms.learn(denom), store.state.denoms.count < Denoms.max { store.mutate { _ = $0.denoms.insert(denom) } }
     }
 
@@ -1045,7 +657,7 @@ public final class WalletSync {
     /// held note named "asset/<hex>" whose id is now known is renamed (same
     /// asset, same cm), which also undoes a relabel an indexer slipped into
     /// a store before rows' denoms were checked.
-    private func beginDenoms() {
+    func beginDenoms() {
         chainAssetsRead = false
         validatorsRead = false
         stakeOperators = []
@@ -1057,7 +669,7 @@ public final class WalletSync {
     }
 
     /// Renames every held "asset/<hex>" note whose id the lookup now knows.
-    private func renameResolved() {
+    func renameResolved() {
         let p = NotePlaintext.unresolvedPrefix
         guard store.state.notes.contains(where: { $0.note.denom.hasPrefix(p) }) else { return }
         let d = assetDenoms
@@ -1074,7 +686,7 @@ public final class WalletSync {
     /// A held note whose asset id the wallet cannot name: the chain's asset
     /// list, read at most once a sync, each entry learned only if its id is
     /// the denom's own.
-    private func resolveUnresolved() async {
+    func resolveUnresolved() async {
         guard !chainAssetsRead, store.state.notes.contains(where: { $0.note.denom.hasPrefix(NotePlaintext.unresolvedPrefix) }) else { return }
         chainAssetsRead = true
         guard let list = await chain.assets() else { return }
@@ -1082,7 +694,7 @@ public final class WalletSync {
         renameResolved()
     }
 
-    private func syncNullifiers(_ limit: Int) async throws -> [OwnedNote] {
+    func syncNullifiers(_ limit: Int) async throws -> [OwnedNote] {
         var mine: [Fr: Int] = [:]
         for (i, n) in store.state.notes.enumerated() where n.unspent { mine[n.nf] = i }
         // The spot-check sample never holds one of ours (spent or not): asking
@@ -1119,7 +731,7 @@ public final class WalletSync {
     /// stream through that height without seeing its nullifier. Never by the
     /// wall clock. Marks made before txs carried a timeout keep the old
     /// 15-minute rule.
-    private func releaseStalePending() async {
+    func releaseStalePending() async {
         let t = now()
         let needsTip = store.state.notes.contains { $0.unspent && $0.pendingUntil != nil } ||
             store.state.stakeNotes.contains { $0.unspent && $0.pendingUntil != nil }
@@ -1185,7 +797,7 @@ public final class WalletSync {
         if missing { ownSpendMissing = true }
     }
 
-    private func syncStakeNotes(_ limit: Int) async throws -> [OwnedStakeNote] {
+    func syncStakeNotes(_ limit: Int) async throws -> [OwnedStakeNote] {
         var found: [OwnedStakeNote] = []
         while true {
             try tick()
@@ -1277,7 +889,7 @@ public final class WalletSync {
     }
 
     /// The note `o` opened at `r`, named derth/<valoper> (nil: an asset the wallet cannot name is not one it can use).
-    private func ownedStake(_ r: StakeNoteRow, _ o: NoteCipher.StakeOpening) -> OwnedStakeNote? {
+    func ownedStake(_ r: StakeNoteRow, _ o: NoteCipher.StakeOpening) -> OwnedStakeNote? {
         let denom = assetDenoms.resolve(o.asset)
         guard !denom.hasPrefix(NotePlaintext.unresolvedPrefix) else { return nil }
         learnOwn(denom)
@@ -1285,7 +897,7 @@ public final class WalletSync {
                               nf: PrivacyHash.stakeNF(nk: keys.nk, rho: o.rho, position: r.position), label: o.label)
     }
 
-    private func syncStakeNullifiers(_ limit: Int) async throws {
+    func syncStakeNullifiers(_ limit: Int) async throws {
         var mine: [Fr: Int] = [:]
         for (i, n) in store.state.stakeNotes.enumerated() where n.unspent { mine[n.nf] = i }
         let own = Set(store.state.stakeNotes.map(\.nf))
@@ -1305,315 +917,4 @@ public final class WalletSync {
         }
     }
 
-    /// Identity leaves and zeroings, up to the height the notes reached (so a
-    /// registration's record note is always seen no later than its leaf).
-    /// Each appended leaf at the height of an unmatched record note is tried
-    /// against it: that is how a wallet restored from the mnemonic finds its
-    /// registration, with no query naming it.
-    private func syncIdentity(_ limit: Int) async throws {
-        let ceiling = store.state.notesHeight
-        // Zeroings of leaves already held, first: a leaf appended below
-        // carries its own zeroed_height.
-        while store.state.zeroedNext <= ceiling {
-            try tick()
-            let page = try await indexer.identityZeroed(fromHeight: store.state.zeroedNext, limit: limit)
-            try checkPage(page.blocks.reduce(0) { $0 + $1.items.count }, max(limit, Self.maxHeightPageRows))
-            try await checkHeights("identity zeroing", from: store.state.zeroedNext, page)
-            var updates: [UInt64: Fr] = [:]
-            for (h, idxs) in page.blocks {
-                if h > ceiling { break }
-                for i in idxs where i < store.identityTree.size { updates[i] = .zero }
-            }
-            store.identityTree.updateAll(updates)
-            store.mutate { $0.zeroedNext = min(page.nextHeight, ceiling &+ 1) }
-            if !page.complete { break }
-        }
-        let recordHeights = Set(store.state.regRecords.map(\.height))
-        while true {
-            try tick()
-            let from = Self.aligned(store.state.identityNext, limit)
-            let page = try await indexer.identity(fromIndex: from, limit: limit)
-            try checkPage(page.rows.count, limit)
-            try await bounded("identity synced", page.syncedHeight)
-            for r in page.rows {
-                try await bounded("identity", r.height)
-                if let z = r.zeroedHeight { try await bounded("identity zeroing", z) }
-                // A row's block time is one of this chain's.
-                if let t = r.time, t != 0, !timeOK(t) { throw Inconsistent(message: "identity leaf \(r.index) carries block time \(t), outside the chain's") }
-            }
-            // Rows already held are dropped unchecked: a leaf zeroed since reads differently.
-            let rest = try fresh("identity leaf", page.rows, from: from, held: store.state.identityNext, { $0.index }) { _ in true }
-            if rest.isEmpty { break }
-            let take = Array(rest.prefix { $0.height <= ceiling })
-            // A leaf zeroed at or below the ceiling is zero here; one zeroed
-            // later is zeroed by a later pass's zeroed stream.
-            store.identityTree.appendAll(take.map { r in r.zeroedHeight.map { $0 <= ceiling } == true ? .zero : r.leaf })
-            // Each record keeps the leaves of its block as they pass (persisted:
-            // never streamed again), and the block's time if the row carries it.
-            for r in take { offerIdentityHeight(r.height) }
-            for r in take where recordHeights.contains(r.height) {
-                let leaf = store.identityTree.leaf(r.index)
-                store.mutate { s in
-                    for k in s.regRecords.indices where s.regRecords[k].height == r.height {
-                        if s.regRecords[k].leaves.count < Self.maxRecordLeaves && !s.regRecords[k].leaves.contains(where: { $0.index == r.index }) {
-                            s.regRecords[k].leaves.append(RegRecord.Leaf(index: r.index, leaf: leaf))
-                        }
-                        if let t = r.time, t > 0, s.regRecords[k].time == nil { s.regRecords[k].time = t }
-                    }
-                }
-            }
-            store.mutate { $0.identityNext += UInt64(take.count) }
-            if take.count < rest.count || store.state.identityNext >= page.size || page.rows.count < limit { break }
-        }
-    }
-
-    /// A uniform sample of identity row heights (registration blocks), the cover set's decoys.
-    private func offerIdentityHeight(_ h: UInt64) {
-        store.mutate { s in
-            s.identityRowsSeen &+= 1
-            if s.identityHeights.count < Self.identityHeightSample { s.identityHeights.append(h); return }
-            let j = UInt64.random(in: 0 ..< s.identityRowsSeen)
-            if j < UInt64(Self.identityHeightSample) { s.identityHeights[Int(j)] = h }
-        }
-    }
-
-    /// Matches record notes to the leaves appended at their heights (several
-    /// registrations may share a block), newest record first, stopping at the
-    /// newest that matched (it is the identity). Bounded, and never asking
-    /// the LCD about this wallet's own registration block alone:
-    ///
-    ///  1. activated_at is the registration block's time. The indexer's
-    ///     identity rows carry it (the record keeps it as the leaves pass):
-    ///     every country (hint, unknown, then A..Z) at exactly that time, at
-    ///     most 677 hashes a leaf.
-    ///  2. When the rows carry no time (or it did not match), the LCD is asked
-    ///     for the block times of a cover set: the record's height among
-    ///     `coverSet` - 1 others drawn uniformly from the chain so far, in a
-    ///     shuffled order, the same set on every retry. Its time is tried the
-    ///     same way; known and unmatched, the record is given up.
-    ///  3. Only when no block time can be had, the device clock's built_at is
-    ///     searched outward, hinted countries over [-1h, +24h], then every
-    ///     other over [-10min, +1h], resumably: the cursor and the hashes
-    ///     spent are persisted, each sync spends at most `searchBudget`
-    ///     hashes over all records and a record at most `recordSearchCap`.
-    ///
-    /// A time already tried is not tried again; a new one (or new leaves at
-    /// the record's height) is, even after the record was given up.
-    private func matchRecords() async {
-        var budget = Int64(searchBudget)
-        let perTime = Self.predecessors * UInt64(Self.allCountries.count)
-        for rec0 in store.state.regRecords.sorted(by: { $0.height > $1.height }) {
-            if rec0.status == .matched { return }
-            let leaves = rec0.leaves.filter { $0.leaf != .zero }
-            if leaves.isEmpty { continue }
-            guard let k = store.state.regRecords.firstIndex(where: { $0.position == rec0.position }) else { continue }
-            var rec = rec0
-            // New leaves since the last attempt: every time is worth trying again.
-            if leaves.count > rec.leavesTried {
-                rec.tried = []; rec.leavesTried = leaves.count; rec.cursor = 0
-                if rec.status == .exhausted { rec.status = .open }
-            }
-            var found: (UInt64, Fr, UInt64, UInt64)?
-            var lcdTime: UInt64?
-            // 1. The indexer's block time (bounded by the chain's tip as it streamed).
-            let rowTime = rec.time.flatMap { timeOK($0) ? $0 : nil }
-            if let t = rowTime, !rec.tried.contains(t) {
-                found = tryTime(rec, leaves, t)
-                rec.tried.append(t); rec.work &+= perTime * UInt64(leaves.count)
-            }
-            // 2. The LCD's, asked with a cover set.
-            if found == nil, rowTime.map({ rec.tried.contains($0) }) ?? true {
-                let (t0, r) = await coverTime(rec)
-                let t = t0.flatMap { timeOK($0) ? $0 : nil }
-                rec = r
-                lcdTime = t
-                if let t, !rec.tried.contains(t) {
-                    found = tryTime(rec, leaves, t)
-                    rec.tried.append(t); rec.work &+= perTime * UInt64(leaves.count)
-                }
-                if found == nil, t != nil { rec.status = .exhausted }
-            }
-            // 3. The bounded fallback, only while no chain time is known.
-            if found == nil, lcdTime == nil, rec.status == .open {
-                let before = rec.work
-                let r = search(rec, leaves, budget: UInt64(max(budget, 0)))
-                found = r.found
-                rec = r.rec
-                budget -= Int64(clamping: rec.work &- before)
-            }
-            if found != nil { rec.status = .matched }
-            let updated = rec
-            store.mutate { $0.regRecords[k] = updated }
-            if let (index, country, at, pred) = found {
-                // The newest match is the identity: its generation's, which the wallet acts as from now on.
-                let g = rec.generation
-                let cur = store.state.slot(g).identity
-                // At an index at least the identity's: a match there replaces
-                // one made before (an identity from an unverified
-                // tree, or another time, is re-matched rather than kept).
-                if cur == nil || index >= cur!.leafIndex {
-                    let nullifier = (cur?.leafIndex == index ? cur?.passportNullifier : nil) ?? ""
-                    store.mutate {
-                        $0.withSlot(g) {
-                            $0.identity = IdentityRecord(leafIndex: index, dscKey: rec.dscKey, country: country, activatedAt: at, passportNullifier: nullifier,
-                                                         verified: true, predecessorAt: pred)
-                        }
-                    }
-                }
-                store.mutate { $0.actAs(g) }
-                return
-            }
-            if budget <= 0 { return }
-        }
-    }
-
-    /// The predecessor_at with which `leaf` is ours at (`dscKey`, `country`,
-    /// activated_at `t`), or nil. The chain sets it to the registration's own
-    /// block time for a switch or re-entry, 0 for a passport never seen
-    /// before, so those are the only two values to try.
-    private func predecessorOf(_ idc: Fr, _ leaf: Fr, dscKey: Fr, country: Fr, t: UInt64) -> UInt64? {
-        (t == 0 ? [0] : [0, t]).first { PrivacyHash.identityLeaf(idc: idc, dscKey: dscKey, country: country, activatedAt: t, predecessorAt: $0) == leaf }
-    }
-
-    /// (index, country, `t`, predecessor_at) if a leaf of `rec` is ours (its generation's idc) at activated_at = `t`.
-    private func tryTime(_ rec: RegRecord, _ leaves: [RegRecord.Leaf], _ t: UInt64) -> (UInt64, Fr, UInt64, UInt64)? {
-        var countries = [Self.countryOrZero(rec.country)]
-        for c in Self.allCountries where c != countries[0] { countries.append(c) }
-        let idc = keys.idc(rec.generation)
-        for l in leaves {
-            for c in countries {
-                if let p = predecessorOf(idc, l.leaf, dscKey: rec.dscKey, country: c, t: t) { return (l.index, c, t, p) }
-            }
-        }
-        return nil
-    }
-
-    /// `rec`'s block time from the LCD, asked together with a cover set of
-    /// other heights (chosen once, uniformly over the chain so far, persisted
-    /// with the record so a retry asks the same set), in a shuffled order. At
-    /// most `maxCoverTries` fetches; once the LCD answered, its answer is kept
-    /// and never asked again.
-    private func coverTime(_ rec0: RegRecord) async -> (UInt64?, RegRecord) {
-        var rec = rec0
-        if let t = rec.chainTime { return (t, rec) }
-        if rec.coverTries >= Self.maxCoverTries { return (nil, rec) }
-        if rec.cover.isEmpty {
-            // Never past the chain's tip: a decoy the chain has
-            // not reached yet is no decoy, the LCD sees which height is real.
-            var tipHeight = rec.height
-            if let t = tip { tipHeight = t.height } else if let t = try? await readTip() { tipHeight = t.height }
-            let top = max(min(max(store.state.notesHeight, rec.height), tipHeight), 1)
-            var set: [UInt64] = [rec.height]
-            // Decoys are other registrations' blocks first (a block time is
-            // asked for exactly those when restoring), then any height.
-            for h in Array(Set(store.state.identityHeights.filter { $0 >= 1 && $0 <= top && $0 != rec.height })).shuffled()
-                .prefix(Self.coverSet - 1) { set.append(h) }
-            let want = Int(min(UInt64(Self.coverSet), max(top, 1)))
-            while set.count < want {
-                let h = UInt64.random(in: 1 ... max(top, 1))
-                if !set.contains(h) { set.append(h) }
-            }
-            rec.cover = set
-        }
-        var t: UInt64?
-        for h in rec.cover.shuffled() {
-            let x = await chain.blockTime(h)
-            if h == rec.height { t = x }
-        }
-        rec.coverTries += 1
-        rec.chainTime = t
-        return (t, rec)
-    }
-
-    /// The fallback search for `rec` from its persisted cursor, spending at
-    /// most `budget` hashes (and the record's cap).
-    private func search(_ rec: RegRecord, _ leaves: [RegRecord.Leaf], budget: UInt64) -> (found: (UInt64, Fr, UInt64, UInt64)?, rec: RegRecord) {
-        var hinted = [Self.countryOrZero(rec.country)]
-        if hinted[0] != .zero { hinted.append(.zero) }
-        let hs = Set(hinted)
-        let others = Self.allCountries.filter { !hs.contains($0) }
-        let narrowSteps = Self.narrowBefore + Self.narrowAfter + 1
-        let total = narrowSteps + Self.wideBefore + Self.wideAfter + 1
-        var out = rec
-        var spent: UInt64 = 0
-        let idc = keys.idc(rec.generation)
-        while out.cursor < total {
-            let narrow = out.cursor < narrowSteps
-            let countries = narrow ? hinted : others
-            let cost = Self.predecessors * UInt64(countries.count * leaves.count)
-            if spent > 0 && spent + cost > budget { break }
-            if out.work + cost > Self.recordSearchCap { out.status = .exhausted; return (nil, out) }
-            let off = narrow ? Self.offsetAt(out.cursor, before: Self.narrowBefore, after: Self.narrowAfter)
-                : Self.offsetAt(out.cursor - narrowSteps, before: Self.wideBefore, after: Self.wideAfter)
-            out.cursor += 1
-            out.work += cost
-            spent += cost
-            // Checked: a candidate that wraps, or that cannot be a block time, is skipped.
-            let (t, o) = Int64(clamping: rec.builtAt).addingReportingOverflow(off)
-            if o || t < 0 || !timeOK(UInt64(t)) { continue }
-            for l in leaves {
-                for c in countries {
-                    if let p = predecessorOf(idc, l.leaf, dscKey: rec.dscKey, country: c, t: UInt64(t)) {
-                        out.status = .matched
-                        return ((l.index, c, UInt64(t), p), out)
-                    }
-                }
-            }
-        }
-        out.status = out.cursor >= total ? .exhausted : .open
-        return (nil, out)
-    }
-
-    /// A committed registration whose leaf the wallet has not matched
-    /// yet. Once the local identity tree holds its index, the leaf is
-    /// recomputed for the hinted country, unknown, and every A..Z pair; the
-    /// identity record replaces the pending one. It is never dropped
-    /// unmatched: a failure is recorded for the UI and retried.
-    private func resolvePending() {
-        guard var p = store.state.pendingRegistration else { return }
-        // Not committed yet as far as the wallet knows (PrivacyWallet.sync looks it up by hash).
-        guard let index = p.leafIndex, let activatedAt = p.activatedAt else { return }
-        if index >= store.identityTree.size {
-            p.failure = nil
-            store.mutate { $0.pendingRegistration = p }
-            return
-        }
-        let leaf = store.identityTree.leaf(index)
-        if let (country, pred) = countryFor(leaf: leaf, dscKey: p.dscKey, activatedAt: activatedAt, hint: p.countryHint, generation: p.generation) {
-            // The registration's generation: the wallet acts as it from now on.
-            store.mutate {
-                $0.withSlot(p.generation) {
-                    $0.identity = IdentityRecord(leafIndex: index, dscKey: p.dscKey, country: country, activatedAt: activatedAt,
-                                                 passportNullifier: p.passportNullifier, verified: true, predecessorAt: pred)
-                }
-                $0.actAs(p.generation)
-                $0.pendingRegistration = nil
-            }
-        } else {
-            p.failure = leaf == .zero ? "the registration's leaf \(index) has been zeroed" : "leaf \(index) does not match this registration"
-            store.mutate { $0.pendingRegistration = p }
-        }
-    }
-
-    /// (country, predecessor_at) with which `leaf` is ours at `activatedAt`, or nil.
-    func countryFor(leaf: Fr, dscKey: Fr, activatedAt: UInt64, hint: String = "", generation: Int = 0) -> (Fr, UInt64)? {
-        if leaf == .zero { return nil }
-        let idc = keys.idc(generation)
-        for c in [Self.countryOrZero(hint)] + Self.allCountries {
-            if let p = predecessorOf(idc, leaf, dscKey: dscKey, country: c, t: activatedAt) { return (c, p) }
-        }
-        return nil
-    }
-
-    public func identityStatus() -> IdentityStatus {
-        Self.identityStatus(store: store, keys: keys)
-    }
-
-    static func identityStatus(store: PrivacyStore, keys: PrivacyKeys) -> IdentityStatus {
-        guard let id = store.state.identity, id.leafIndex < store.identityTree.size else { return .none }
-        // The identity the wallet acts as: its generation's idc.
-        let want = PrivacyHash.identityLeaf(idc: keys.idc(store.state.generation), dscKey: id.dscKey, country: id.country, activatedAt: id.activatedAt,
-                                            predecessorAt: id.predecessorAt)
-        return store.identityTree.leaf(id.leafIndex) == want ? .live : .zeroed
-    }
 }
