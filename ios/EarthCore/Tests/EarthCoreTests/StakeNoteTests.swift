@@ -132,8 +132,12 @@ final class StakeNoteTests: PrivacyTestCase {
         let a = try await staked(chain)
         let sims = chain.simulated
         await assertThrowsAsync({ try await a.quoteDelegate(validator: self.vA, amount: 999_999) })
-        // 1 ERTH buys 0.9 derth here: below the least derth a delegation may credit.
-        await assertThrowsAsync({ try await a.quoteDelegate(validator: self.vA, amount: 1_000_000) })
+        // v1.6.0 removed the derth-count floor: 1 ERTH buying 0.9 derth (> 0) is accepted.
+        let q = try await a.quoteDelegate(validator: vA, amount: 1_000_000)
+        XCTAssertGreaterThan(q.derth, 0)
+        // A delegation too small to buy even 1 derth at the live rate is still refused up front.
+        chain.minDelegation = 0
+        await assertThrowsAsync({ try await a.quoteDelegate(validator: self.vA, amount: 1) })
         XCTAssertEqual(sims, chain.simulated)
     }
 

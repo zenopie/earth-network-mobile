@@ -151,8 +151,12 @@ class StakeTest : WalletTest() {
         val a = staked(chain)
         val sims = chain.simulated
         assertThrows(IllegalArgumentException::class.java) { a.quoteDelegate(vA, 999_999) }
-        // 1 ERTH buys 0.9 derth here: below the least derth a delegation may credit.
-        assertThrows(IllegalArgumentException::class.java) { a.quoteDelegate(vA, 1_000_000) }
+        // v1.6.0 removed the derth-count floor: 1 ERTH buying 0.9 derth (> 0) is accepted.
+        val q = a.quoteDelegate(vA, 1_000_000)
+        assertTrue(q.derth > 0)
+        // A delegation too small to buy even 1 derth at the live rate is still refused up front.
+        chain.minDelegation = 0
+        assertThrows(IllegalArgumentException::class.java) { a.quoteDelegate(vA, 1) }
         assertEquals(sims, chain.simulated)
     }
 
