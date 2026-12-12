@@ -607,6 +607,33 @@ extension PrivacyWallet {
         }
     }
 
+    /// Casts every eligible stake vote on `proposalID` (across all validators,
+    /// vintages, and multi-note parts) in one sequential run, syncing through
+    /// each landed tx before proving the next so fee-change notes are ready.
+    public func castAllStakeVotes(
+        proposalID: UInt64,
+        options: [WeightedVoteOption],
+        onProgress: (@Sendable (Int, Int) -> Void)? = nil
+    ) async throws -> [TxResult] {
+        let items = try await stakeVoteItems(proposalID: proposalID)
+        let expanded = items.flatMap { Array(repeating: $0, count: max(1, $0.parts)) }
+        guard !expanded.isEmpty else {
+            throw PrivacyError("Nothing of this stake is left to vote on this proposal.")
+        }
+        var out: [TxResult] = []
+        for (i, item) in expanded.enumerated() {
+            onProgress?(i + 1, expanded.count)
+            if let last = out.last { try await syncThrough(last) }
+            if let r = try await castStakeVote(proposalID: proposalID, item: item, options: options) {
+                out.append(r)
+            }
+        }
+        guard !out.isEmpty else {
+            throw PrivacyError("Nothing of this stake is left to vote on this proposal.")
+        }
+        return out
+    }
+
     // MARK: - Groundworks votes
 
     /// What a stake tx votes in Groundworks with: the split the user chose

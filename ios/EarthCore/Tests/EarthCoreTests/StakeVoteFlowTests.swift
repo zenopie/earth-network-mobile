@@ -604,4 +604,28 @@ final class StakeVoteFlowTests: PrivacyTestCase {
         XCTAssertTrue(v.chain.misaligned.isEmpty, "\(v.chain.misaligned)")
     }
 
+    func testCastAllStakeVotesBundlesMultiplePartsInOneRun() async throws {
+        let chain = FakeChain()
+        let a = try wallet(chain)
+        for _ in 0 ..< 3 { try funded(chain, a, 2_000_000) }
+        try await a.sync()
+        _ = try await a.delegate(validator: validator, amount: 1_111_111); try await a.sync()
+        chain.plantStake(a.keys, derth, 666_666)
+        chain.plantStake(a.keys, derth, 111_111)
+        chain.openProposal(1)
+        try await a.sync()
+
+        let stepsLock = NSLock()
+        var steps: [(Int, Int)] = []
+        let results = try await a.castAllStakeVotes(proposalID: 1, options: yes) { s, t in
+            stepsLock.lock(); steps.append((s, t)); stepsLock.unlock()
+        }
+        XCTAssertEqual(2, results.count)
+        XCTAssertEqual(2, chain.stakeVotes.count)
+        XCTAssertEqual([1, 2], steps.map(\.0))
+        XCTAssertEqual([2, 2], steps.map(\.1))
+        let remaining = try await a.stakeVoteItems(proposalID: 1)
+        XCTAssertTrue(remaining.isEmpty)
+    }
+
 }

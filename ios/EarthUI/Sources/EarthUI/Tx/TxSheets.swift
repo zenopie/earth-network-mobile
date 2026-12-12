@@ -310,6 +310,12 @@ struct TxSubmittingOverlay: View {
                     .font(EarthType.headline)
                     .foregroundStyle(theme.colors.textPrimary)
 
+                if let progress = tx.progressText {
+                    Text(progress)
+                        .font(EarthType.bodySmall).fontWeight(.semibold)
+                        .foregroundStyle(theme.colors.accentInk)
+                }
+
                 Text("\(tx.lastAction ?? "It") is on its way to the chain. This takes a few seconds.")
                     .font(EarthType.bodySmall)
                     .foregroundStyle(theme.colors.textSecondary)

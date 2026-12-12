@@ -900,7 +900,21 @@ class PrivacyWallet(
     data class VotePreview(val notes: Int, val uerth: Long)
     fun stakeVotePreview(proposalId: Long, item: StakeVoteItem): VotePreview? = stakeVotePreviewImpl(proposalId, item)
 
+    /** Total eligible stake vote weight across all validators, vintages, and parts for [proposalId]. */
+    fun stakeVoteWeight(proposalId: Long): VotePreview = stakeVoteWeightImpl(proposalId)
+
     fun castStakeVote(proposalId: Long, item: StakeVoteItem, options: List<WeightedVoteOption>): String? = castStakeVoteImpl(proposalId, item, options)
+
+    /**
+     * Casts every eligible stake vote on [proposalId] (across all validators,
+     * vintages, and multi-note parts) in one sequential run, syncing through
+     * each landed tx before proving the next so fee-change notes are ready.
+     */
+    fun castAllStakeVotes(
+        proposalId: Long,
+        options: List<WeightedVoteOption>,
+        onProgress: ((Int, Int) -> Unit)? = null,
+    ): List<TxResult> = castAllStakeVotesImpl(proposalId, options, onProgress)
 
     /**
      * What a stake tx votes in Groundworks with: the split the user chose

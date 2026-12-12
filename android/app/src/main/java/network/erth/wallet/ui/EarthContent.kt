@@ -63,10 +63,6 @@ internal class EarthHostState {
     var liquidity by mutableStateOf<Pair<LiquidityAction, Dex.Pool>?>(null)
     /** The activity row whose detail sheet is open (by id: the live row is shown). */
     var openActivity by mutableStateOf<String?>(null)
-    /** A stake vote in the making: the votes still to confirm, one sheet each (one per validator), each sent only on its own tap. */
-    var stakeVoting by mutableStateOf<StakeVoting?>(null)
-    /** A validator with more notes than one vote holds: the user picks how, before any of the votes is sent. */
-    var partsChoice by mutableStateOf<Pair<StakeVoting, PrivacyWallet.StakeVoteItem.Validator>?>(null)
 }
 
 /**

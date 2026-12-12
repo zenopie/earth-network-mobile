@@ -201,7 +201,7 @@ private const val BADGE_SETTLE_MS = 150
  * way; a sheet that could be swiped away would imply it could be called back.
  */
 @Composable
-fun TxPendingSheet(action: String) {
+fun TxPendingSheet(action: String, progress: String? = null) {
     val dimens = EarthTheme.dimens
 
     // Not progress: nothing here knows how far along a broadcast is, and a
@@ -220,6 +220,15 @@ fun TxPendingSheet(action: String) {
             textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth(),
         )
+        if (!progress.isNullOrBlank()) {
+            Text(
+                text = progress,
+                style = EarthTypography.textSm,
+                color = EarthColors.Utility.SuccessGreen.utilitySuccess700,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().padding(top = dimens.space4),
+            )
+        }
         Text(
             text = "$action is on its way to the chain. This takes a few seconds.",
             style = EarthTypography.textSm,

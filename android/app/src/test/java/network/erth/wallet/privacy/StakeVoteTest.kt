@@ -303,4 +303,29 @@ class StakeVoteTest : WalletTest() {
         assertFalse(PrivacyWallet.alreadyVotedError(java.io.IOException("tx rejected (code 1119): something else")))
         assertTrue(PrivacyWallet.alreadyVotedError(java.io.IOException("simulate failed (400): this stake note already voted on this proposal")))
     }
+
+    @Test
+    fun castAllStakeVotesBundlesMultiplePartsInOneRun() {
+        val chain = FakeChain()
+        val a = wallet(chain)
+        repeat(4) { funded(chain, a, 2_000_000) }
+        a.sync()
+        a.delegate(vB, 1_111_111); a.sync()
+        chain.plantStake(a.keys, PrivacyWallet.derthDenom(vB), 666_666)
+        chain.plantStake(a.keys, PrivacyWallet.derthDenom(vB), 111_111)
+        val v2 = "earthvaloper1qyqszqgpqyqszqgpqyqszqgpqyqszqgpjnp7du"
+        chain.plantStake(a.keys, PrivacyWallet.derthDenom(v2), 500_000)
+        chain.openProposal(1)
+        a.sync()
+        val weight = a.stakeVoteWeight(1)
+        assertEquals(4, weight.notes)
+        assertTrue(weight.uerth > 0)
+
+        val steps = mutableListOf<Pair<Int, Int>>()
+        val results = a.castAllStakeVotes(1, yes) { s, t -> steps += s to t }
+        assertEquals(3, results.size)
+        assertEquals(listOf(1 to 3, 2 to 3, 3 to 3), steps)
+        assertEquals(3, chain.stakeVotes.size)
+        assertTrue(a.stakeVoteItems(1).isEmpty())
+    }
 }

@@ -38,29 +38,10 @@ struct ProposalDetailScreen: View {
     /// This wallet's stake-vote weight on the proposal, at the snapshot's
     /// rates. Nil until read (or when the proposal is not open).
     @State private var weight: PrivacyWallet.StakeWeight?
-    /// A stake vote waiting on the user's choice for a validator with more
-    /// notes than one vote holds (vote in parts, or merge first).
-    @State private var partsChoice: StakeVoting?
     /// Why the stake votes could not be laid out, if they could not.
     @State private var voteError: String?
     /// The summary past its first three lines.
     @State private var expanded = false
-
-    /// The stake votes still to confirm (one sheet each), and the validators
-    /// the user chose to vote in parts.
-    struct StakeVoting {
-        let vote: Gov.Vote
-        var items: [PrivacyWallet.StakeVoteItem]
-        /// Items (`key`) the user chose to vote in parts.
-        var inParts: Set<String> = []
-        /// The item (`key`) whose choice is asked, if any.
-        var asking: String?
-
-        /// One validator's vintage: what one vote proof names.
-        static func key(_ item: PrivacyWallet.StakeVoteItem) -> String { "\(item.validator)#\(item.vintage)" }
-
-        func item(_ key: String) -> PrivacyWallet.StakeVoteItem? { items.first { Self.key($0) == key } }
-    }
 
     var body: some View {
         ScrollView {
@@ -128,20 +109,6 @@ struct ProposalDetailScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         .background(theme.colors.bgPrimary)
         .scrollContentBackground(.hidden)
-        .confirmationDialog(
-            partsChoice?.asking.flatMap { k in partsChoice?.item(k) }.map { item in
-                if case let .validator(v, n, _) = item { return "\(n) stake notes at \(name(v))" }
-                return ""
-            } ?? "",
-            isPresented: Binding(get: { partsChoice != nil }, set: { if !$0 { partsChoice = nil } }),
-            titleVisibility: .visible
-        ) {
-            Button("Vote in parts") { voteInParts() }
-            Button("Merge notes") { mergeFirst() }
-            Button("Cancel", role: .cancel) { partsChoice = nil }
-        } message: {
-            Text(partsChoiceText)
-        }
         .task(id: model.dataVersion) {
             async let tally = model.client.assemblyTally(proposalID: proposal.id)
             await loadWeight()
@@ -273,111 +240,49 @@ struct ProposalDetailScreen: View {
         String(proposal.votingEndTime.prefix(10))
     }
 
-    /// The validator's name, for the sheets.
-    private func name(_ valoper: String) -> String {
-        model.moniker(of: valoper)
-    }
-
-    /// Stake votes without spending: one vote per validator,
-    /// up to two of its notes with one weight (their sum rounded down to
-    /// three significant figures). Each is its own
-    /// confirm sheet and tx, raised one after the other and sent only on its
-    /// own tap; nothing is cast in the background. A validator with more than
-    /// two notes is asked about first: vote in parts, or merge.
+    /// Bundles every eligible stake vote (across all validators, vintages, and
+    /// multi-note parts) under a single confirmation sheet and sequential run.
     private func cast(_ option: Gov.Vote) {
         voteError = nil
+        let id = proposal.id, title = proposal.title, tx = self.tx
         Task { @MainActor in
             guard let w = model.privacy else { return }
             do {
-                let items = try await w.stakeVoteItems(proposalID: proposal.id)
+                let items = try await w.stakeVoteItems(proposalID: id)
                 guard !items.isEmpty else {
                     voteError = "No stake from before voting opened is left to vote on this proposal."
                     return
                 }
-                start(StakeVoting(vote: option, items: items))
+                let totalParts = items.reduce(0) { $0 + max(1, $1.parts) }
+                let totalWeight = (try? await w.stakeVoteWeight(proposalID: id)) ?? weight
+                let weightRow = totalWeight.map {
+                    "\(Figures.balance(BigInt($0.uerth))) ERTH" + ($0.notes > 0 ? " (" + Figures.count($0.notes, "note") + ")" : "")
+                } ?? "Private stake from before voting opened"
+                var rows: [(String, String)] = [
+                    ("Proposal", "#\(id) \(title)"),
+                    ("Vote", option.label),
+                    ("Weight", weightRow),
+                ]
+                if totalParts > 1 {
+                    rows.append(("Transactions", "\(totalParts) private votes (sent automatically)"))
+                }
+                let opts = [WeightedVoteOption(option: option.proto, weight: "1")]
+                tx.requestPrivate(.private(
+                    action: "Vote \(option.label) with stake (final)",
+                    rows: rows,
+                    gas: PrivacyWallet.privateGasEstimate * UInt64(totalParts)
+                )) { w in
+                    let results = try await w.castAllStakeVotes(proposalID: id, options: opts) { step, total in
+                        guard total > 1 else { return }
+                        Task { @MainActor in tx.progressText = "Vote \(step) of \(total)" }
+                    }
+                    return results.last!
+                }
+                onVoted()
             } catch {
                 voteError = model.describe(error)
             }
         }
-    }
-
-    /// Asks about the first validator that needs a choice, else raises the first sheet.
-    private func start(_ v: StakeVoting) {
-        var v = v
-        for item in v.items where item.parts > 1 && !v.inParts.contains(StakeVoting.key(item)) {
-            v.asking = StakeVoting.key(item)
-            partsChoice = v
-            return
-        }
-        let tx = self.tx, model = self.model, id = proposal.id, title = proposal.title
-        Self.next(v, proposalID: id, title: title, tx: tx, model: model, name: name)
-        onVoted()
-    }
-
-    /// Raises the sheet for `v`'s first vote; its success raises the next.
-    @MainActor
-    private static func next(_ v: StakeVoting, proposalID: UInt64, title: String, tx: TxController, model: AppModel, name: @escaping (String) -> String) {
-        guard let item = v.items.first, let w = model.privacy else { return }
-        var rest = v
-        rest.items = Array(v.items.dropFirst())
-        let left = rest.items.count
-        let opts = [WeightedVoteOption(option: v.vote.proto, weight: "1")]
-        Task { @MainActor in
-            let preview = try? await w.stakeVotePreview(proposalID: proposalID, item: item)
-            let whereText: String
-            switch item {
-            case let .validator(valoper, _, _): whereText = "at \(name(valoper))"
-            }
-            var rows: [(String, String)] = [
-                ("Proposal", "#\(proposalID) \(title)"),
-                ("Vote", v.vote.label),
-                ("Weight", preview.map { p in
-                    "\(Figures.balance(BigInt(p.uerth))) ERTH" + (p.notes > 0 ? " (" + Figures.count(p.notes, "note") + ")" : "")
-                } ?? "Private stake from before voting opened"),
-            ]
-            if left > 0 { rows.append(("Then", "\(Figures.count(left, "more vote")) after this one, each confirmed on its own")) }
-            tx.requestPrivate(.private(action: "Vote \(v.vote.label) with stake \(whereText) (final)", rows: rows), onSuccess: {
-                if !rest.items.isEmpty { next(rest, proposalID: proposalID, title: title, tx: tx, model: model, name: name) }
-            }) { w in
-                // The last vote's fee change lands as a note: sync before the next.
-                try await w.sync()
-                guard let r = try await w.castStakeVote(proposalID: proposalID, item: item, options: opts) else {
-                    throw PrivacyError("Nothing of this stake is left to vote on this proposal.")
-                }
-                return r
-            }
-        }
-    }
-
-    /// The choice for a validator with more notes than one vote holds.
-    private var partsChoiceText: String {
-        guard let v = partsChoice, let key = v.asking, let item = v.item(key) else { return "" }
-        // In parts: a fee each, and the parts can be linked to each other. A
-        // merge helps later proposals only: this one counts the notes as they
-        // were when voting opened.
-        return "In parts: \(item.parts) votes, a fee each.\nMerge: helps later proposals, not this one."
-    }
-
-    private func voteInParts() {
-        guard var v = partsChoice, let key = v.asking else { return }
-        partsChoice = nil
-        v.items = v.items.flatMap { item -> [PrivacyWallet.StakeVoteItem] in
-            StakeVoting.key(item) == key ? Array(repeating: item, count: item.parts) : [item]
-        }
-        v.inParts.insert(key)
-        v.asking = nil
-        start(v)
-    }
-
-    private func mergeFirst() {
-        guard let key = partsChoice?.asking, let item = partsChoice?.item(key) else { return }
-        partsChoice = nil
-        // The item's vintage's notes (0: a chain before vintages, the unsuffixed denom).
-        let denom = item.denom(model.vintages)
-        tx.requestPrivate(.private(action: "Merge two stake notes", rows: [("Validator", name(item.validator))])) { w in
-            try await w.mergeStake(denom: denom)
-        }
-        onVoted()
     }
 
     /// Private: a membership proof in this ballot's scope; who voted is never

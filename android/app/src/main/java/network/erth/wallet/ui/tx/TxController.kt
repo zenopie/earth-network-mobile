@@ -49,6 +49,9 @@ class TxController : ViewModel() {
     var lastAction: String? by mutableStateOf(null)
         private set
 
+    /** Optional live step label shown under "Sending" for bundled multi-tx runs (e.g. "Vote 2 of 3"). */
+    var progressText: String? by mutableStateOf(null)
+
     /**
      * A signed tx whose messages are being built, before its sheet:
      * [TxSheets] calls [prepare] for it, and the sheet is then read back
@@ -183,6 +186,7 @@ class TxController : ViewModel() {
         pending = null
         signed = null
         lastAction = details.action
+        progressText = null
         submitting = true
         val done = onDone
 
@@ -223,6 +227,7 @@ class TxController : ViewModel() {
                     private = privateRun
                     feeUerth = e.fee
                     pending = details.copy(feeUerth = e.fee, reask = TxGate.reaskNote(e.fee, e.shown))
+                    progressText = null
                     submitting = false
                     return@launch
                 }
@@ -233,6 +238,7 @@ class TxController : ViewModel() {
                 TxOutcome.Failure(details.action, e)
             } finally {
                 gate.finish(id)
+                progressText = null
                 submitting = false
             }
             outcome = result
@@ -339,7 +345,7 @@ fun TxSheets(
     // Pending, then result — one sheet position, three states, so the result's
     // badge animates in over the spinner rather than appearing from nowhere.
     if (controller.submitting) {
-        TxPendingSheet(action = controller.lastAction.orEmpty())
+        TxPendingSheet(action = controller.lastAction.orEmpty(), progress = controller.progressText)
     }
     controller.outcome?.let { outcome ->
         TxResultSheet(outcome = outcome, onDismiss = controller::dismissResult)

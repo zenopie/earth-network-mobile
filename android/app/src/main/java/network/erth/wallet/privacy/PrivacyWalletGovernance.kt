@@ -434,6 +434,23 @@ internal fun PrivacyWallet.stakeVotePreviewImpl(proposalId: Long, item: StakeVot
     }
 }
 
+/** Total eligible stake vote weight across all validators, vintages, and parts for [proposalId]. */
+internal fun PrivacyWallet.stakeVoteWeightImpl(proposalId: Long): VotePreview {
+    val snap = snapshot(proposalId)
+    val notes = eligible(proposalId, snap, vintageContext())
+    val d = if (notes.any { it.label != null }) runCatching { debtView() }.getOrNull() else null
+    var total = 0L
+    for ((denom, ns) in notes.groupBy { it.denom }) {
+        val rate = rateFor(snap, parseDerth(denom)) ?: continue
+        for (part in ns.sortedWith(VOTE_ORDER).chunked(PrivateMsgs.MAX_VOTE_NOTES)) {
+            val v = Amounts.satSum(part) { voteValue(it, d) }
+            if (v <= 0) continue
+            total = Amounts.satAdd(total, derthValue(voteWeight(v), rate))
+        }
+    }
+    return VotePreview(notes.size, total)
+}
+
 /**
  * ERTH per derth of [validator] for a vote preview: the snapshot's, which
  * a snapshot with a seq does not carry, else the live book's (backing /
@@ -449,12 +466,43 @@ internal fun PrivacyWallet.rateFor(snap: PrivacyChainReads.Snapshot, validator: 
  * to two notes). Null when there is nothing left of it to cast (its notes
  * already voted on this proposal, or were spent before its snapshot).
  */
-internal fun PrivacyWallet.castStakeVoteImpl(proposalId: Long, item: StakeVoteItem, options: List<WeightedVoteOption>): String? = when (item) {
+internal fun PrivacyWallet.castStakeVoteImpl(proposalId: Long, item: StakeVoteItem, options: List<WeightedVoteOption>): String? =
+    castStakeVoteResult(proposalId, item, options)?.hash
+
+private fun PrivacyWallet.castStakeVoteResult(proposalId: Long, item: StakeVoteItem, options: List<WeightedVoteOption>): TxResult? = when (item) {
     is StakeVoteItem.Validator -> try {
-        stakeVote(proposalId, item.denom, options).hash
+        stakeVote(proposalId, item.denom, options)
     } catch (e: AlreadyVoted) {
         if (eligible(proposalId, snapshot(proposalId), vintageContext()).none { it.denom == item.denom }) null else throw e
     } catch (e: SpentBeforeSnapshot) { null }
+}
+
+/**
+ * Casts every eligible stake vote on [proposalId] (across all validators,
+ * vintages, and multi-note parts) in one sequential run, syncing through
+ * each landed tx before proving the next so fee-change notes are ready.
+ */
+internal fun PrivacyWallet.castAllStakeVotesImpl(
+    proposalId: Long,
+    options: List<WeightedVoteOption>,
+    onProgress: ((Int, Int) -> Unit)? = null,
+): List<TxResult> {
+    val items = stakeVoteItems(proposalId)
+    val expanded = items.flatMap { item ->
+        val count = when (item) {
+            is StakeVoteItem.Validator -> item.parts.coerceAtLeast(1)
+        }
+        List(count) { item }
+    }
+    if (expanded.isEmpty()) throw IllegalStateException("Nothing of this stake is left to vote on this proposal.")
+    val out = mutableListOf<TxResult>()
+    for ((i, item) in expanded.withIndex()) {
+        onProgress?.invoke(i + 1, expanded.size)
+        out.lastOrNull()?.let { syncThrough(it) }
+        castStakeVoteResult(proposalId, item, options)?.let { out += it }
+    }
+    if (out.isEmpty()) throw IllegalStateException("Nothing of this stake is left to vote on this proposal.")
+    return out
 }
 
 /**

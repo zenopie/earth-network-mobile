@@ -138,6 +138,8 @@ public final class TxController {
     /// waiting sheet still has to name what is being waited for. Android keeps
     /// it for the same reason.
     public private(set) var lastAction: String?
+    /// Optional live step label shown under "Sending" for bundled multi-tx runs (e.g. "Vote 2 of 3").
+    public var progressText: String?
 
     /// Which request's sheet is up, which is being sent, and which were sent:
     /// a sheet for a request being sent or already sent never comes back.
@@ -311,8 +313,9 @@ public final class TxController {
         pending = nil
         endGasWait()
         lastAction = details.action
+        progressText = nil
         submitting = true
-        defer { submitting = false }
+        defer { submitting = false; progressText = nil }
 
         // Whether the tx may have landed: then the form is cleared, after the
         // outcome is on screen.
@@ -388,6 +391,7 @@ public final class TxController {
         // caller's `onSuccess` is for its own screen (clearing a form) only.
         gate.finish(details.id)
         submitting = false
+        progressText = nil
         if settled { await onSuccess?() }
         if sent { await model.afterTx(hash: landed.hash, height: landed.height) }
     }
