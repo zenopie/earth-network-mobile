@@ -44,9 +44,13 @@ struct EarthWalletApp: App {
     var body: some Scene {
         WindowGroup {
             RootView()
-                // Referral links: only the verified universal link
-                // https://erth.network/ref/<handle> (associated domains); no custom scheme.
-                .onOpenURL { ReferralStore.capture($0) }
+                // Referral links (https://erth.network/ref/<handle>) and companion-app
+                // wallet bridge requests (earthwallet://v1/...).
+                .onOpenURL { url in
+                    if !WalletLinkBridge.shared.capture(url) {
+                        ReferralStore.capture(url)
+                    }
+                }
                 .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { ReferralStore.capture($0.webpageURL) }
                 // Cover the whole app in the multitasking snapshot rather than
                 // the phrase and PIN screens individually. iOS takes that

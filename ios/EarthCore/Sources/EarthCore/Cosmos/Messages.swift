@@ -171,4 +171,26 @@ public enum Msg {
             return w.data
         }
     }
+
+    // --- cosmwasm/wasm ---
+
+    /// Executes a CosmWasm contract with optional attached native coins.
+    /// Field numbers mirror wasmd `cosmwasm.wasm.v1.MsgExecuteContract` (tag 4 is reserved/unused).
+    public struct ExecuteContract: ProtoMessage {
+        public static let typeURL = "/cosmwasm.wasm.v1.MsgExecuteContract"
+        public let sender: String, contract: String, msg: Data, funds: [Coin]
+
+        public init(sender: String, contract: String, msg: Data, funds: [Coin] = []) {
+            self.sender = sender; self.contract = contract; self.msg = msg; self.funds = funds
+        }
+
+        public func encoded() -> Data {
+            var w = ProtoWriter()
+            w.string(1, sender)
+            w.string(2, contract)
+            w.bytes(3, msg)
+            w.repeatedMessage(5, funds)
+            return w.data
+        }
+    }
 }

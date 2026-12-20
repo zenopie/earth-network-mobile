@@ -97,6 +97,7 @@ public enum Tab: String, CaseIterable, Hashable {
 struct TabsView: View {
     @Environment(\.earth) private var theme
     @Environment(AppModel.self) private var model
+    @Environment(TxController.self) private var tx
     @State private var settingsOpen = false
     @State private var handleOpen = false
     @State private var update = AppUpdateModel()
@@ -173,6 +174,38 @@ struct TabsView: View {
         }
         .sheet(isPresented: $settingsOpen) { SettingsSheet().earthThemed() }
         .sheet(isPresented: $handleOpen) { HandleScreen().earthThemed() }
+        .sheet(item: Binding(
+            get: { WalletLinkBridge.shared.pending },
+            set: { WalletLinkBridge.shared.pending = $0 }
+        )) { req in
+            WalletLinkSheet(request: req) {
+                WalletLinkBridge.shared.pending = nil
+            }
+            .earthThemed()
+        }
+        .onChange(of: tx.outcome?.id) { _, _ in
+            guard let active = WalletLinkBridge.shared.activeTxCallback,
+                  let outcome = tx.outcome else { return }
+            switch outcome {
+            case let .succeeded(action, hash) where action == active.actionTitle:
+                WalletLinkBridge.shared.activeTxCallback = nil
+                var query: [String: String] = ["status": "ok", "action": "enter_lottery", "txhash": hash]
+                if case let .enterLottery(entry) = active.request.action {
+                    query["round_id"] = String(entry.roundID)
+                    query["ticket_index"] = String(entry.ticketIndex)
+                }
+                WalletLinkBridge.shared.respond(to: active.request, query: query)
+            case let .failed(action, reason) where action == active.actionTitle:
+                WalletLinkBridge.shared.activeTxCallback = nil
+                WalletLinkBridge.shared.respond(to: active.request, query: [
+                    "status": "error",
+                    "action": "enter_lottery",
+                    "error": reason,
+                ])
+            default:
+                break
+            }
+        }
     }
 
     var body: some View {
