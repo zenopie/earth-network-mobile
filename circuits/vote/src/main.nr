@@ -47,12 +47,13 @@
 //!
 //! Public input order:
 //!   note_root, nf_root, debt_root, asset, weight, proposal_id,
-//!   vnf[0..MAX_NOTES], sighash
+//!   vnf[0..MAX_NOTES], rk_x, rk_y, sighash
 
 use privacy_core::{
     assert_not_in_indexed, bind, debt_retained, DEPTH, merkle_root, owner_pk, stake_cm, stake_label,
     stake_nf, stake_pc, vote_nf, vote_pad_nf,
 };
+use privacy_core::value::randomize_ak;
 
 /// The most notes one vote proof carries. With one stake note per validator
 /// (ORCHARD_DESIGN.md section 20) a vote uses one; the second covers a note
@@ -62,6 +63,9 @@ use privacy_core::{
 global MAX_NOTES: u32 = 2;
 
 fn main(
+    ak_x: Field,
+    ak_y: Field,
+    alpha: Field,
     nk: Field,
     amount: [u64; MAX_NOTES],
     rho: [Field; MAX_NOTES],
@@ -89,9 +93,13 @@ fn main(
     weight: pub u64,
     proposal_id: pub u64,
     vnf: pub [Field; MAX_NOTES],
+    rk_x: pub Field,
+    rk_y: pub Field,
     sighash: pub Field,
 ) {
-    let opk = owner_pk(nk);
+    let rk = randomize_ak(ak_x, ak_y, alpha);
+    assert((rk.x == rk_x) & (rk.y == rk_y), "bad randomized spend key");
+    let opk = owner_pk(ak_x, ak_y, nk);
     let mut total: u128 = 0;
     for i in 0..MAX_NOTES {
         if amount[i] != 0 {
@@ -143,8 +151,20 @@ fn main(
 // ---------------------------------------------------------------- tests
 
 use privacy_core::{debt_leaf, h2, nf_leaf, zero_hashes};
+use privacy_core::value::G_SPEND;
+use std::embedded_curve_ops::{EmbeddedCurvePoint, EmbeddedCurveScalar, multi_scalar_mul};
 
+global ASK: Field = 0x61736b;
+global ALPHA: Field = 0x616c706861;
 global NK: Field = 0x5eed;
+
+fn test_ak() -> EmbeddedCurvePoint {
+    multi_scalar_mul([G_SPEND], [EmbeddedCurveScalar::from_field(ASK)])
+}
+
+fn test_rk() -> EmbeddedCurvePoint {
+    test_ak() + multi_scalar_mul([G_SPEND], [EmbeddedCurveScalar::from_field(ALPHA)])
+}
 global ASSET: Field = 0xde27;
 global SIGHASH: Field = 0x5164;
 global PROPOSAL: u64 = 7;
@@ -260,7 +280,12 @@ fn prove(v: V) {
         d_low_path[i] = s.debt.low_path;
         vnf[i] = s.vnf;
     }
+    let ak = test_ak();
+    let rk = test_rk();
     main(
+        ak.x,
+        ak.y,
+        ALPHA,
         v.nk,
         amount,
         rho,
@@ -288,6 +313,8 @@ fn prove(v: V) {
         v.weight,
         v.proposal_id,
         vnf,
+        rk.x,
+        rk.y,
         SIGHASH,
     );
 }
@@ -322,11 +349,12 @@ fn tree4(leaves: [Field; 4]) -> (Field, [[Field; DEPTH]; 4]) {
 /// H(TAG_STAKE, ASSET, amount, spc, label) for any u64 amount (stake_cm
 /// without its bound).
 fn note_cm(nk: Field, amount: u64, rho: Field, rcm: Field, label: Field) -> Field {
+    let ak = test_ak();
     privacy_core::h5(
         privacy_core::TAG_STAKE,
         ASSET,
         amount as Field,
-        stake_pc(owner_pk(nk), rho, rcm),
+        stake_pc(owner_pk(ak.x, ak.y, nk), rho, rcm),
         label,
     )
 }

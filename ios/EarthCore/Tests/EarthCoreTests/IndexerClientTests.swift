@@ -30,7 +30,7 @@ final class IndexerClientTests: PrivacyTestCase {
         XCTAssertEqual(["/privacy/status", "/privacy/earth-1/0123456789abcdef/notes?from_pos=0"], StatusProtocol.paths)
         for b in ["@evil.example/privacy/earth-1/0123456789abcdef", "//evil.example/privacy/earth-1/0123456789abcdef",
                   "https://evil.example/privacy/earth-1/0123456789abcdef", "/privacy/earth-1/0123456789abcdef/../../x",
-                  "/privacy/earth-1/0123456789abcdef?x=", "/privacy/earth-2/0123456789abcdef", "/privacy/earth-1/0123456789ABCDEF",
+                  "/privacy/earth-1/0123456789abcdef?x=", "/privacy/other-chain/0123456789abcdef", "/privacy/earth-1/0123456789ABCDEF",
                   "privacy/earth-1/0123456789abcdef", "/privacy/earth-1/0123456789abcdef/ x"] {
             StatusProtocol.base = b
             StatusProtocol.paths = []
@@ -93,23 +93,33 @@ final class IndexerClientTests: PrivacyTestCase {
     }
 
     func testNotesRowsParseByNameWithOpenRows() throws {
-        let page = try notes(#"{"format":2,"fields":["rcm","rho","owner_pk","amount","ciphertext","cm","height","position"],"notes":[[null,null,null,null,"AAAA",""# + hex1 + #"",5,0],[null,null,null,"7uerth","AAAA",""# + hex1 + #"",5,1],[""# + hex1 + #"",""# + hex0 + #"",""# + hex1 + #"","5000000uerth",null,""# + hex1 + #"",6,2]],"next_pos":3,"complete":false,"synced_height":6}"#)
+        let cvHex = String(repeating: "11", count: 64)
+        let outCtB64 = Data(repeating: 0x22, count: NoteCipher.outCiphertextBytes).base64EncodedString()
+        let fields3 = #"["position","height","cm","ciphertext","amount","owner_pk","rho","rcm","cv","out_ciphertext"]"#
+        let page = try notes(#"{"format":3,"fields":["out_ciphertext","cv","rcm","rho","owner_pk","amount","ciphertext","cm","height","position"],"notes":[["\#(outCtB64)","\#(cvHex)",null,null,null,null,"AAAA",""# + hex1 + #"",5,0],[null,null,null,null,null,"7uerth","AAAA",""# + hex1 + #"",5,1],[null,null,""# + hex1 + #"",""# + hex0 + #"",""# + hex1 + #"","5000000uerth",null,""# + hex1 + #"",6,2]],"next_pos":3,"complete":false,"synced_height":6}"#)
         XCTAssertEqual([0, 1, 2], page.rows.map(\.position))
         XCTAssertNil(page.rows[0].amount); XCTAssertNil(page.rows[0].ownerPK)
+        XCTAssertEqual(64, page.rows[0].cv?.count); XCTAssertEqual(80, page.rows[0].outCiphertext?.count)
         XCTAssertEqual("7uerth", page.rows[1].amount); XCTAssertNil(page.rows[1].rho)
         let open = page.rows[2]
         XCTAssertEqual(0, open.ciphertext.count)
         XCTAssertEqual(Fr(UInt64(1)), open.ownerPK); XCTAssertEqual(Fr.zero, open.rho); XCTAssertEqual(Fr(UInt64(1)), open.rcm)
-        // An old backend (format 1, five columns) is refused, not misread.
+        // Earlier note stream formats are refused, not misread.
         XCTAssertThrowsError(try notes(#"{"notes":[[0,1,""# + hex1 + #"","AAAA",null]],"next_pos":1,"complete":false,"synced_height":1}"#))
+        XCTAssertThrowsError(try notes(#"{"format":2,"fields":["position","height","cm","ciphertext","amount","owner_pk","rho","rcm"],"notes":[],"next_pos":0,"complete":false,"synced_height":1}"#))
+        // Malformed cv or out_ciphertext on any row is ignored cleanly rather than halting sync.
+        let malformedOut = try notes(#"{"format":3,"fields":"# + fields3 + #","notes":[[0,1,""# + hex1 + #"","AAAA",null,null,null,null,"not-hex","!!!not-b64!!!"],[1,1,""# + hex1 + #"","AAAA",null,null,null,null,"abcd","AAAA"]],"next_pos":2,"complete":false,"synced_height":1}"#)
+        XCTAssertEqual(2, malformedOut.rows.count)
+        XCTAssertNil(malformedOut.rows[0].cv); XCTAssertNil(malformedOut.rows[0].outCiphertext)
+        XCTAssertNil(malformedOut.rows[1].cv); XCTAssertNil(malformedOut.rows[1].outCiphertext)
         // Part of an opening, an opening beside a ciphertext, an open row with no amount: refused.
         for row in [
-            #"[0,1,""# + hex1 + #"",null,"5uerth",""# + hex1 + #"",null,""# + hex1 + #""]"#,
-            #"[0,1,""# + hex1 + #"","AAAA","5uerth",""# + hex1 + #"",""# + hex1 + #"",""# + hex1 + #""]"#,
-            #"[0,1,""# + hex1 + #"",null,null,""# + hex1 + #"",""# + hex1 + #"",""# + hex1 + #""]"#,
-            #"[0,1,""# + hex1 + #"",null,"5uerth",null,null,null]"#,
+            #"[0,1,""# + hex1 + #"",null,"5uerth",""# + hex1 + #"",null,""# + hex1 + #"",null,null]"#,
+            #"[0,1,""# + hex1 + #"","AAAA","5uerth",""# + hex1 + #"",""# + hex1 + #"",""# + hex1 + #"",null,null]"#,
+            #"[0,1,""# + hex1 + #"",null,null,""# + hex1 + #"",""# + hex1 + #"",""# + hex1 + #"",null,null]"#,
+            #"[0,1,""# + hex1 + #"",null,"5uerth",null,null,null,null,null]"#,
         ] {
-            XCTAssertThrowsError(try notes(#"{"format":2,"fields":"# + fields + #","notes":["# + row + #"],"next_pos":1,"complete":false,"synced_height":1}"#), row)
+            XCTAssertThrowsError(try notes(#"{"format":3,"fields":"# + fields3 + #","notes":["# + row + #"],"next_pos":1,"complete":false,"synced_height":1}"#), row)
         }
     }
 

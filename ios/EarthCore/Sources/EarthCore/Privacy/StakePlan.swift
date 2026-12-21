@@ -60,7 +60,9 @@ public struct StakePlan: Sendable {
         public let nullifier: Fr
     }
 
-    private let nk: Fr
+    private let keys: PrivacyKeys
+    public let alpha: Fr
+    public let rk: Grumpkin.Point
     public let denom: String
     public let spends: [OwnedStakeNote]
     private let paths: [[Fr]]
@@ -77,8 +79,8 @@ public struct StakePlan: Sendable {
     private let noneIn: [(Fr, Fr)]
     private let noneOut: (Fr, Fr)
 
-    public init(nk: Fr, denom: String, spends: [OwnedStakeNote], paths: [[Fr]], out: Out, vIn: UInt64, vOut: UInt64, clear: Clear,
-                credit: Credit?, vote: Bool = false, creditVote: Bool = false, anchor: Fr) throws {
+    public init(keys: PrivacyKeys, denom: String, spends: [OwnedStakeNote], paths: [[Fr]], out: Out, vIn: UInt64, vOut: UInt64, clear: Clear,
+                credit: Credit?, vote: Bool = false, creditVote: Bool = false, anchor: Fr, alpha: Fr? = nil) throws {
         try require(spends.count <= 2 && paths.count == spends.count, "a stake proof spends at most two notes")
         try require(spends.allSatisfy { $0.denom == denom && $0.amount > 0 }, "a stake proof spends notes of its own denom")
         try require(spends.filter { $0.label != nil }.count <= 1, "a stake proof spends at most one labelled note")
@@ -97,7 +99,12 @@ public struct StakePlan: Sendable {
             let (sum, o) = (c.spend?.amount ?? 0).addingReportingOverflow(c.vIn)
             try require(!o && c.out.amount == sum, "the credit lane's note is its input and the credit")
         }
-        self.nk = nk; self.denom = denom; self.spends = spends; self.paths = paths; self.out = out; self.vIn = vIn; self.vOut = vOut
+        self.keys = keys
+        let a = alpha ?? BundlePlan.randomAlpha(ask: keys.ask)
+        let computedRK = Grumpkin.randomizeAK(keys.ak, alpha: a)
+        try require(!computedRK.isInfinity, "degenerate randomized spend key")
+        self.alpha = a; self.rk = computedRK
+        self.denom = denom; self.spends = spends; self.paths = paths; self.out = out; self.vIn = vIn; self.vOut = vOut
         self.clear = clear; self.credit = credit; self.vote = vote; self.creditVote = creditVote; self.anchor = anchor
         asset = PrivacyHash.assetID(denom)
         noneIn = (0 ..< 2).map { _ in (NotePlaintext.randomField(), NotePlaintext.randomField()) }
@@ -128,19 +135,24 @@ public struct StakePlan: Sendable {
             crIn = StakeIn.none(rho: noneIn[1].0, rcm: noneIn[1].1)
         }
         return try StakeWitness(
-            nk: nk, ins: ins,
+            ak: keys.ak, alpha: alpha, nk: keys.nk, ins: ins,
             outAmount: out.amount, outRho: out.rho, outRcm: out.rcm, padOut: true,
             clear: clear.clears, debt: clear.witness ?? .none,
             crIn: crIn, crOutRho: credit?.out.rho ?? noneOut.0, crOutRcm: credit?.out.rcm ?? noneOut.1,
             vote: vote, crVote: creditVote, anchor: anchor, asset: asset, vIn: vIn, vOut: vOut,
             clearBefore: clear.clearBefore, debtRoot: clear.debtRoot,
             crAsset: credit.map { PrivacyHash.assetID($0.denom) } ?? .zero, crVIn: credit?.vIn ?? 0, crMoveTime: credit?.moveTime ?? 0,
-            sighash: sighash
+            sighash: sighash, rk: rk
         )
     }
 
-    /// The msg's StakeProof, with `proof` (a placeholder before proving).
-    public func proto(proof: Data) throws -> StakeProof {
+    /// Signs the stake proof's spend-authorization signature under `rk` over `sighash`.
+    public func signSpendAuth(sighash: Fr) -> Data {
+        Grumpkin.signSpendAuth(rsk: Grumpkin.randomizeASK(keys.ask, alpha: alpha), sighash: sighash, rnd: NotePlaintext.randomBytes(32))
+    }
+
+    /// The msg's StakeProof, with `proof` (a placeholder before proving) and `spendAuthSig` (zeros before signing).
+    public func proto(proof: Data, spendAuthSig: Data? = nil) throws -> StakeProof {
         let w = try witness(sighash: .zero) // every public value but the sighash
         try require(!w.commitment.isZero, "lane A creates a note (the merged note, the change or a zero note)")
         // The credit's label (in its ciphertext) names the nullifier the proof publishes.
@@ -152,7 +164,8 @@ public struct StakePlan: Sendable {
                           clearBefore: clear.clearBefore, debtRoot: clear.debtRoot.bytes,
                           groundworksTags: w.gw.map(\.bytes), creditGroundworksTag: w.crGW.bytes,
                           voteTag: w.gwOut.bytes, voteWeight: w.wOut, creditVoteTag: w.crGWOut.bytes, creditVoteWeight: w.crWOut,
-                          pendingKey: w.pKey.bytes, pendingTime: w.pTime, pendingExposed: w.pEx)
+                          pendingKey: w.pKey.bytes, pendingTime: w.pTime, pendingExposed: w.pEx,
+                          rk: rk.bytes, spendAuthSig: spendAuthSig ?? Data(count: Grumpkin.spendAuthSigBytes))
     }
 
     /// A created stake note of `amount` `denom` back to `keys` with `label`, and its stake ciphertext.

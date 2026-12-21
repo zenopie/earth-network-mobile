@@ -84,9 +84,11 @@ pub fn idc(id_secret: Field) -> Field {
     h2(TAG_ID, id_secret)
 }
 
-/// owner_pk = H(TAG_OWNER, nk)
-pub fn owner_pk(nk: Field) -> Field {
-    h2(TAG_OWNER, nk)
+/// owner_pk = H(TAG_OWNER, ak_x, ak_y, nk)
+/// Binds both the spend-authorizing public key ak = ask * G_SPEND and the
+/// nullifier-deriving key nk into every note commitment.
+pub fn owner_pk(ak_x: Field, ak_y: Field, nk: Field) -> Field {
+    h4(TAG_OWNER, ak_x, ak_y, nk)
 }
 
 /// leaf = H(TAG_LEAF, idc, dsc_key, country, activated_at, predecessor_at)
@@ -330,6 +332,7 @@ fn test_tags_distinct() {
         TAG_ASSET,
         value::TAG_GEN,
         value::TAG_CV_R,
+        value::TAG_SPEND_G,
         TAG_STAKE,
         TAG_SPC,
         TAG_SNF,
@@ -341,8 +344,8 @@ fn test_tags_distinct() {
         TAG_VPAD,
         TAG_SUCC,
     ];
-    for i in 0..22 {
-        for j in 0..22 {
+    for i in 0..23 {
+        for j in 0..23 {
             if i != j {
                 assert(t[i] != t[j]);
             }

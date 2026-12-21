@@ -109,13 +109,14 @@ public final class PrivacyCircuitProver: @unchecked Sendable {
             case .move: 5
             // root, scopes[7], nullifiers[7], signal, max_activation.
             case .claim: 17
-            case .action: 6
+            // anchor, nf, cm_out, cv_x, cv_y, rk_x, rk_y, sighash.
+            case .action: 8
             // anchor, asset, nf_0, nf_1, cm_out, v_in, v_out, clear_before, debt_root,
             // cr_asset, cr_nf, cr_cm, cr_v_in, cr_move_time, gw_0, gw_1, cr_gw,
-            // gw_out, w_out, cr_gw_out, cr_w_out, p_key, p_time, p_ex, sighash.
-            case .stake: 25
-            // note_root, nf_root, debt_root, asset, weight, proposal_id, vnf[0..1], sighash.
-            case .vote: 9
+            // gw_out, w_out, cr_gw_out, cr_w_out, p_key, p_time, p_ex, rk_x, rk_y, sighash.
+            case .stake: 27
+            // note_root, nf_root, debt_root, asset, weight, proposal_id, vnf[0..1], rk_x, rk_y, sighash.
+            case .vote: 11
             }
         }
     }

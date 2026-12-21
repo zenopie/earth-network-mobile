@@ -11,8 +11,10 @@ import network.erth.wallet.privacy.prove.StakeIn
 import network.erth.wallet.privacy.prove.StakeWitness
 import network.erth.wallet.privacy.zk.DebtTree
 import network.erth.wallet.privacy.zk.Fr
+import network.erth.wallet.privacy.zk.Grumpkin
 import network.erth.wallet.privacy.zk.Merkle
 import network.erth.wallet.privacy.zk.Privacy
+import java.security.SecureRandom
 
 /**
  * One stake proof laid out (circuits/stake v2, ORCHARD_DESIGN 4.1): lane A
@@ -29,7 +31,7 @@ import network.erth.wallet.privacy.zk.Privacy
  * that labelled the note.
  */
 class StakePlan(
-    private val nk: Fr,
+    private val keys: PrivacyKeys,
     val denom: String,
     val spends: List<OwnedStakeNote>,
     private val paths: List<List<Fr>>,
@@ -42,7 +44,12 @@ class StakePlan(
     val vote: Boolean = false,
     val creditVote: Boolean = false,
     val anchor: Fr,
+    alpha: Fr? = null,
 ) {
+    val alpha: Fr = alpha ?: BundlePlan.randomAlpha(keys.ask)
+    val rk: Grumpkin.Point = Grumpkin.randomizeAK(keys.ak, this.alpha).also {
+        require(!it.isInfinity) { "degenerate randomized spend key" }
+    }
     /** A created stake note: its amount, secrets, label and ciphertext (to ourselves). */
     class Out(val amount: Long, val rho: Fr, val rcm: Fr, val label: StakeLabel?, val ciphertext: ByteArray)
 
@@ -122,19 +129,25 @@ class StakePlan(
             else -> StakeIn.padding(c.padRho, c.padRcm)
         }
         return StakeWitness(
-            nk = nk, ins = ins,
+            ak = keys.ak, alpha = alpha, nk = keys.nk, ins = ins,
             outAmount = out.amount, outRho = out.rho, outRcm = out.rcm, padOut = true,
             clear = clear.clears, debt = clear.witness ?: DebtTree.Witness.NONE,
             crIn = crIn, crOutRho = c?.out?.rho ?: noneOut.first, crOutRcm = c?.out?.rcm ?: noneOut.second,
             vote = vote, crVote = creditVote, anchor = anchor, asset = asset, vIn = vIn, vOut = vOut,
             clearBefore = clear.clearBefore, debtRoot = clear.debtRoot,
             crAsset = c?.let { Privacy.assetId(it.denom) } ?: Fr.ZERO, crVIn = c?.vIn ?: 0L, crMoveTime = c?.moveTime ?: 0L,
-            sighash = sighash,
+            sighash = sighash, rk = rk,
         )
     }
 
-    /** The msg's StakeProof, with [proof] (a placeholder before proving). */
-    fun proto(proof: ByteArray): StakeProof {
+    /** Signs the stake proof's spend-authorization signature under [rk] over [sighash]. */
+    fun signSpendAuth(sighash: Fr): ByteArray {
+        val rnd = ByteArray(32).also { rng.nextBytes(it) }
+        return Grumpkin.signSpendAuth(Grumpkin.randomizeASK(keys.ask, alpha), sighash, rnd)
+    }
+
+    /** The msg's StakeProof, with [proof] (a placeholder before proving) and [spendAuthSig] (zeros before signing). */
+    fun proto(proof: ByteArray, spendAuthSig: ByteArray? = null): StakeProof {
         val w = witness(Fr.ZERO) // every public value but the sighash
         fun b(f: Fr) = ByteString.copyFrom(f.toBytes())
         check(!w.commitment.isZero) { "lane A creates a note (the merged note, the change or a zero note)" }
@@ -160,10 +173,13 @@ class StakePlan(
             .setPendingKey(b(w.pKey))
             .setPendingTime(w.pTime)
             .setPendingExposed(w.pEx)
+            .setRk(ByteString.copyFrom(rk.toBytes()))
+            .setSpendAuthSig(ByteString.copyFrom(spendAuthSig ?: ByteArray(Grumpkin.SPEND_AUTH_SIG_BYTES)))
             .build()
     }
 
     companion object {
+        private val rng = SecureRandom()
         /** A created stake note of [amount] [denom] back to [keys] with [label], and its stake ciphertext. */
         fun out(keys: PrivacyKeys, denom: String, amount: Long, label: StakeLabel? = null): Out {
             val rho = NotePlaintext.randomField()

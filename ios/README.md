@@ -99,12 +99,10 @@ The ProverGate test proves every dumped witness through Swoirenberg, checks
 each VK against the chain's genesis VK, and writes one proof per circuit for
 `chainverify` (which needs a chain checkout for its `replace`).
 
-Stake vintages (chain v1.3.0: `derth/<valoper>/<YYYYMM>`, the base month
-unsuffixed, `MsgCheckIn`, retired-vintage withdrawals, `vintage` on every
-stake msg; since the chain's fix pass 1 the month-boundary grace,
-`credit_vintage`, and the LCD's `VintageInfo` / `VintageBooks` JSON) are
-pinned by their own vectors, iOS only, from the chain's code (last generated
-at chain `418208b`):
+Stake vintages (`derth/<valoper>/<YYYYMM>`, the base month unsuffixed,
+`MsgCheckIn`, retired-vintage withdrawals, `vintage` and `credit_vintage` on
+stake msgs, month-boundary grace, and the LCD's `VintageInfo` / `VintageBooks`
+JSON) are pinned by their own vectors from the chain's code:
 
     EarthCore/Scripts/vintagevectors/gen.sh <chain checkout> [ref]
     # writes Tests/EarthCoreTests/Resources/vintages/vectors.json (VintageTests)

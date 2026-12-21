@@ -275,7 +275,7 @@ internal fun PrivacyWallet.laneA(
     val vote = votes(gw, denom, out.amount)
     val creditVote = credit?.let { votes(gw, it.denom, it.out.amount) } ?: false
     return StakePlan(
-        keys.nk, denom, spends, spends.map { store.stakeTree.path(it.position) }, out, vIn, vOut, clear, credit,
+        keys, denom, spends, spends.map { store.stakeTree.path(it.position) }, out, vIn, vOut, clear, credit,
         vote = vote, creditVote = creditVote, anchor = stakeAnchor(),
     )
 }

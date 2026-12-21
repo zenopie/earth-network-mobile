@@ -14,6 +14,7 @@ import network.erth.wallet.privacy.prove.ClaimWitness
 import network.erth.wallet.privacy.prove.StakeWitness
 import network.erth.wallet.privacy.prove.VoteWitness
 import network.erth.wallet.privacy.zk.Fr
+import network.erth.wallet.privacy.zk.Grumpkin
 import java.math.BigDecimal
 import java.math.RoundingMode
 
@@ -144,19 +145,27 @@ class ClaimWitnessSpec(private val make: (signal: Fr) -> ClaimWitness) {
 
 /**
  * A vote proof's statement, waiting for the sighash; [vnfs] (both slots: the
- * notes' and the padding's, in the layout's order) are known before: the
- * sighash binds them.
+ * notes' and the padding's, in the layout's order) and [rk] are known before:
+ * the sighash binds them.
  */
-class VoteWitnessSpec(val vnfs: List<Fr>, private val make: (sighash: Fr) -> VoteWitness) {
+class VoteWitnessSpec(
+    val vnfs: List<Fr>,
+    val rk: Grumpkin.Point,
+    private val sign: (sighash: Fr) -> ByteArray,
+    private val make: (sighash: Fr) -> VoteWitness,
+) {
     init {
         require(vnfs.size == PrivateMsgs.MAX_VOTE_NOTES) { "a vote has ${PrivateMsgs.MAX_VOTE_NOTES} vote nullifier slots" }
-    }
-
-    init {
         require(vnfs.none { it.isZero }) { "every vote slot carries a vote nullifier (padding included)" }
+        require(rk.isOnCurve() && !rk.isInfinity) { "vote rk must be a valid Grumpkin point" }
     }
 
-    fun witness(sighash: Fr): VoteWitness = make(sighash).also { check(it.vnfs == vnfs) { "the vote witness is for other vote nullifiers" } }
+    fun witness(sighash: Fr): VoteWitness = make(sighash).also {
+        check(it.vnfs == vnfs) { "the vote witness is for other vote nullifiers" }
+        check(it.rk == rk) { "the vote witness is for another rk" }
+    }
+
+    fun signSpendAuth(sighash: Fr): ByteArray = sign(sighash)
 }
 
 /**
@@ -249,8 +258,13 @@ class PrivateTxEngine(
         val tx = PrivateMsgs.TxFields(memo = memo, timeoutHeight = timeout, gasLimit = q.gasLimit)
         val sighash = PrivateMsgs.sighash(draft(a), chainId, tx)
         val bundles = a.bundles.map { it.prove(sighash) { w -> proofSized(prover.proveAction(w)) } }
-        bundles.forEachIndexed { i, b -> check(PrivateMsgs.checkBalance(b, sighash)) { "bundle $i does not balance" } }
-        val stake = a.stake?.let { s -> s.proto(proofSized(prover.proveStake(s.witness(sighash).also { it.check() }))) }
+        bundles.forEachIndexed { i, b ->
+            check(PrivateMsgs.checkBalance(b, sighash)) { "bundle $i does not balance" }
+            check(PrivateMsgs.checkSpendAuths(b, sighash)) { "bundle $i spend-auth signature failed" }
+        }
+        val stake = a.stake?.let { s ->
+            s.proto(proofSized(prover.proveStake(s.witness(sighash).also { it.check() })), s.signSpendAuth(sighash))
+        }
         val membership = a.membership?.let { spec ->
             val w = spec.witness(sighash)
             Membership.newBuilder()
@@ -261,7 +275,10 @@ class PrivateTxEngine(
         }
         val built = a.build(bundles, stake, membership)
         val msg = a.vote?.let { v ->
-            PrivateMsgs.withVote(built, v.vnfs, proofSized(prover.proveVote(v.witness(sighash).also { it.check() })))
+            PrivateMsgs.withVote(
+                built, v.vnfs, proofSized(prover.proveVote(v.witness(sighash).also { it.check() })),
+                v.rk.toBytes(), v.signSpendAuth(sighash),
+            )
         } ?: a.move?.let { mv ->
             val w = mv.witness(sighash).also { it.check() }
             PrivateMsgs.withMove(built, proofSized(prover.proveMove(w)), w.root, w.oldNullifier, w.newNullifier)
@@ -309,6 +326,9 @@ class PrivateTxEngine(
     private fun checkShape(msg: MessageLite) {
         for (b in PrivateMsgs.bundles(msg)) for (a in b.actionsList) {
             check(a.ciphertext.size() == network.erth.wallet.privacy.note.NoteCipher.CIPHERTEXT_BYTES) { "an action ciphertext is ${a.ciphertext.size()} bytes" }
+            check(a.rk.size() == 64) { "an action rk is ${a.rk.size()} bytes" }
+            check(a.spendAuthSig.size() == Grumpkin.SPEND_AUTH_SIG_BYTES) { "an action spend_auth_sig is ${a.spendAuthSig.size()} bytes" }
+            check(a.outCiphertext.size() == network.erth.wallet.privacy.note.NoteCipher.OUT_CIPHERTEXT_BYTES) { "an action out_ciphertext is ${a.outCiphertext.size()} bytes" }
         }
         PrivateMsgs.stake(msg)?.let { p ->
             check(p.nullifiersCount == 2 && p.groundworksTagsCount == 2) { "a stake proof carries two nullifiers and two tags" }
@@ -316,11 +336,17 @@ class PrivateTxEngine(
                     p.creditGroundworksTag, p.voteTag, p.creditVoteTag)) {
                 check(f.size() == 32) { "a stake proof field is ${f.size()} bytes" }
             }
+            check(p.rk.size() == 64) { "a stake proof rk is ${p.rk.size()} bytes" }
+            check(p.spendAuthSig.size() == Grumpkin.SPEND_AUTH_SIG_BYTES) { "a stake proof spend_auth_sig is ${p.spendAuthSig.size()} bytes" }
             for ((cm, ct) in listOf(p.commitment to p.ciphertext, p.creditCommitment to p.creditCiphertext)) {
                 val zero = Fr.fromBytes(cm.toByteArray()).isZero
                 check(if (zero) ct.isEmpty else ct.size() == network.erth.wallet.privacy.note.NoteCipher.STAKE_CIPHERTEXT_BYTES) { "a stake ciphertext is ${ct.size()} bytes" }
             }
             check((p.clearBefore == 0L) == Fr.fromBytes(p.debtRoot.toByteArray()).isZero) { "debt_root is zero exactly when clear_before is 0" }
+        }
+        if (msg is network.erth.earth.proto.shieldedstaking.MsgStakeVote) {
+            check(msg.rk.size() == 64) { "a stake vote rk is ${msg.rk.size()} bytes" }
+            check(msg.spendAuthSig.size() == Grumpkin.SPEND_AUTH_SIG_BYTES) { "a stake vote spend_auth_sig is ${msg.spendAuthSig.size()} bytes" }
         }
     }
 
@@ -378,7 +404,7 @@ class PrivateTxEngine(
         // of the notes before the user confirms.
         return a.vote?.let { v ->
             val vnfs = if (placeholders) v.vnfs.map { Fr.fromBytes(randomField().toByteArray()) } else v.vnfs
-            PrivateMsgs.withVote(msg, vnfs, PLACEHOLDER)
+            PrivateMsgs.withVote(msg, vnfs, PLACEHOLDER, v.rk.toBytes(), ByteArray(Grumpkin.SPEND_AUTH_SIG_BYTES))
         } ?: a.move?.let { mv ->
             // The real root and nullifiers even in a quote, as a membership's:
             // the chain's simulate checks both nullifiers' state (the handle or
@@ -535,6 +561,7 @@ class PrivateTxEngine(
             a.vote?.let { g += VOTE_GAS + (1L + it.vnfs.size) * NOTE_GAS }
             if (msg is network.erth.earth.proto.personhood.MsgRegister) g += REGISTER_GAS
             if (msg is network.erth.earth.proto.personhood.MsgBindHandle) g += BIND_HANDLE_EXTRA_GAS
+            if (msg is network.erth.earth.proto.shielded.MsgExecuteContractPrivate) g += msg.wasmGasLimit + 2 * NOTE_GAS
             return g
         }
 

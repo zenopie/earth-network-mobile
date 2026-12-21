@@ -4,8 +4,9 @@
 //! signature the chain checks against the actions' value commitments.
 //!
 //! Spend (dummy when s_value == 0: the Merkle path is not enforced, the
-//! nullifier is still published and spent):
-//!   owner_pk = H(TAG_OWNER, nk); pc = H(TAG_PC, owner_pk, rho, rcm)
+//! nullifier is still published and spent, and rk is still constrained):
+//!   ak = (ak_x, ak_y) on Grumpkin; rk = ak + alpha*G_SPEND
+//!   owner_pk = H(TAG_OWNER, ak_x, ak_y, nk); pc = H(TAG_PC, owner_pk, rho, rcm)
 //!   cm = H(TAG_CM, s_asset, s_value, pc) in the note tree at s_pos under anchor
 //!   nf = H(TAG_NF, nk, rho, s_pos)
 //! Output (dummy when o_value == 0, nothing special):
@@ -18,8 +19,9 @@
 //! Net value commitment, each asset under its own canonical base:
 //!   cv = s_value*G(s_asset) - o_value*G(o_asset) + rcv*R
 //! Binding: sighash, the chain's hash of the whole msg (every action's anchor,
-//! nf, cm_out, cv and ciphertext, the balances, the msg's own fields), so a
-//! proof cannot be lifted into another tx.
+//! nf, cm_out, cv, rk, ciphertext, out_ciphertext, the balances, the msg's own
+//! fields), so a proof cannot be lifted into another tx. The chain verifies a
+//! Grumpkin Schnorr spend_auth_sig under rk over sighash on every action.
 //!
 //! The spend and the output may be different assets. The chain sums every
 //! action's cv, subtracts each public balance times its base and verifies the
@@ -33,18 +35,18 @@
 //!
 //! Dummies need no flag: a value-0 spend or output adds nothing to cv. The
 //! wallet gives a dummy spend a fresh rho (unique nf, recorded like any
-//! other) and any anchor in the chain's window; a dummy output a random pc.
+//! other), fresh random dummy ask_dummy + alpha (valid rk + spend_auth_sig),
+//! and any anchor in the chain's window; a dummy output a random pc.
 //!
-//! Size (bb v5.0.0 gates, noir-recursive): 8,098, 94 below the 2^13 = 8,192
-//! dyadic size. Any added constraint risks 2^14 and doubles prove time:
-//! re-run `bb gates -b target/action.json -t noir-recursive` after every change.
-//!
-//! Public input order: anchor, nf, cm_out, cv_x, cv_y, sighash
+//! Public input order: anchor, nf, cm_out, cv_x, cv_y, rk_x, rk_y, sighash
 
 use privacy_core::{bind, DEPTH, merkle_root, note_cm, note_nf, note_pc, owner_pk};
-use privacy_core::value::{hash_to_point_hint, point_at, TAG_GEN, value_commit};
+use privacy_core::value::{hash_to_point_hint, point_at, randomize_ak, TAG_GEN, value_commit};
 
 fn main(
+    ak_x: Field,
+    ak_y: Field,
+    alpha: Field,
     nk: Field,
     s_asset: Field,
     s_value: u64,
@@ -61,6 +63,8 @@ fn main(
     cm_out: pub Field,
     cv_x: pub Field,
     cv_y: pub Field,
+    rk_x: pub Field,
+    rk_y: pub Field,
     sighash: pub Field,
 ) {
     // Safety: the bases' hints are checked by point_at inside action.
@@ -68,6 +72,9 @@ fn main(
     // Safety: as above.
     let o_hint = unsafe { hash_to_point_hint(TAG_GEN, o_asset) };
     action(
+        ak_x,
+        ak_y,
+        alpha,
         nk,
         s_asset,
         s_value,
@@ -86,11 +93,16 @@ fn main(
         cm_out,
         cv_x,
         cv_y,
+        rk_x,
+        rk_y,
         sighash,
     );
 }
 
 fn action(
+    ak_x: Field,
+    ak_y: Field,
+    alpha: Field,
     nk: Field,
     s_asset: Field,
     s_value: u64,
@@ -109,9 +121,14 @@ fn action(
     cm_out: Field,
     cv_x: Field,
     cv_y: Field,
+    rk_x: Field,
+    rk_y: Field,
     sighash: Field,
 ) {
-    let cm = note_cm(s_asset, s_value, note_pc(owner_pk(nk), s_rho, s_rcm));
+    let rk = randomize_ak(ak_x, ak_y, alpha);
+    assert((rk.x == rk_x) & (rk.y == rk_y), "bad randomized spend key");
+
+    let cm = note_cm(s_asset, s_value, note_pc(owner_pk(ak_x, ak_y, nk), s_rho, s_rcm));
     let r = merkle_root(cm, s_pos, s_path);
     // value != 0  =>  r == anchor
     assert((r - anchor) * (s_value as Field) == 0, "spend not in note tree");
@@ -129,12 +146,15 @@ fn action(
 // ---------------------------------------------------------------- tests
 
 use privacy_core::{ASSET_ERTH, h4, TAG_CM};
-use privacy_core::value::{point_hint_at, R, value_base};
+use privacy_core::value::{G_SPEND, point_hint_at, R, value_base};
 use std::embedded_curve_ops::{EmbeddedCurvePoint, EmbeddedCurveScalar, multi_scalar_mul};
 
 global ASSET_A: Field = 0xa55e7;
 
 struct Fx {
+    ak_x: Field,
+    ak_y: Field,
+    alpha: Field,
     nk: Field,
     s_asset: Field,
     s_value: u64,
@@ -153,11 +173,16 @@ struct Fx {
     cm_out: Field,
     cv_x: Field,
     cv_y: Field,
+    rk_x: Field,
+    rk_y: Field,
     sighash: Field,
 }
 
 fn run(f: Fx) {
     action(
+        f.ak_x,
+        f.ak_y,
+        f.alpha,
         f.nk,
         f.s_asset,
         f.s_value,
@@ -176,6 +201,8 @@ fn run(f: Fx) {
         f.cm_out,
         f.cv_x,
         f.cv_y,
+        f.rk_x,
+        f.rk_y,
         f.sighash,
     );
 }
@@ -183,6 +210,9 @@ fn run(f: Fx) {
 /// Through main, as a prover runs it (hints computed in-circuit).
 fn run_main(f: Fx) {
     main(
+        f.ak_x,
+        f.ak_y,
+        f.alpha,
         f.nk,
         f.s_asset,
         f.s_value,
@@ -199,6 +229,8 @@ fn run_main(f: Fx) {
         f.cm_out,
         f.cv_x,
         f.cv_y,
+        f.rk_x,
+        f.rk_y,
         f.sighash,
     );
 }
@@ -216,6 +248,10 @@ fn hint(asset: Field) -> (u32, Field) {
 /// are taken with raw_cm, without note_cm's bound, so a fixture can hold a
 /// value above 2^63 - 1 that only the circuit refuses.
 fn fixture(s_asset: Field, s_value: u64, o_asset: Field, o_value: u64) -> Fx {
+    let ask: Field = 0x61736b;
+    let alpha: Field = 0x616c706861;
+    let ak = mul(G_SPEND, ask);
+    let rk = ak + mul(G_SPEND, alpha);
     let nk = 0x6e6b;
     let s_rho = 11;
     let s_rcm = 21;
@@ -226,7 +262,7 @@ fn fixture(s_asset: Field, s_value: u64, o_asset: Field, o_value: u64) -> Fx {
         s_path[i] = z[i];
     }
     let leaf = if s_value != 0 {
-        raw_cm(s_asset, s_value, note_pc(owner_pk(nk), s_rho, s_rcm))
+        raw_cm(s_asset, s_value, note_pc(owner_pk(ak.x, ak.y, nk), s_rho, s_rcm))
     } else {
         0
     };
@@ -235,6 +271,9 @@ fn fixture(s_asset: Field, s_value: u64, o_asset: Field, o_value: u64) -> Fx {
     let rcv = 0x1234567890abcdef1234567890abcdef1234567890abcdef;
     let cv = expected_cv(s_asset, s_value, o_asset, o_value, rcv);
     Fx {
+        ak_x: ak.x,
+        ak_y: ak.y,
+        alpha,
         nk,
         s_asset,
         s_value,
@@ -253,6 +292,8 @@ fn fixture(s_asset: Field, s_value: u64, o_asset: Field, o_value: u64) -> Fx {
         cm_out: raw_cm(o_asset, o_value, o_pc),
         cv_x: cv.x,
         cv_y: cv.y,
+        rk_x: rk.x,
+        rk_y: rk.y,
         sighash: 0x5169,
     }
 }
@@ -678,4 +719,40 @@ fn test_wrong_counter_rejected() {
     let (c, y) = f.s_hint;
     f.s_hint = (c + 1, y);
     run(f);
+}
+
+#[test(should_fail_with = "ak off the curve")]
+fn test_ak_off_curve_rejected() {
+    let mut f = fixture(ASSET_A, 100, ASSET_A, 60);
+    f.ak_y = f.ak_y + 1;
+    run_main(f);
+}
+
+#[test(should_fail_with = "ak off the curve")]
+fn test_ak_infinity_rejected() {
+    let mut f = fixture(ASSET_A, 100, ASSET_A, 60);
+    f.ak_x = 0;
+    f.ak_y = 0;
+    run_main(f);
+}
+
+#[test(should_fail_with = "bad randomized spend key")]
+fn test_wrong_rk_rejected() {
+    let mut f = fixture(ASSET_A, 100, ASSET_A, 60);
+    f.rk_x = f.rk_x + 1;
+    run_main(f);
+}
+
+#[test(should_fail_with = "spend not in note tree")]
+fn test_wrong_ak_for_note_rejected() {
+    // A valid other ak with matching rk still fails note membership because
+    // owner_pk = H(TAG_OWNER, ak.x, ak.y, nk).
+    let mut f = fixture(ASSET_A, 100, ASSET_A, 60);
+    let other_ak = mul(G_SPEND, 0x9999);
+    let other_rk = other_ak + mul(G_SPEND, f.alpha);
+    f.ak_x = other_ak.x;
+    f.ak_y = other_ak.y;
+    f.rk_x = other_rk.x;
+    f.rk_y = other_rk.y;
+    run_main(f);
 }

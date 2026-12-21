@@ -259,11 +259,14 @@ class PrivateTxTest : WalletTest() {
     @Test
     fun voteGasEstimateIsTheSameForEveryVote() {
         // Every vote carries two vote nullifiers (padding included): one gas, whatever it votes.
-        val spec = VoteWitnessSpec(listOf(Fr.of(1L), Fr.of(2L))) { error("unused") }
+        val sig = ByteArray(network.erth.wallet.privacy.zk.Grumpkin.SPEND_AUTH_SIG_BYTES)
+        val spec = VoteWitnessSpec(listOf(Fr.of(1L), Fr.of(2L)), network.erth.wallet.privacy.zk.Grumpkin.G_SPEND, sign = { sig }) { error("unused") }
         val msg = network.erth.earth.proto.shieldedstaking.MsgStakeVote.getDefaultInstance()
         val g = PrivateTxEngine.estimateGas(msg, Assembled(emptyList(), vote = spec) { _, _, _ -> msg }, 0)
         assertEquals(PrivateTxEngine.BASE_GAS + PrivateTxEngine.BUNDLE_GAS + 250_000 + 2_000_000 + 3 * PrivateTxEngine.NOTE_GAS, g)
-        assertThrows(IllegalArgumentException::class.java) { VoteWitnessSpec(listOf(Fr.of(1L), Fr.ZERO)) { error("unused") } }
+        assertThrows(IllegalArgumentException::class.java) {
+            VoteWitnessSpec(listOf(Fr.of(1L), Fr.ZERO), network.erth.wallet.privacy.zk.Grumpkin.G_SPEND, sign = { sig }) { error("unused") }
+        }
     }
 
     /** B/F2: an unshield to any module account is refused before anything is proven. */

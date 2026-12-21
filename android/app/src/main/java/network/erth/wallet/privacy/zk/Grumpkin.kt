@@ -129,6 +129,8 @@ object Grumpkin {
     val TAG_GEN: Fr = tag("earth.gen")
     val TAG_CV_R: Fr = tag("earth.cv.r")
     val TAG_BSIG: Fr = tag("earth.bsig")
+    val TAG_SPEND_G: Fr = tag("earth.spend.g")
+    val TAG_SASIG: Fr = tag("earth.sasig")
 
     private fun tag(s: String): Fr = Fr.of(BigInteger(1, s.toByteArray(Charsets.US_ASCII)))
 
@@ -186,6 +188,9 @@ object Grumpkin {
     /** The value-commitment randomness base and binding-signature base. */
     val R: Point by lazy { hashToPoint(TAG_CV_R, Fr.ZERO).first }
 
+    /** The spend-authorization base: G_SPEND = HashToPoint("earth.spend.g", 0). */
+    val G_SPEND: Point by lazy { hashToPoint(TAG_SPEND_G, Fr.ZERO).first }
+
     private val bases = ConcurrentHashMap<Fr, Point>()
 
     /** G_a = hash_to_point(TAG_GEN, asset_id), memoized. */
@@ -205,7 +210,7 @@ object Grumpkin {
 
     const val BINDING_SIG_BYTES = 96
 
-    private fun be32(v: BigInteger): ByteArray {
+    internal fun be32(v: BigInteger): ByteArray {
         val raw = v.toByteArray()
         val out = ByteArray(32)
         val n = minOf(raw.size, 32)
@@ -246,5 +251,56 @@ object Grumpkin {
         val s = BigInteger(1, sig.copyOfRange(64, 96))
         if (s >= N) return false
         return R * s == rn + bvk * challenge(rn, bvk, sighash)
+    }
+
+    // ---- spend-authorization signatures (base G_SPEND) ----------------------
+
+    const val SPEND_AUTH_SIG_BYTES = 96
+
+    /** ak = ask * G_SPEND. */
+    fun spendAuthKey(ask: BigInteger): Point = G_SPEND * ask
+
+    /** rk = ak + alpha * G_SPEND. */
+    fun randomizeAK(ak: Point, alpha: Fr): Point = ak + G_SPEND * alpha.toBigInteger()
+
+    /** rsk = ask + alpha mod n. */
+    fun randomizeASK(ask: BigInteger, alpha: Fr): BigInteger = ask.add(alpha.toBigInteger()).mod(N)
+
+    private fun spendAuthChallenge(rn: Point, rk: Point, sighash: Fr): BigInteger =
+        Poseidon2.hash(TAG_SASIG, rn.x, rn.y, rk.x, rk.y, sighash).toBigInteger()
+
+    /**
+     * Grumpkin Schnorr spend-authorization signature under base G_SPEND (zk/orchard.SignSpendAuth):
+     * k = SHA-512("earth.sasig.nonce" || be32(rskMod) || sighash || rnd) mod n,
+     * Rn = k*G_SPEND, rk = rskMod*G_SPEND,
+     * e = H(TAG_SASIG, Rn.x, Rn.y, rk.x, rk.y, sighash), s = k + e*rskMod mod n;
+     * Rn.x || Rn.y || s.
+     */
+    fun signSpendAuth(rsk: BigInteger, sighash: Fr, rnd: ByteArray): ByteArray {
+        require(rnd.size == 32)
+        val rskMod = rsk.mod(N)
+        check(rskMod.signum() != 0) { "identity rk" }
+        val h = MessageDigest.getInstance("SHA-512")
+        h.update("earth.sasig.nonce".toByteArray(Charsets.US_ASCII))
+        h.update(be32(rskMod))
+        h.update(sighash.toBytes())
+        h.update(rnd)
+        val k = BigInteger(1, h.digest()).mod(N)
+        check(k.signum() != 0) { "zero spend-auth nonce" }
+        val rn = G_SPEND * k
+        val rk = G_SPEND * rskMod
+        val e = spendAuthChallenge(rn, rk, sighash)
+        val s = k.add(e.multiply(rskMod)).mod(N)
+        return rn.toBytes() + be32(s)
+    }
+
+    /** s*G_SPEND == Rn + e*rk, Rn on the curve and not infinity, s < n, rk on curve and not infinity. */
+    fun verifySpendAuth(rk: Point, sighash: Fr, sig: ByteArray): Boolean {
+        if (sig.size != SPEND_AUTH_SIG_BYTES || !rk.isOnCurve() || rk.isInfinity) return false
+        val rn = runCatching { Point.fromBytes(sig.copyOfRange(0, 64)) }.getOrNull() ?: return false
+        if (rn.isInfinity) return false
+        val s = BigInteger(1, sig.copyOfRange(64, 96))
+        if (s >= N) return false
+        return G_SPEND * s == rn + rk * spendAuthChallenge(rn, rk, sighash)
     }
 }

@@ -1,26 +1,47 @@
 import BigInt
 import EarthCore
 import Observation
-import Security
 import SwiftUI
 import UIKit
 
 /// External app deep-link bridge (`earthwallet://v1/...`).
 ///
-/// Allows companion apps on the same device (such as Zoo Casino) to request
-/// read-only wallet identity, CosmWasm ticket execution, or a direct jump to
-/// Caretaker voting. Nothing ever executes silently: every request surfaces an
-/// explicit confirmation screen inside Earth Wallet and routes broadcasts
-/// through `TxController`.
+/// Allows third-party apps on the same device (such as Zoo Casino) to request:
+/// - `connect?scope=fvk|ivk|identity` — grants read-only identity plus an optional
+///   Orchard-grade viewing key (`erthfvk1...` or `erthivk1...`) so the app can
+///   scan live shielded balances directly against the privacy indexer with zero
+///   app switches and zero spending capability.
+/// - `execute_contract_private` — anonymous shielded CosmWasm contract execution
+///   (`MsgExecuteContractPrivate`) with shielded ANML/ERTH funds and automatic
+///   shielded refund on revert.
+/// - `execute_contract` — standard CosmWasm contract execution (e.g. settle round).
+/// - `vote_caretaker` — jump to Caretaker Fund allocation voting.
+///
+/// Nothing ever executes silently: every approval and every transaction surfaces
+/// an explicit confirmation sheet inside Earth Wallet.
 @Observable
 @MainActor
 public final class WalletLinkBridge {
     public static let shared = WalletLinkBridge()
 
+    public enum Scope: String, Codable, Equatable {
+        case identity
+        case ivk
+        case fvk
+
+        public var label: String {
+            switch self {
+            case .identity: "Identity Only"
+            case .ivk: "Incoming View (IVK)"
+            case .fvk: "Full View (FVK)"
+            }
+        }
+    }
+
     public enum Action: Equatable {
-        case connect
+        case connect(scope: Scope)
         case sync
-        case enterLottery(LotteryEntry)
+        case executeContractPrivate(PrivateContractCall)
         case executeContract(ContractCall)
         case voteCaretaker(optionID: UInt64?)
     }
@@ -31,45 +52,46 @@ public final class WalletLinkBridge {
         public let msgJSON: String
     }
 
+    public struct PrivateContractCall: Equatable {
+        public let contract: String
+        public let title: String
+        public let msgJSON: String
+        public let denom: String
+        public let amount: UInt64
+        public let wasmGasLimit: UInt64
+    }
+
     public struct ConnectedApp: Identifiable, Codable, Equatable {
         public let id: String
         public var appName: String
         public let callbackBase: String
         public let scheme: String
+        public var scope: Scope
         public let connectedAt: Date
         public var lastSyncedAt: Date?
 
         public var callbackURL: URL? { URL(string: callbackBase) }
-    }
 
-    public struct SharedWalletSnapshot: Codable, Equatable {
-        public let handle: String
-        public let registered: Bool
-        public let address: String
-        public let shieldedAddress: String
-        public let shieldedErthUerth: UInt64
-        public let shieldedAnmlUanml: UInt64
-        public var approvedSchemes: [String]
-        public let updatedAt: Date
-    }
+        enum CodingKeys: String, CodingKey {
+            case id, appName, callbackBase, scheme, scope, connectedAt, lastSyncedAt
+        }
 
-    public static let sharedKeychainGroup = "XD8VH8WKVX.network.erth.shared"
-    public static let sharedKeychainService = "network.erth.shared.snapshot"
-    public static let sharedKeychainAccount = "v1"
+        public init(id: String, appName: String, callbackBase: String, scheme: String,
+                    scope: Scope, connectedAt: Date, lastSyncedAt: Date?) {
+            self.id = id; self.appName = appName; self.callbackBase = callbackBase
+            self.scheme = scheme; self.scope = scope
+            self.connectedAt = connectedAt; self.lastSyncedAt = lastSyncedAt
+        }
 
-    public struct LotteryEntry: Equatable {
-        public let contract: String
-        public let roundID: UInt64
-        public let ticketIndex: UInt32
-        /// ANML multiple in basis points (10_000 = 1.00 ANML, 15_000 = 1.50 ANML).
-        public let anmlMultipleBps: UInt64
-        public let amountUerth: UInt64
-        public let burnUerth: UInt64
-        public let handle: String
-
-        var anmlLabel: String {
-            let v = Double(anmlMultipleBps) / 10_000.0
-            return v.truncatingRemainder(dividingBy: 1) == 0 ? String(format: "%.0f", v) : String(format: "%.2g", v)
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = try c.decode(String.self, forKey: .id)
+            appName = try c.decode(String.self, forKey: .appName)
+            callbackBase = try c.decode(String.self, forKey: .callbackBase)
+            scheme = try c.decode(String.self, forKey: .scheme)
+            scope = try c.decodeIfPresent(Scope.self, forKey: .scope) ?? .identity
+            connectedAt = try c.decode(Date.self, forKey: .connectedAt)
+            lastSyncedAt = try c.decodeIfPresent(Date.self, forKey: .lastSyncedAt)
         }
     }
 
@@ -88,33 +110,45 @@ public final class WalletLinkBridge {
     /// Active contract tx request waiting for `TxController.outcome` to bounce back to caller.
     var activeTxCallback: (request: Request, actionTitle: String)?
 
-    private static let connectionsStorageKey = "earth.wallet.approvedConnections.v1"
+    private static let connectionsStorageKey = "earth.wallet.approvedConnections.v2"
 
     private init() {
         loadConnections()
     }
 
-    public func isApproved(callbackBase: URL) -> Bool {
+    public func connection(for callbackBase: URL) -> ConnectedApp? {
         let key = Self.connectionKey(for: callbackBase)
-        return connections.contains(where: { $0.id == key })
+        return connections.first(where: { $0.id == key })
+    }
+
+    public func isApproved(callbackBase: URL) -> Bool {
+        connection(for: callbackBase) != nil
     }
 
     public func requiresSheet(_ request: Request) -> Bool {
         switch request.action {
         case .sync:
             return false
-        case .connect:
-            return !isApproved(callbackBase: request.callbackBase)
-        case .enterLottery, .executeContract, .voteCaretaker:
+        case let .connect(requestedScope):
+            guard let existing = connection(for: request.callbackBase) else { return true }
+            // Re-prompt if the app asks for a broader scope than previously granted.
+            switch (existing.scope, requestedScope) {
+            case (.fvk, _), (.ivk, .ivk), (.ivk, .identity), (.identity, .identity):
+                return false
+            default:
+                return true
+            }
+        case .executeContractPrivate, .executeContract, .voteCaretaker:
             return true
         }
     }
 
-    public func recordApproval(for request: Request) {
+    public func recordApproval(for request: Request, scope: Scope) {
         let key = Self.connectionKey(for: request.callbackBase)
         let now = Date()
         if let idx = connections.firstIndex(where: { $0.id == key }) {
             connections[idx].appName = request.appName
+            connections[idx].scope = scope
             connections[idx].lastSyncedAt = now
         } else {
             let entry = ConnectedApp(
@@ -122,6 +156,7 @@ public final class WalletLinkBridge {
                 appName: request.appName,
                 callbackBase: request.callbackBase.absoluteString,
                 scheme: request.callbackBase.scheme?.lowercased() ?? "app",
+                scope: scope,
                 connectedAt: now,
                 lastSyncedAt: now
             )
@@ -141,119 +176,19 @@ public final class WalletLinkBridge {
     public func disconnect(id: String) {
         connections.removeAll(where: { $0.id == id })
         saveConnections()
-        updateSharedApprovedSchemes()
     }
 
     public func disconnectAll() {
         connections.removeAll()
         saveConnections()
-        updateSharedApprovedSchemes()
     }
 
-    /// Publishes read-only shielded balances into the shared Keychain access group
-    /// so approved companion apps (e.g. Zoo Casino) refresh balances silently without
-    /// popping open Earth Wallet.
-    public func publishSharedSnapshot(model: AppModel) {
-        let schemes = Array(Set(connections.map { $0.scheme.lowercased() })).sorted()
-        guard !schemes.isEmpty else {
-            let empty = SharedWalletSnapshot(
-                handle: "",
-                registered: false,
-                address: "",
-                shieldedAddress: "",
-                shieldedErthUerth: 0,
-                shieldedAnmlUanml: 0,
-                approvedSchemes: [],
-                updatedAt: Date()
-            )
-            if let data = try? JSONEncoder().encode(empty) {
-                Self.writeSharedKeychain(data)
-            }
-            return
-        }
-        let snap = SharedWalletSnapshot(
-            handle: model.handle,
-            registered: model.isRegistered,
-            address: model.address,
-            shieldedAddress: model.shieldedAddress,
-            shieldedErthUerth: model.shieldedErth,
-            shieldedAnmlUanml: model.shielded["uanml"] ?? 0,
-            approvedSchemes: schemes,
-            updatedAt: Date()
-        )
-        if let data = try? JSONEncoder().encode(snap) {
-            Self.writeSharedKeychain(data)
-        }
-        let now = Date()
-        for i in connections.indices {
-            connections[i].lastSyncedAt = now
-        }
-        saveConnections()
-    }
-
-    private func updateSharedApprovedSchemes() {
-        let schemes = Array(Set(connections.map { $0.scheme.lowercased() })).sorted()
-        if let data = Self.readSharedKeychain(),
-           var snap = try? JSONDecoder().decode(SharedWalletSnapshot.self, from: data) {
-            snap.approvedSchemes = schemes
-            if schemes.isEmpty {
-                let cleared = SharedWalletSnapshot(
-                    handle: "",
-                    registered: false,
-                    address: "",
-                    shieldedAddress: "",
-                    shieldedErthUerth: 0,
-                    shieldedAnmlUanml: 0,
-                    approvedSchemes: [],
-                    updatedAt: Date()
-                )
-                if let encoded = try? JSONEncoder().encode(cleared) {
-                    Self.writeSharedKeychain(encoded)
-                }
-            } else if let encoded = try? JSONEncoder().encode(snap) {
-                Self.writeSharedKeychain(encoded)
-            }
-        }
-    }
-
-    private static func writeSharedKeychain(_ data: Data) {
-        let baseQuery: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: sharedKeychainService,
-            kSecAttrAccount as String: sharedKeychainAccount,
-            kSecAttrAccessGroup as String: sharedKeychainGroup,
-        ]
-        let attrs: [String: Any] = [
-            kSecValueData as String: data,
-            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
-        ]
-        let status = SecItemUpdate(baseQuery as CFDictionary, attrs as CFDictionary)
-        if status == errSecItemNotFound {
-            var addQuery = baseQuery
-            addQuery[kSecValueData as String] = data
-            addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-            _ = SecItemAdd(addQuery as CFDictionary, nil)
-        }
-    }
-
-    private static func readSharedKeychain() -> Data? {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: sharedKeychainService,
-            kSecAttrAccount as String: sharedKeychainAccount,
-            kSecAttrAccessGroup as String: sharedKeychainGroup,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne,
-        ]
-        var result: AnyObject?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
-        return status == errSecSuccess ? result as? Data : nil
-    }
-
-    func balanceQuery(model: AppModel, action: String, extra: [String: String] = [:]) -> [String: String] {
+    func connectQuery(model: AppModel, action: String, scope: Scope, extra: [String: String] = [:]) -> [String: String] {
         var query: [String: String] = [
             "status": "ok",
             "action": action,
+            "scope": scope.rawValue,
+            "chain_id": Constants.chainID,
             "handle": model.handle,
             "registered": model.isRegistered ? "1" : "0",
             "address": model.address,
@@ -261,17 +196,20 @@ public final class WalletLinkBridge {
             "shielded_erth_uerth": String(model.shieldedErth),
             "shielded_anml_uanml": String(model.shielded["uanml"] ?? 0),
         ]
+        if let privacy = model.privacy {
+            switch scope {
+            case .fvk:
+                query["fvk"] = privacy.fullViewingKey.encode()
+            case .ivk:
+                query["ivk"] = privacy.incomingViewingKey.encode()
+            case .identity:
+                break
+            }
+        }
         for (k, v) in extra {
             query[k] = v
         }
         return query
-    }
-
-    func pushBalances(to app: ConnectedApp, model: AppModel) {
-        guard let url = app.callbackURL else { return }
-        recordSync(for: url)
-        let req = Request(appName: app.appName, callbackBase: url, state: "", action: .sync)
-        respond(to: req, query: balanceQuery(model: model, action: "sync"))
     }
 
     private static func connectionKey(for callbackBase: URL) -> String {
@@ -331,18 +269,60 @@ public final class WalletLinkBridge {
 
         switch actionName {
         case "connect":
-            pending = Request(appName: appName, callbackBase: callbackURL, state: state, action: .connect)
+            let scope = Scope(rawValue: (params["scope"] ?? "identity").lowercased()) ?? .identity
+            pending = Request(appName: appName, callbackBase: callbackURL, state: state, action: .connect(scope: scope))
             return true
 
         case "sync":
             pending = Request(appName: appName, callbackBase: callbackURL, state: state, action: .sync)
             return true
 
+        case "execute_contract_private":
+            guard let contract = params["contract"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  let msgJSON = params["msg"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  EarthKey.isValidAddress(contract),
+                  Self.isValidContractJSON(msgJSON) else {
+                return false
+            }
+            let title = (params["title"]?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap {
+                $0.isEmpty ? nil : String($0.prefix(64))
+            } ?? "Private Contract Call"
+            let denom = (params["denom"] ?? "uanml").trimmingCharacters(in: .whitespacesAndNewlines)
+            let amount: UInt64
+            if let rawAmount = params["amount"]?.trimmingCharacters(in: .whitespacesAndNewlines), !rawAmount.isEmpty {
+                guard let parsed = UInt64(rawAmount), parsed <= UInt64(Int64.max) else { return false }
+                amount = parsed
+            } else {
+                amount = 0
+            }
+            if amount > 0 && !Denoms.valid(denom) { return false }
+            let wasmGas: UInt64
+            if let rawGas = params["wasm_gas_limit"]?.trimmingCharacters(in: .whitespacesAndNewlines), !rawGas.isEmpty {
+                guard let parsed = UInt64(rawGas), (1 ... Self.maxWasmGasLimit).contains(parsed) else { return false }
+                wasmGas = parsed
+            } else {
+                wasmGas = 1_000_000
+            }
+            pending = Request(
+                appName: appName,
+                callbackBase: callbackURL,
+                state: state,
+                action: .executeContractPrivate(PrivateContractCall(
+                    contract: contract,
+                    title: title,
+                    msgJSON: msgJSON,
+                    denom: denom,
+                    amount: amount,
+                    wasmGasLimit: wasmGas
+                ))
+            )
+            return true
+
         case "execute_contract":
-            guard let contract = params["contract"],
-                  let msgJSON = params["msg"],
-                  !contract.isEmpty,
-                  !msgJSON.isEmpty else {
+            guard let contract = params["contract"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  let msgJSON = params["msg"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  EarthKey.isValidAddress(contract),
+                  Self.isValidContractJSON(msgJSON) else {
                 return false
             }
             let title = (params["title"]?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap {
@@ -356,35 +336,6 @@ public final class WalletLinkBridge {
             )
             return true
 
-        case "enter_lottery":
-            guard let contract = params["contract"],
-                  let roundID = params["round_id"].flatMap(UInt64.init),
-                  let ticketIndex = params["ticket_index"].flatMap(UInt32.init),
-                  let amountUerth = params["amount_uerth"].flatMap(UInt64.init),
-                  amountUerth > 0 else {
-                return false
-            }
-            let anmlMultipleBps = params["anml_multiple_bps"].flatMap(UInt64.init)
-                ?? params["anml_multiple"].flatMap(UInt64.init).map { $0 * 10_000 }
-                ?? 10_000
-            let burnUerth = params["burn_uerth"].flatMap(UInt64.init) ?? 0
-            let handle = params["handle"] ?? ""
-            pending = Request(
-                appName: appName,
-                callbackBase: callbackURL,
-                state: state,
-                action: .enterLottery(LotteryEntry(
-                    contract: contract,
-                    roundID: roundID,
-                    ticketIndex: ticketIndex,
-                    anmlMultipleBps: anmlMultipleBps,
-                    amountUerth: amountUerth,
-                    burnUerth: burnUerth,
-                    handle: handle
-                ))
-            )
-            return true
-
         case "vote_caretaker":
             let optID = params["option_id"].flatMap(UInt64.init)
             pending = Request(appName: appName, callbackBase: callbackURL, state: state, action: .voteCaretaker(optionID: optID))
@@ -395,11 +346,48 @@ public final class WalletLinkBridge {
         }
     }
 
-    /// Only allow custom app callback schemes (never javascript/file/tel/http).
+    static let maxContractMsgBytes = 64 * 1024
+    static let maxWasmGasLimit: UInt64 = 5_000_000
+
+    /// CosmWasm execute messages must be a bounded JSON object (`{ ... }`).
+    static func isValidContractJSON(_ msgJSON: String) -> Bool {
+        guard !msgJSON.isEmpty, msgJSON.utf8.count <= maxContractMsgBytes,
+              let data = msgJSON.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              !obj.isEmpty else {
+            return false
+        }
+        return true
+    }
+
+    /// Top-level JSON method name(s) for clear user confirmation.
+    static func contractMethodSummary(_ msgJSON: String) -> String {
+        guard let data = msgJSON.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return "Unknown"
+        }
+        let keys = obj.keys.sorted()
+        return keys.isEmpty ? "Unknown" : keys.joined(separator: ", ")
+    }
+
+    /// Only allow custom app callback schemes with a valid host and no credentials/fragments.
     private static func isSafeCallback(_ url: URL) -> Bool {
-        guard let scheme = url.scheme?.lowercased(), !scheme.isEmpty else { return false }
-        let forbidden: Set<String> = ["http", "https", "javascript", "data", "file", "tel", "mailto", "sms", "earthwallet"]
-        return !forbidden.contains(scheme)
+        guard let scheme = url.scheme?.lowercased(), (2 ... 64).contains(scheme.count) else { return false }
+        let scalars = scheme.unicodeScalars
+        guard let first = scalars.first, ("a" ... "z").contains(first) else { return false }
+        let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyz0123456789+.-")
+        guard scalars.allSatisfy(allowed.contains) else { return false }
+        let forbidden: Set<String> = [
+            "http", "https", "javascript", "data", "file", "tel", "mailto", "sms",
+            "facetime", "facetime-audio", "itms", "itms-apps", "itms-services",
+            "shortcuts", "prefs", "app-settings", "about", "blob", "ftp", "ws", "wss",
+            "earthwallet",
+        ]
+        guard !forbidden.contains(scheme) else { return false }
+        guard let host = url.host, !host.isEmpty, url.user == nil, url.password == nil, url.fragment == nil else {
+            return false
+        }
+        return true
     }
 
     func respond(to request: Request, query: [String: String]) {
@@ -435,10 +423,12 @@ struct WalletLinkSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: theme.space.x16) {
                     switch request.action {
-                    case .connect, .sync:
-                        connectContent
-                    case let .enterLottery(entry):
-                        lotteryContent(entry)
+                    case let .connect(scope):
+                        connectContent(scope: scope)
+                    case .sync:
+                        connectContent(scope: .identity)
+                    case let .executeContractPrivate(call):
+                        privateContractCallContent(call)
                     case let .executeContract(call):
                         contractCallContent(call)
                     case let .voteCaretaker(optionID):
@@ -478,25 +468,26 @@ struct WalletLinkSheet: View {
         switch request.action {
         case .connect: "connect"
         case .sync: "sync"
-        case .enterLottery: "enter_lottery"
+        case .executeContractPrivate: "execute_contract_private"
         case .executeContract: "execute_contract"
         case .voteCaretaker: "vote_caretaker"
         }
     }
 
-    // MARK: - Connect
+    // MARK: - Connect (with Orchard Viewing Key scope)
 
-    private var connectContent: some View {
+    private func connectContent(scope: WalletLinkBridge.Scope) -> some View {
         VStack(alignment: .leading, spacing: theme.space.x16) {
             Text("Connect to \(request.appName)")
                 .font(EarthType.headline)
                 .foregroundStyle(theme.colors.textPrimary)
 
-            Text("\(request.appName) is asking to view your handle and shielded balances. Once approved, it can refresh your balances automatically. You can disconnect anytime in Settings → Connections.")
+            Text(scopeDescription(scope))
                 .font(EarthType.body)
                 .foregroundStyle(theme.colors.textSecondary)
 
             EarthCard {
+                EarthDetailRow(label: "Permission", value: scope.label)
                 EarthDetailRow(
                     label: "Handle",
                     value: model.handle.isEmpty ? "None claimed yet" : "@\(model.handle)"
@@ -511,22 +502,21 @@ struct WalletLinkSheet: View {
                 )
             }
 
-            if !model.isRegistered {
-                Text("Tip: Register your passport and claim a @handle in Earth Wallet to enter human-unique games.")
+            if scope == .fvk {
+                Text("Read-only access: \(request.appName) receives your Full Viewing Key (erthfvk1…) to scan live balances directly without opening Earth Wallet. It can never spend your funds.")
                     .font(EarthType.bodySmall)
-                    .foregroundStyle(theme.colors.textSecondary)
+                    .foregroundStyle(theme.colors.textTertiary)
             }
 
-            EarthButton(title: approvingConnection ? "Syncing Balances…" : "Approve Connection") {
+            EarthButton(title: approvingConnection ? "Approving…" : "Approve Connection") {
                 guard !approvingConnection else { return }
                 approvingConnection = true
                 Task {
                     await model.refresh()
-                    WalletLinkBridge.shared.recordApproval(for: request)
-                    WalletLinkBridge.shared.publishSharedSnapshot(model: model)
+                    WalletLinkBridge.shared.recordApproval(for: request, scope: scope)
                     WalletLinkBridge.shared.respond(
                         to: request,
-                        query: WalletLinkBridge.shared.balanceQuery(model: model, action: "connect")
+                        query: WalletLinkBridge.shared.connectQuery(model: model, action: "connect", scope: scope)
                     )
                     approvingConnection = false
                     onDismiss()
@@ -536,7 +526,102 @@ struct WalletLinkSheet: View {
         }
     }
 
-    // MARK: - Generic Contract Execution (e.g. Claim Caretaker Rewards, Settle Round)
+    private func scopeDescription(_ scope: WalletLinkBridge.Scope) -> String {
+        switch scope {
+        case .fvk:
+            "\(request.appName) is requesting your Full Viewing Key so it can display live shielded balances and history automatically."
+        case .ivk:
+            "\(request.appName) is requesting your Incoming Viewing Key to see incoming shielded payments."
+        case .identity:
+            "\(request.appName) is requesting your handle and shielded address."
+        }
+    }
+
+    // MARK: - Private Shielded Contract Execution (MsgExecuteContractPrivate)
+
+    private func privateContractCallContent(_ call: WalletLinkBridge.PrivateContractCall) -> some View {
+        let token = Token.named(call.denom)
+        let amountText = call.amount > 0
+            ? "\(token?.format(BigInt(call.amount)) ?? String(call.amount)) \(PrivateActivity.symbol(call.denom))"
+            : "None (gas only)"
+        return VStack(alignment: .leading, spacing: theme.space.x16) {
+            Text(call.title)
+                .font(EarthType.headline)
+                .foregroundStyle(theme.colors.textPrimary)
+
+            Text("Review this anonymous shielded contract call requested by \(request.appName). If execution fails on chain, your shielded deposit is automatically refunded.")
+                .font(EarthType.body)
+                .foregroundStyle(theme.colors.textSecondary)
+
+            EarthCard {
+                EarthDetailRow(label: "App", value: request.appName)
+                EarthDetailRow(label: "Action", value: call.title)
+                EarthDetailRow(label: "Method", value: WalletLinkBridge.contractMethodSummary(call.msgJSON))
+                EarthDetailRow(label: "Shielded Funds", value: amountText)
+                EarthDetailRow(label: "Contract", value: "\(call.contract.prefix(12))…\(call.contract.suffix(6))")
+                EarthDetailRow(label: "Privacy", value: "Anonymous (Zero-Knowledge)")
+            }
+
+            Text(String(call.msgJSON.prefix(240)))
+                .font(.system(size: 12, design: .monospaced))
+                .foregroundStyle(theme.colors.textSecondary)
+                .padding(theme.space.x12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(theme.colors.bgSecondary, in: .rect(cornerRadius: theme.space.radiusMd))
+
+            EarthButton(title: "Review & Prove Privately") {
+                submitPrivateContractCall(call)
+            }
+        }
+    }
+
+    private func submitPrivateContractCall(_ call: WalletLinkBridge.PrivateContractCall) {
+        guard EarthKey.isValidAddress(call.contract) else {
+            localError = "Invalid contract address from \(request.appName)."
+            return
+        }
+        guard WalletLinkBridge.isValidContractJSON(call.msgJSON),
+              let payloadData = call.msgJSON.data(using: .utf8) else {
+            localError = "Invalid contract payload from \(request.appName)."
+            return
+        }
+        guard call.amount <= UInt64(Int64.max), call.amount == 0 || Denoms.valid(call.denom) else {
+            localError = "Invalid deposit amount or denomination from \(request.appName)."
+            return
+        }
+        guard (1 ... WalletLinkBridge.maxWasmGasLimit).contains(call.wasmGasLimit) else {
+            localError = "Invalid gas limit from \(request.appName)."
+            return
+        }
+
+        let actionTitle = "\(request.appName) · \(call.title)"
+        let token = Token.named(call.denom)
+        var rows: [(String, String)] = [
+            ("App", request.appName),
+            ("Action", call.title),
+            ("Contract", "\(call.contract.prefix(12))…\(call.contract.suffix(6))"),
+        ]
+        if call.amount > 0 {
+            rows.append(("Shielded Deposit", "\(token?.format(BigInt(call.amount)) ?? String(call.amount)) \(PrivateActivity.symbol(call.denom))"))
+        }
+        let details = TxController.Details.private(action: actionTitle, rows: rows)
+
+        WalletLinkBridge.shared.activeTxCallback = (request, actionTitle)
+        onDismiss()
+
+        let funds: [String: UInt64] = call.amount > 0 ? [call.denom: call.amount] : [:]
+        tx.requestPrivate(details) { privacy in
+            try await privacy.executeContractPrivate(
+                contract: call.contract,
+                msg: payloadData,
+                funds: funds,
+                wasmGasLimit: call.wasmGasLimit,
+                counterparty: request.appName
+            )
+        }
+    }
+
+    // MARK: - Public Contract Execution (e.g. Settle Round)
 
     private func contractCallContent(_ call: WalletLinkBridge.ContractCall) -> some View {
         VStack(alignment: .leading, spacing: theme.space.x16) {
@@ -551,8 +636,16 @@ struct WalletLinkSheet: View {
             EarthCard {
                 EarthDetailRow(label: "App", value: request.appName)
                 EarthDetailRow(label: "Action", value: call.title)
+                EarthDetailRow(label: "Method", value: WalletLinkBridge.contractMethodSummary(call.msgJSON))
                 EarthDetailRow(label: "Contract", value: "\(call.contract.prefix(12))…\(call.contract.suffix(6))")
             }
+
+            Text(String(call.msgJSON.prefix(240)))
+                .font(.system(size: 12, design: .monospaced))
+                .foregroundStyle(theme.colors.textSecondary)
+                .padding(theme.space.x12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(theme.colors.bgSecondary, in: .rect(cornerRadius: theme.space.radiusMd))
 
             EarthButton(title: "Review & Sign") {
                 submitContractCall(call)
@@ -565,8 +658,8 @@ struct WalletLinkSheet: View {
             localError = "Invalid contract address from \(request.appName)."
             return
         }
-        guard let payloadData = call.msgJSON.data(using: .utf8),
-              (try? JSONSerialization.jsonObject(with: payloadData)) != nil else {
+        guard WalletLinkBridge.isValidContractJSON(call.msgJSON),
+              let payloadData = call.msgJSON.data(using: .utf8) else {
             localError = "Invalid contract payload from \(request.appName)."
             return
         }
@@ -591,140 +684,6 @@ struct WalletLinkSheet: View {
                 contract: call.contract,
                 msg: payloadData,
                 funds: []
-            )
-            return [ProtoAny(typeURL: Msg.ExecuteContract.typeURL, value: exec.encoded())]
-        }
-    }
-
-    // MARK: - Enter Lottery
-
-    private func lotteryContent(_ entry: WalletLinkBridge.LotteryEntry) -> some View {
-        let activeHandle = entry.handle.isEmpty ? model.handle : entry.handle
-        let feeNeeded = BigInt(Fees.forGas(450_000)) ?? 0
-        let totalPublicNeeded = BigInt(entry.amountUerth) + feeNeeded
-        let publicHave = model.balance(.erth)
-        let shortfall = totalPublicNeeded > publicHave ? totalPublicNeeded - publicHave : BigInt(0)
-        let shieldedHave = BigInt(model.shieldedErth)
-
-        return VStack(alignment: .leading, spacing: theme.space.x16) {
-            Text("Acquire Ticket #\(entry.ticketIndex)")
-                .font(EarthType.headline)
-                .foregroundStyle(theme.colors.textPrimary)
-
-            Text("Review your \(request.appName) entry. Any winnings are minted automatically as a private shielded ERTH note to your wallet.")
-                .font(EarthType.body)
-                .foregroundStyle(theme.colors.textSecondary)
-
-            EarthCard {
-                EarthDetailRow(label: "Round", value: "#\(entry.roundID)")
-                EarthDetailRow(label: "Handle", value: activeHandle.isEmpty ? "Missing" : "@\(activeHandle)")
-                EarthDetailRow(label: "Tier", value: "Ticket #\(entry.ticketIndex) (\(entry.anmlLabel) ANML equiv.)")
-                EarthDetailRow(label: "Ticket Price", value: "\(Token.erth.format(BigInt(entry.amountUerth))) ERTH")
-                if entry.burnUerth > 0 {
-                    EarthDetailRow(label: "ERTH Burned", value: "\(Token.erth.format(BigInt(entry.burnUerth))) ERTH")
-                }
-                EarthDetailRow(label: "Payout", value: "Shielded ERTH (automatic)")
-            }
-
-            if activeHandle.isEmpty {
-                Text("You need a live @handle in Earth Wallet before entering. Open your Wallet tab to claim one.")
-                    .font(EarthType.bodySmall)
-                    .foregroundStyle(theme.colors.textError)
-            } else if shortfall > 0 {
-                VStack(alignment: .leading, spacing: theme.space.x8) {
-                    Text("Contract tickets spend from your public ERTH balance (needs \(Token.erth.format(shortfall)) more public ERTH).")
-                        .font(EarthType.bodySmall)
-                        .foregroundStyle(theme.colors.textSecondary)
-
-                    if shieldedHave >= shortfall + (BigInt(Fees.forGas(PrivacyWallet.privateGasEstimate)) ?? 50_000) {
-                        EarthButton(title: "Unshield \(Token.erth.format(shortfall)) ERTH First", role: .secondary) {
-                            requestUnshield(amount: UInt64(shortfall))
-                        }
-                    }
-                }
-            } else {
-                EarthButton(title: "Review & Sign Ticket") {
-                    submitLotteryTicket(entry, handle: activeHandle)
-                }
-            }
-        }
-    }
-
-    private func requestUnshield(amount: UInt64) {
-        let receiver = model.address
-        let details = TxController.Details.private(
-            action: "Unshield ERTH",
-            rows: [
-                ("Amount", "\(Token.erth.format(BigInt(amount))) ERTH"),
-                ("To", "Your public account"),
-                ("Purpose", "\(request.appName) ticket"),
-            ]
-        )
-        tx.requestPrivate(details) { privacy in
-            try await privacy.unshield(receiver: receiver, denom: Constants.gasDenom, amount: amount)
-        }
-    }
-
-    private func submitLotteryTicket(_ entry: WalletLinkBridge.LotteryEntry, handle: String) {
-        guard EarthKey.isValidAddress(entry.contract) else {
-            localError = "Invalid contract address from \(request.appName)."
-            return
-        }
-        guard let privacy = model.privacy else {
-            localError = "Shielded wallet is still initializing. Try again in a moment."
-            return
-        }
-
-        let payoutNote: NoteOut
-        do {
-            payoutNote = try privacy.shieldOutput(denom: Constants.gasDenom, amount: 0)
-        } catch {
-            localError = "Could not prepare shielded payout note: \(error.localizedDescription)"
-            return
-        }
-        guard let plaintext = payoutNote.note else {
-            localError = "Could not derive blind payout opening."
-            return
-        }
-
-        let payloadObj: [String: Any] = [
-            "enter_round": [
-                "handle": handle,
-                "payout_rho_hex": plaintext.rho.hex,
-                "payout_rcm_hex": plaintext.rcm.hex,
-                "payout_ciphertext_hex": payoutNote.ciphertext.hexString,
-            ]
-        ]
-        guard let payloadData = try? JSONSerialization.data(withJSONObject: payloadObj, options: [.sortedKeys]) else {
-            localError = "Failed to encode contract message."
-            return
-        }
-
-        let actionTitle = "\(request.appName) · Ticket #\(entry.ticketIndex)"
-        var details = TxController.Details(
-            action: actionTitle,
-            rows: [
-                ("Round", "#\(entry.roundID)"),
-                ("Handle", "@\(handle)"),
-                ("Amount", "\(Token.erth.format(BigInt(entry.amountUerth))) ERTH"),
-                ("ERTH Burn", "\(Token.erth.format(BigInt(entry.burnUerth))) ERTH"),
-                ("Prize Delivery", "Shielded ERTH note"),
-            ],
-            gasLimit: 450_000
-        )
-        details.notes = [
-            "Your ERTH payment enters the \(request.appName) contract publicly; any prize you win is automatically shielded back into your private balance."
-        ]
-
-        WalletLinkBridge.shared.activeTxCallback = (request, actionTitle)
-        onDismiss()
-
-        tx.request(details) { key in
-            let exec = Msg.ExecuteContract(
-                sender: key.address,
-                contract: entry.contract,
-                msg: payloadData,
-                funds: [Coin(denom: Constants.gasDenom, amount: String(entry.amountUerth))]
             )
             return [ProtoAny(typeURL: Msg.ExecuteContract.typeURL, value: exec.encoded())]
         }

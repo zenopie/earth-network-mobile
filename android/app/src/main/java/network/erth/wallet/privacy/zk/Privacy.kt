@@ -59,7 +59,9 @@ object Privacy {
 
     fun idc(idSecret: Fr): Fr = h(TAG_ID, idSecret)
 
-    fun ownerPk(nk: Fr): Fr = h(TAG_OWNER, nk)
+    fun ownerPk(akX: Fr, akY: Fr, nk: Fr): Fr = h(TAG_OWNER, akX, akY, nk)
+
+    fun ownerPk(ak: Grumpkin.Point, nk: Fr): Fr = h(TAG_OWNER, ak.x, ak.y, nk)
 
     /**
      * H(TAG_LEAF, idc, dsc_key, country, activated_at, predecessor_at):

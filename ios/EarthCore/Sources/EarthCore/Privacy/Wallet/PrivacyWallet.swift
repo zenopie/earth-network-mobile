@@ -138,6 +138,20 @@ public final class PrivacyWallet: @unchecked Sendable {
     }
 
     public var address: ShieldedAddress { keys.address }
+    public var fullViewingKey: FullViewingKey { keys.fullViewingKey }
+    public var incomingViewingKey: IncomingViewingKey { keys.incomingViewingKey }
+    public var outgoingViewingKey: OutgoingViewingKey { keys.outgoingViewingKey }
+
+    /// Per-transaction `erthpay1...` payment disclosures recorded for a sent tx hash.
+    public func paymentDisclosures(for txHash: String) -> [(record: PaymentProofRecord, disclosure: PaymentDisclosure)] {
+        guard let sent = store.state.activity.sent.first(where: { $0.hash.caseInsensitiveCompare(txHash) == .orderedSame }) else {
+            return []
+        }
+        return sent.paymentProofs.compactMap { rec in
+            guard let d = try? rec.disclosure(txHash: sent.hash) else { return nil }
+            return (rec, d)
+        }
+    }
 
     /// The identity generation this wallet acts as (PrivacyKeys): its
     /// registration, handle, split and votes are that identity's. A
@@ -489,9 +503,25 @@ public final class PrivacyWallet: @unchecked Sendable {
         let (o, i) = PrivateActivity.coins(poolSpent: PrivateActivity.ofNotes(a.spends), poolBack: back.map { PrivateActivity.coin($0.denom, $0.value) },
                                            stakeSpent: PrivateActivity.ofStake(a.stakeSpends), stakeBack: stakeBack, fee: a.fee)
         let change = back.compactMap { $0.note?.rho.hex } + [a.stake?.out.rho.hex, a.stake?.credit?.out.rho.hex].compactMap { $0 }
+        var proofs: [PaymentProofRecord] = []
+        if let firstBundle = a.bundles.first {
+            for (idx, actAction) in firstBundle.actions.enumerated() where idx <= Int(UInt16.max) {
+                let o = actAction.out
+                guard let recipient = o.recipient, let esk = o.esk, o.value > 0, recipient.ownerPK != own else { continue }
+                let memoStr = o.note.flatMap { String(data: $0.memo, encoding: .utf8) } ?? ""
+                proofs.append(PaymentProofRecord(
+                    actionIndex: UInt16(idx),
+                    recipient: recipient.encode(),
+                    eskHex: esk.map { String(format: "%02x", $0) }.joined(),
+                    denom: o.denom,
+                    value: o.value,
+                    memo: memoStr
+                ))
+            }
+        }
         let tx = SentPrivateTx(hash: hash, kind: act.kind, generation: store.state.generation, counterparty: act.counterparty, fee: a.fee,
                                submittedAt: now(), outs: o, ins: i, change: change, receives: act.receives.compactMap { $0.note?.rho.hex },
-                               spent: (a.spends.map(\.nf) + a.stakeSpends.map(\.nf)).map(\.hex))
+                               spent: (a.spends.map(\.nf) + a.stakeSpends.map(\.nf)).map(\.hex), paymentProofs: proofs)
         store.mutate { $0.activity.record(tx) }
         persistNoThrow()
     }

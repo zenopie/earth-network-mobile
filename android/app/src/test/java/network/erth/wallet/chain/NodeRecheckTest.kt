@@ -115,7 +115,8 @@ class NodeRecheckTest {
     @Test
     fun aPassAgainstAnotherGenesisDoesNotCount() {
         val s = saved()
-        s.m["verified"] = """{"${own.lcd}\n${own.rpc}":{"genesis":"${"0".repeat(64)}","at":$now}}"""
+        val otherGenesis = if (network.erth.wallet.Constants.EARTH_GENESIS_SHA256 == "f".repeat(64)) "e".repeat(64) else "f".repeat(64)
+        s.m["verified"] = """{"${own.lcd}\n${own.rpc}":{"genesis":"$otherGenesis","at":$now}}"""
         NodeConfig.load(s)
         assertEquals(own, NodeConfig.current)
         assertTrue(NodeConfig.isPaused)

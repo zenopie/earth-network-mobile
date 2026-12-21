@@ -41,6 +41,22 @@ func must(err error) {
 	}
 }
 
+func detRK(seed uint64) orchard.Point {
+	return orchard.RandomizeAK(orchard.SpendAuthKey(orchard.ScalarU64(seed+1)), fe(seed+700))
+}
+
+func detSpendSig(seed uint64) []byte {
+	return bytes.Repeat([]byte{byte(seed + 0x33)}, orchard.SpendAuthSigSize)
+}
+
+func detOutCT(seed uint64) []byte {
+	b := make([]byte, privacy.OutCiphertextBytes)
+	for i := range b {
+		b[i] = byte(seed) ^ byte(i)
+	}
+	return b
+}
+
 func bundle(seed uint64, bal ...shieldedtypes.ValueBalance) shieldedtypes.Bundle {
 	b := shieldedtypes.Bundle{Balances: bal, BindingSig: bytes.Repeat([]byte{byte(seed)}, orchard.BindingSigSize)}
 	for i := uint64(0); i < 2; i++ {
@@ -49,6 +65,7 @@ func bundle(seed uint64, bal ...shieldedtypes.ValueBalance) shieldedtypes.Bundle
 		b.Actions = append(b.Actions, shieldedtypes.Action{
 			Anchor: fb(s + 1), Nullifier: fb(s + 2), Commitment: fb(s + 3), Cv: orchard.PointBytes(cv),
 			Ciphertext: []byte(fmt.Sprintf("ct-%d", s)), Proof: []byte{0xde, 0xad, byte(s)},
+			Rk: orchard.PointBytes(detRK(s)), SpendAuthSig: detSpendSig(s), OutCiphertext: detOutCT(s),
 		})
 	}
 	return b
@@ -63,7 +80,8 @@ func stakeProof(seed uint64, spends int, creates, credits, clears bool) stakingt
 	p := stakingtypes.StakeProof{Proof: []byte{0x5e, byte(seed)}, Anchor: fb(seed),
 		GroundworksTags: [][]byte{fb(seed + 8), fb(seed + 9)},
 		Commitment: zero, CreditNullifier: zero, CreditCommitment: zero, DebtRoot: zero,
-		CreditGroundworksTag: zero, VoteTag: zero, CreditVoteTag: zero, PendingKey: zero}
+		CreditGroundworksTag: zero, VoteTag: zero, CreditVoteTag: zero, PendingKey: zero,
+		Rk: orchard.PointBytes(detRK(seed)), SpendAuthSig: detSpendSig(seed)}
 	for i := 0; i < 2; i++ {
 		nf := zero
 		if i < spends {
@@ -221,7 +239,8 @@ func main() {
 		Stake: stakeProof(380, 1, true, true, true), CreditVintage: cur})
 	opts := []*govv1.WeightedVoteOption{{Option: govv1.OptionYes, Weight: "1.000000000000000000"}}
 	add("stake_vote_vintage", &stakingtypes.MsgStakeVote{Bundle: fee(360, 2000), ProposalId: 7, Validator: val, Options: opts, Weight: 999, Proof: []byte{0x70, 0x7e},
-		VoteNullifiers: [][]byte{fb(361), fb(362)}, DebtRoot: fb(363), Vintage: 202611})
+		VoteNullifiers: [][]byte{fb(361), fb(362)}, DebtRoot: fb(363), Vintage: 202611,
+		Rk: orchard.PointBytes(detRK(360)), SpendAuthSig: detSpendSig(360)})
 	out["msgs"] = msgs
 
 	// The circuits' public inputs as the chain lays them out (StakeLanes(vc), VotePublicInputs(vc)).
@@ -247,7 +266,8 @@ func main() {
 		}
 		pis[name] = ss
 	}
-	vm := &stakingtypes.MsgStakeVote{ProposalId: 7, Validator: val, Weight: 999, VoteNullifiers: [][]byte{fb(361), fb(362)}, DebtRoot: fb(363), Vintage: 202611}
+	vm := &stakingtypes.MsgStakeVote{ProposalId: 7, Validator: val, Weight: 999, VoteNullifiers: [][]byte{fb(361), fb(362)}, DebtRoot: fb(363), Vintage: 202611,
+		Rk: orchard.PointBytes(detRK(360)), SpendAuthSig: detSpendSig(360)}
 	vin := vm.VotePublicInputs(vc, fb(131), fb(132), fe(77))
 	vs := make([]string, len(vin))
 	for i := range vin {

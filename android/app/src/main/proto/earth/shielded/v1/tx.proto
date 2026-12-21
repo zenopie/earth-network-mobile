@@ -12,7 +12,7 @@ import "cosmos/base/v1beta1/coin.proto";
 // tx.proto are canonical.
 
 // Action is one spend and one output of a bundle (circuits/action). Public
-// inputs: anchor, nullifier, commitment, cv_x, cv_y, sighash.
+// inputs: anchor, nullifier, commitment, cv_x, cv_y, rk_x, rk_y, sighash.
 message Action {
   bytes anchor = 1;
   bytes nullifier = 2;
@@ -21,6 +21,12 @@ message Action {
   bytes cv = 4;
   bytes ciphertext = 5;
   bytes proof = 6;
+  // Re-randomized spend-authorization public key rk = ak + alpha*G_SPEND (64 bytes, x || y).
+  bytes rk = 7;
+  // Grumpkin Schnorr spend-authorization signature over the msg's sighash (96 bytes).
+  bytes spend_auth_sig = 8;
+  // Outgoing viewing ciphertext ("earth.out.v1", 80 bytes): recipient_ek_pub || esk encrypted under ovk.
+  bytes out_ciphertext = 9;
 }
 
 // ValueBalance is value of one denom leaving the pool through a bundle.
@@ -51,4 +57,15 @@ message MsgSend {
   Bundle bundle = 1;
   string receiver = 2;
   uint64 fee = 3;
+}
+
+// MsgExecuteContractPrivate: anonymous shielded CosmWasm contract execution.
+message MsgExecuteContractPrivate {
+  Bundle bundle = 1;
+  string contract = 2;
+  bytes msg = 3;
+  uint64 wasm_gas_limit = 4;
+  uint64 fee = 5;
+  bytes refund_pc = 6;
+  bytes refund_ciphertext = 7;
 }

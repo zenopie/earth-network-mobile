@@ -4,8 +4,8 @@
 //!
 //! Delegated stake (derth/<valoper>) lives in its own append-only tree, never
 //! in the shielded pool, and can never change owner: every note this circuit
-//! spends or creates belongs to the one owner_pk = H(TAG_OWNER, nk) the prover
-//! knows nk for.
+//! spends or creates belongs to the one owner_pk = H(TAG_OWNER, ak_x, ak_y, nk)
+//! the prover knows (ak, nk) for.
 //!
 //!   spc    = H(TAG_SPC, owner_pk, rho, rcm)
 //!   cm     = H(TAG_STAKE, asset, amount, spc, label)
@@ -70,11 +70,12 @@
 //!   anchor, asset, nf_0, nf_1, cm_out, v_in, v_out, clear_before, debt_root,
 //!   cr_asset, cr_nf, cr_cm, cr_v_in, cr_move_time,
 //!   gw_0, gw_1, cr_gw, gw_out, w_out, cr_gw_out, cr_w_out,
-//!   p_key, p_time, p_ex, sighash
+//!   p_key, p_time, p_ex, rk_x, rk_y, sighash
 
 use privacy_core::{bind, debt_retained, DEPTH, merkle_root, owner_pk};
 use privacy_core::{stake_cm, stake_gw, stake_label, stake_nf, stake_pc};
 use privacy_core::{debt_leaf, h5, TAG_STAKE};
+use privacy_core::value::randomize_ak;
 
 /// One input of `asset` with commitment label `label`: a real note under
 /// anchor (amount != 0) with its nullifier and Groundworks tag, or a padding
@@ -125,6 +126,9 @@ fn create(opk: Field, asset: Field, amount: u64, rho: Field, rcm: Field, label: 
 }
 
 fn main(
+    ak_x: Field,
+    ak_y: Field,
+    alpha: Field,
     nk: Field,
     in_amount: [u64; 2],
     in_rho: [Field; 2],
@@ -175,9 +179,13 @@ fn main(
     p_key: pub Field,
     p_time: pub u64,
     p_ex: pub u64,
+    rk_x: pub Field,
+    rk_y: pub Field,
     sighash: pub Field,
 ) {
-    let opk = owner_pk(nk);
+    let rk = randomize_ak(ak_x, ak_y, alpha);
+    assert((rk.x == rk_x) & (rk.y == rk_y), "bad randomized spend key");
+    let opk = owner_pk(ak_x, ak_y, nk);
     let nf = [nf_0, nf_1];
     let gw = [gw_0, gw_1];
 
@@ -260,7 +268,20 @@ fn main(
 
 // ---------------------------------------------------------------- tests
 
+use privacy_core::value::G_SPEND;
+use std::embedded_curve_ops::{EmbeddedCurvePoint, EmbeddedCurveScalar, multi_scalar_mul};
+
+global ASK: Field = 0x61736b;
+global ALPHA: Field = 0x616c706861;
 global NK: Field = 0x5eed;
+
+fn test_ak() -> EmbeddedCurvePoint {
+    multi_scalar_mul([G_SPEND], [EmbeddedCurveScalar::from_field(ASK)])
+}
+
+fn test_rk() -> EmbeddedCurvePoint {
+    test_ak() + multi_scalar_mul([G_SPEND], [EmbeddedCurveScalar::from_field(ALPHA)])
+}
 global ASSET: Field = 0xde27;
 global CR_ASSET: Field = 0xde28;
 global SIGHASH: Field = 0x5164;
@@ -358,7 +379,8 @@ fn label_of(mk: Field, mt: u64, ex: u64) -> Field {
 /// H(TAG_STAKE, asset, amount, spc, label) for any u64 amount (stake_cm
 /// without its bound).
 fn cm_of(nk: Field, asset: Field, amount: u64, rho: Field, rcm: Field, label: Field) -> Field {
-    h5(TAG_STAKE, asset, amount as Field, stake_pc(owner_pk(nk), rho, rcm), label)
+    let ak = test_ak();
+    h5(TAG_STAKE, asset, amount as Field, stake_pc(owner_pk(ak.x, ak.y, nk), rho, rcm), label)
 }
 
 fn leaf(asset: Field, i: In) -> Field {
@@ -517,7 +539,12 @@ fn with_credit(s: St, cr_in: In, cr_out: Out, cr_v_in: u64, move_time: u64) -> S
 }
 
 fn prove(s: St) {
+    let ak = test_ak();
+    let rk = test_rk();
     main(
+        ak.x,
+        ak.y,
+        ALPHA,
         s.nk,
         [s.ins[0].amount, s.ins[1].amount],
         [s.ins[0].rho, s.ins[1].rho],
@@ -568,6 +595,8 @@ fn prove(s: St) {
         s.p_key,
         s.p_time,
         s.p_ex,
+        rk.x,
+        rk.y,
         SIGHASH,
     );
 }

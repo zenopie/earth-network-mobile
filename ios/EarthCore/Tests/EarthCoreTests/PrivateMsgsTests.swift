@@ -1,3 +1,4 @@
+import BigInt
 import XCTest
 @testable import EarthCore
 
@@ -8,6 +9,9 @@ final class PrivateMsgsTests: XCTestCase {
     let chainID = "earth-1"
     func fb(_ i: UInt64) -> Data { Vectors.fe(i).bytes }
     func bs(_ s: String) -> Data { Data(s.utf8) }
+    func detRK(_ seed: UInt64) -> Data { Grumpkin.randomizeAK(Grumpkin.spendAuthKey(ask: BigUInt(seed + 1)), alpha: Vectors.fe(seed + 700)).bytes }
+    func detSpendSig(_ seed: UInt64) -> Data { Data(repeating: UInt8(truncatingIfNeeded: seed &+ 0x33), count: Grumpkin.spendAuthSigBytes) }
+    func detOutCT(_ seed: UInt64) -> Data { Data((0 ..< NoteCipher.outCiphertextBytes).map { UInt8(truncatingIfNeeded: Int(seed) ^ $0) }) }
     func addr(_ b: Int) -> String {
         try! Bech32.encode(hrp: "earth", data: Bech32.convertBits((0 ..< 20).map { UInt8(b + $0) }, from: 8, to: 5, pad: true))
     }
@@ -19,7 +23,8 @@ final class PrivateMsgsTests: XCTestCase {
             let cv = Grumpkin.valueCommit(assetSpend: PrivacyHash.assetID("uerth"), vSpend: 1000 + x, assetOut: PrivacyHash.assetID("uanml"),
                                           vOut: x, rcv: Vectors.fe(x + 500))
             actions.append(ShieldedAction(anchor: fb(x + 1), nullifier: fb(x + 2), commitment: fb(x + 3), cv: cv.bytes, ciphertext: bs("ct-\(x)"),
-                                  proof: Data([0xde, 0xad, UInt8(truncatingIfNeeded: x)])))
+                                  proof: Data([0xde, 0xad, UInt8(truncatingIfNeeded: x)]),
+                                  rk: detRK(x), spendAuthSig: detSpendSig(x), outCiphertext: detOutCT(x)))
         }
         return ShieldedBundle(actions: actions, balances: bal.map { ValueBalance(denom: $0.0, amount: $0.1) },
                       bindingSig: Data(repeating: UInt8(truncatingIfNeeded: seed), count: 96))
@@ -44,7 +49,8 @@ final class PrivateMsgsTests: XCTestCase {
                    creditCiphertext: credits ? sct(Int(seed) + 1) : Data(),
                    clearBefore: clears ? 1_790_000_000 + seed : 0, debtRoot: clears ? fb(seed + 6) : zero32,
                    groundworksTags: [fb(seed + 8), fb(seed + 9)], creditGroundworksTag: credits ? fb(seed + 10) : zero32,
-                   voteTag: zero32, voteWeight: 0, creditVoteTag: zero32, creditVoteWeight: 0, pendingKey: zero32)
+                   voteTag: zero32, voteWeight: 0, creditVoteTag: zero32, creditVoteWeight: 0, pendingKey: zero32,
+                   rk: detRK(seed), spendAuthSig: detSpendSig(seed))
     }
 
     /// main.go pending: lane A's vote with a kept label's exposure pending (key seed+13).
@@ -121,9 +127,11 @@ final class PrivateMsgsTests: XCTestCase {
         "undelegate_whole": MsgShieldedUndelegate(bundle: fee(102, 2000), validator: validator, amount: 400_000, stake: stake(102, 2, true),
                                                   pc: fb(103), ciphertext: bct(103)),
         "stake_vote": MsgStakeVote(bundle: fee(120, 2000), proposalID: 5, validator: validator, options: opts, weight: 400_000,
-                                   proof: Data([0x70, 0x7e]), voteNullifiers: [fb(121), fb(122)], debtRoot: DebtTree.emptyRoot.bytes),
+                                   proof: Data([0x70, 0x7e]), voteNullifiers: [fb(121), fb(122)], debtRoot: DebtTree.emptyRoot.bytes,
+                                   rk: detRK(120), spendAuthSig: detSpendSig(120)),
         "stake_vote_two": MsgStakeVote(bundle: fee(127, 2000), proposalID: 6, validator: validator, options: opts, weight: 999,
-                                       proof: Data([0x70, 0x7e]), voteNullifiers: [fb(128), fb(129)], debtRoot: fb(130)),
+                                       proof: Data([0x70, 0x7e]), voteNullifiers: [fb(128), fb(129)], debtRoot: fb(130),
+                                       rk: detRK(127), spendAuthSig: detSpendSig(127)),
         "delegate_vote": MsgShieldedDelegate(bundle: fee(140, 502_000), validator: validator, amount: 500_000, derth: 449_995,
                                              stake: voting(stake(140, 1, true), 140, 849_995), groundworksSplit: [w(2, 100)]),
         "restake_vote": MsgRestake(bundle: fee(150, 2000), validator: validator, stake: voting(stake(150, 2, true), 150, 1_200_000),
@@ -190,12 +198,12 @@ final class PrivateMsgsTests: XCTestCase {
             let m = msgs[name] as! any PrivateMsg
             let got = try ChainLayout.stakePublicInputs(m.stakeProof!, ChainLayout.lanes(m), Vectors.fe(77))
             XCTAssertEqual(want[name] as? [String], got.map(\.hex), name)
-            XCTAssertEqual(25, got.count)
+            XCTAssertEqual(27, got.count)
         }
         let vote = msgs["stake_vote_two"] as! MsgStakeVote
         let got = try ChainLayout.votePublicInputs(vote, noteRoot: Vectors.fe(131), nfRoot: Vectors.fe(132), sighash: Vectors.fe(77))
         XCTAssertEqual(want["stake_vote"] as? [String], got.map(\.hex))
-        XCTAssertEqual(9, got.count)
+        XCTAssertEqual(11, got.count)
     }
 
     func testBindingAndFieldEncodings() throws {

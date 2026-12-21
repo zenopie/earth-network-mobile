@@ -1,5 +1,7 @@
 package network.erth.wallet.privacy
 
+import network.erth.wallet.privacy.keys.PaymentDisclosure
+import network.erth.wallet.privacy.keys.ShieldedAddress
 import network.erth.wallet.privacy.note.NoteOrigin
 import network.erth.wallet.privacy.note.OwnedNote
 import network.erth.wallet.privacy.note.OwnedStakeNote
@@ -65,6 +67,67 @@ data class ActivityCoin(val denom: String, val amount: Long)
  * [failure] once the wallet learns it failed (the broadcast's wait, or the
  * checks sync already makes on a tx it marked notes for).
  */
+/**
+ * Per-output data recorded on a sent transaction so the sender can export
+ * a zero-trust per-transaction payment disclosure (`erthpay1...`) later.
+ */
+data class PaymentProofRecord(
+    val actionIndex: Int,
+    val recipient: String,
+    val eskHex: String,
+    val denom: String,
+    val value: Long,
+    val memo: String = "",
+) {
+    /** Encodes this record + its tx hash into an `erthpay1...` payment disclosure. */
+    fun disclosure(txHash: String): PaymentDisclosure {
+        val hashBytes = hexToBytes(txHash)
+        require(hashBytes.size == 32) { "tx hash must be 32 bytes hex" }
+        val eskBytes = hexToBytes(eskHex)
+        require(eskBytes.size == 32) { "esk must be 32 bytes hex" }
+        val addr = ShieldedAddress.decode(recipient)
+        return PaymentDisclosure(hashBytes, actionIndex, addr, eskBytes)
+    }
+
+    companion object {
+        private fun hexToBytes(hex: String): ByteArray {
+            val s = hex.trim()
+            require(s.length % 2 == 0) { "odd hex length" }
+            return ByteArray(s.length / 2) { i -> s.substring(2 * i, 2 * i + 2).toInt(16).toByte() }
+        }
+    }
+}
+
+/**
+ * An outgoing note recovered via our OutgoingViewingKey (`ovk`) from an
+ * action's `out_ciphertext` during sync (survives full mnemonic restore!).
+ */
+data class OutgoingNote(
+    val position: Long,
+    val height: Long,
+    val denom: String,
+    val value: Long,
+    val recipientEkPubHex: String,
+    val eskHex: String,
+    val memo: ByteArray = ByteArray(0),
+) {
+    override fun equals(other: Any?): Boolean =
+        other is OutgoingNote && position == other.position && height == other.height && denom == other.denom &&
+            value == other.value && recipientEkPubHex == other.recipientEkPubHex && eskHex == other.eskHex &&
+            memo.contentEquals(other.memo)
+
+    override fun hashCode(): Int {
+        var r = position.hashCode()
+        r = 31 * r + height.hashCode()
+        r = 31 * r + denom.hashCode()
+        r = 31 * r + value.hashCode()
+        r = 31 * r + recipientEkPubHex.hashCode()
+        r = 31 * r + eskHex.hashCode()
+        r = 31 * r + memo.contentHashCode()
+        return r
+    }
+}
+
 data class SentPrivateTx(
     val hash: String,
     val kind: PrivateActivityKind,
@@ -81,6 +144,8 @@ data class SentPrivateTx(
     /** The block's time when the wallet learned it from the broadcast's wait. */
     val time: Long? = null,
     val failure: String? = null,
+    /** Per-tx payment disclosure material for outgoing payments in this tx. */
+    val paymentProofs: List<PaymentProofRecord> = emptyList(),
 )
 
 /**
@@ -178,11 +243,32 @@ class ActivityLog {
 
         private fun strings(a: JSONArray?): List<String> = (0 until (a?.length() ?: 0)).map { a!!.getString(it) }
 
+        private fun paymentProofsJson(ps: List<PaymentProofRecord>) = JSONArray().apply {
+            ps.forEach { p ->
+                put(JSONObject().put("action_index", p.actionIndex).put("recipient", p.recipient).put("esk_hex", p.eskHex)
+                    .put("denom", p.denom).put("value", p.value).put("memo", p.memo))
+            }
+        }
+
+        private fun paymentProofsFrom(a: JSONArray?): List<PaymentProofRecord> =
+            (0 until (a?.length() ?: 0)).map { i ->
+                val o = a!!.getJSONObject(i)
+                PaymentProofRecord(
+                    actionIndex = o.getInt("action_index"),
+                    recipient = o.getString("recipient"),
+                    eskHex = o.getString("esk_hex"),
+                    denom = o.getString("denom"),
+                    value = o.getLong("value"),
+                    memo = o.optString("memo"),
+                )
+            }
+
         private fun sentJson(t: SentPrivateTx) = JSONObject()
             .put("hash", t.hash).put("kind", t.kind.name).put("generation", t.generation).put("counterparty", t.counterparty)
             .put("fee", t.fee).put("submitted_at", t.submittedAt).put("outs", coins(t.outs)).put("ins", coins(t.ins))
             .put("change", JSONArray(t.change)).put("receives", JSONArray(t.receives)).put("spent", JSONArray(t.spent))
             .put("height", t.height ?: JSONObject.NULL).put("time", t.time ?: JSONObject.NULL).put("failure", t.failure ?: JSONObject.NULL)
+            .put("payment_proofs", paymentProofsJson(t.paymentProofs))
 
         private fun sentFromJson(o: JSONObject): SentPrivateTx? {
             val kind = PrivateActivityKind.of(o.optString("kind")) ?: return null
@@ -192,6 +278,7 @@ class ActivityLog {
                 change = strings(o.optJSONArray("change")), receives = strings(o.optJSONArray("receives")), spent = strings(o.optJSONArray("spent")),
                 height = if (o.isNull("height")) null else o.optLong("height"), time = if (o.isNull("time")) null else o.optLong("time"),
                 failure = if (o.isNull("failure")) null else o.optString("failure"),
+                paymentProofs = paymentProofsFrom(o.optJSONArray("payment_proofs")),
             )
         }
     }

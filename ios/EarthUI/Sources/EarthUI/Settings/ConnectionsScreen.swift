@@ -96,7 +96,7 @@ struct ConnectionsScreen: View {
                     Text(app.appName)
                         .font(EarthType.body).fontWeight(.semibold)
                         .foregroundStyle(theme.colors.textPrimary)
-                    Text("\(app.scheme):// · \(syncSubtitle(app))")
+                    Text("\(app.scope.label) · \(syncSubtitle(app))")
                         .font(EarthType.bodySmall)
                         .foregroundStyle(theme.colors.textTertiary)
                 }
@@ -105,28 +105,6 @@ struct ConnectionsScreen: View {
             }
 
             HStack(spacing: theme.space.x8) {
-                Button {
-                    syncApp(app)
-                } label: {
-                    HStack(spacing: 6) {
-                        if syncingID == app.id {
-                            ProgressView()
-                                .controlSize(.mini)
-                        } else {
-                            Image(systemName: "arrow.clockwise")
-                                .font(.system(size: 12, weight: .semibold))
-                        }
-                        Text(syncingID == app.id ? "Syncing…" : "Sync balances")
-                            .font(EarthType.bodySmall).fontWeight(.semibold)
-                    }
-                    .foregroundStyle(theme.colors.textPrimary)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(theme.colors.bgSecondary, in: .capsule)
-                }
-                .buttonStyle(.plain)
-                .disabled(syncingID != nil)
-
                 Button {
                     bridge.disconnect(id: app.id)
                 } label: {
@@ -144,15 +122,6 @@ struct ConnectionsScreen: View {
         }
         .padding(.horizontal, theme.space.gutter)
         .padding(.vertical, theme.space.x16)
-    }
-
-    private func syncApp(_ app: WalletLinkBridge.ConnectedApp) {
-        syncingID = app.id
-        Task {
-            await model.refresh()
-            bridge.publishSharedSnapshot(model: model)
-            syncingID = nil
-        }
     }
 
     private func syncSubtitle(_ app: WalletLinkBridge.ConnectedApp) -> String {

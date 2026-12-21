@@ -67,6 +67,7 @@ import network.erth.wallet.privacy.zk.DebtTree
 import network.erth.wallet.privacy.zk.Merkle
 import network.erth.wallet.privacy.chain.PrivacyQueries
 import network.erth.wallet.privacy.zk.Fr
+import network.erth.wallet.privacy.zk.Grumpkin
 import network.erth.wallet.privacy.zk.Privacy
 import network.erth.wallet.privacy.handles.HandleEntry
 import network.erth.wallet.privacy.handles.Handles
@@ -212,12 +213,20 @@ internal fun PrivacyWallet.stakeVoteOnce(proposalId: Long, denom: String, ctx: V
     }
     if (chosen.isEmpty()) throw SpentBeforeSnapshot()
     val weight = voteWeight(Amounts.satSum(slots) { it.value(d.root)!! })
+    val ak = keys.ak
+    val ask = keys.ask
+    val alpha = BundlePlan.randomAlpha(ask)
+    val rk = Grumpkin.randomizeAK(ak, alpha)
+    val rsk = Grumpkin.randomizeASK(ask, alpha)
     val used = chosen.map { Privacy.voteNf(keys.nk, it.rho, it.position, proposalId) }
     val layout = VoteLayout.random(slots.size)
     val vnfs = layout.vnfs(keys.nk, slots, proposalId)
     val asset = Privacy.assetId(denom)
-    val vote = VoteWitnessSpec(vnfs) { sighash ->
-        VoteWitness(keys.nk, slots, layout, snap.root, nfRoot, d.root, asset, weight, proposalId, sighash)
+    val vote = VoteWitnessSpec(vnfs, rk, sign = { sighash ->
+        val rnd = ByteArray(32).also { java.security.SecureRandom().nextBytes(it) }
+        Grumpkin.signSpendAuth(rsk, sighash, rnd)
+    }) { sighash ->
+        VoteWitness(ak, alpha, keys.nk, slots, layout, snap.root, nfRoot, d.root, asset, weight, proposalId, sighash, rk)
     }
     // Whether the tx reached a mempool (and so may have landed, fee paid).
     var sent = false

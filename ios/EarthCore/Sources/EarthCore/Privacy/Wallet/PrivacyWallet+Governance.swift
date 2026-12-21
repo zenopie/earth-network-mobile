@@ -161,15 +161,22 @@ extension PrivacyWallet {
         guard !chosen.isEmpty else { throw SpentBeforeSnapshot() }
         let weight = try Self.voteWeight(slots.reduce(UInt64(0)) { Snapshot.satAdd63($0, $1.value(debtRoot: d.root) ?? 0) })
         let nk = keys.nk
+        let ak = keys.ak
+        let ask = keys.ask
+        let alpha = BundlePlan.randomAlpha(ask: ask)
+        let rk = Grumpkin.randomizeAK(ak, alpha: alpha)
+        let rsk = Grumpkin.randomizeASK(ask, alpha: alpha)
         let used = chosen.map { PrivacyHash.voteNF(nk: nk, rho: $0.rho, position: $0.position, proposalID: proposalID) }
         let layout = try VoteLayout.random(used: slots.count)
         let vnfs = layout.vnfs(nk: nk, slots: slots, proposalID: proposalID)
         let asset = PrivacyHash.assetID(denom)
         let voteSlots = slots
         let debtRoot = d.root
-        let vote = try VoteWitnessSpec(vnfs: vnfs) { sighash in
-            try VoteWitness(nk: nk, slots: voteSlots, layout: layout, noteRoot: snap.root, nfRoot: nfRoot, debtRoot: debtRoot, asset: asset, weight: weight,
-                            proposalID: proposalID, sighash: sighash)
+        let vote = try VoteWitnessSpec(vnfs: vnfs, rk: rk, sign: { sighash in
+            Grumpkin.signSpendAuth(rsk: rsk, sighash: sighash, rnd: NotePlaintext.randomBytes(32))
+        }) { sighash in
+            try VoteWitness(ak: ak, alpha: alpha, nk: nk, slots: voteSlots, layout: layout, noteRoot: snap.root, nfRoot: nfRoot, debtRoot: debtRoot, asset: asset, weight: weight,
+                            proposalID: proposalID, sighash: sighash, rk: rk)
         }
         let sent = Sent()
         do {

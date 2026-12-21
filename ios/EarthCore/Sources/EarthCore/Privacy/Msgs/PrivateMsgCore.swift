@@ -24,10 +24,15 @@ public struct ShieldedAction: ProtoMessage, Equatable, Sendable {
     public var cv: Data
     public var ciphertext: Data
     public var proof: Data
+    public var rk: Data
+    public var spendAuthSig: Data
+    public var outCiphertext: Data
 
-    public init(anchor: Data, nullifier: Data, commitment: Data, cv: Data, ciphertext: Data, proof: Data) {
+    public init(anchor: Data, nullifier: Data, commitment: Data, cv: Data, ciphertext: Data, proof: Data,
+                rk: Data = Data(), spendAuthSig: Data = Data(), outCiphertext: Data = Data()) {
         self.anchor = anchor; self.nullifier = nullifier; self.commitment = commitment; self.cv = cv
         self.ciphertext = ciphertext; self.proof = proof
+        self.rk = rk; self.spendAuthSig = spendAuthSig; self.outCiphertext = outCiphertext
     }
 
     public func encoded() -> Data {
@@ -38,12 +43,17 @@ public struct ShieldedAction: ProtoMessage, Equatable, Sendable {
         w.bytes(4, cv)
         w.bytes(5, ciphertext)
         w.bytes(6, proof)
+        w.bytes(7, rk)
+        w.bytes(8, spendAuthSig)
+        w.bytes(9, outCiphertext)
         return w.data
     }
 
     public static func decode(_ d: Data) throws -> ShieldedAction {
         let f = try ProtoFields(d)
-        return ShieldedAction(anchor: f.bytes(1), nullifier: f.bytes(2), commitment: f.bytes(3), cv: f.bytes(4), ciphertext: f.bytes(5), proof: f.bytes(6))
+        return ShieldedAction(anchor: f.bytes(1), nullifier: f.bytes(2), commitment: f.bytes(3), cv: f.bytes(4),
+                              ciphertext: f.bytes(5), proof: f.bytes(6),
+                              rk: f.bytes(7), spendAuthSig: f.bytes(8), outCiphertext: f.bytes(9))
     }
 }
 
@@ -135,13 +145,19 @@ public struct StakeProof: ProtoMessage, Equatable, Sendable {
     public var pendingKey: Data
     public var pendingTime: UInt64
     public var pendingExposed: UInt64
+    /// Re-randomized spend-authorization key rk = ak + alpha*G_SPEND (64 bytes)
+    /// and Grumpkin Schnorr signature over the msg's sighash (96 bytes).
+    public var rk: Data
+    public var spendAuthSig: Data
 
     public init(proof: Data, anchor: Data, nullifiers: [Data], commitment: Data, ciphertext: Data,
                 creditNullifier: Data, creditCommitment: Data, creditCiphertext: Data, clearBefore: UInt64, debtRoot: Data,
                 groundworksTags: [Data], creditGroundworksTag: Data, voteTag: Data, voteWeight: UInt64,
                 creditVoteTag: Data, creditVoteWeight: UInt64,
-                pendingKey: Data = Data(count: 32), pendingTime: UInt64 = 0, pendingExposed: UInt64 = 0) {
+                pendingKey: Data = Data(count: 32), pendingTime: UInt64 = 0, pendingExposed: UInt64 = 0,
+                rk: Data = Data(), spendAuthSig: Data = Data()) {
         self.pendingKey = pendingKey; self.pendingTime = pendingTime; self.pendingExposed = pendingExposed
+        self.rk = rk; self.spendAuthSig = spendAuthSig
         self.proof = proof; self.anchor = anchor; self.nullifiers = nullifiers
         self.commitment = commitment; self.ciphertext = ciphertext; self.creditNullifier = creditNullifier
         self.creditCommitment = creditCommitment; self.creditCiphertext = creditCiphertext; self.clearBefore = clearBefore; self.debtRoot = debtRoot
@@ -170,6 +186,8 @@ public struct StakeProof: ProtoMessage, Equatable, Sendable {
         w.bytes(22, pendingKey)
         w.uint64(23, pendingTime)
         w.uint64(24, pendingExposed)
+        w.bytes(25, rk)
+        w.bytes(26, spendAuthSig)
         return w.data
     }
 
@@ -180,7 +198,8 @@ public struct StakeProof: ProtoMessage, Equatable, Sendable {
                           creditCiphertext: f.bytes(13), clearBefore: f.uint64(14), debtRoot: f.bytes(15),
                           groundworksTags: f.repeatedBytes(16), creditGroundworksTag: f.bytes(17), voteTag: f.bytes(18),
                           voteWeight: f.uint64(19), creditVoteTag: f.bytes(20), creditVoteWeight: f.uint64(21),
-                          pendingKey: f.bytes(22), pendingTime: f.uint64(23), pendingExposed: f.uint64(24))
+                          pendingKey: f.bytes(22), pendingTime: f.uint64(23), pendingExposed: f.uint64(24),
+                          rk: f.bytes(25), spendAuthSig: f.bytes(26))
     }
 }
 
@@ -397,14 +416,21 @@ public enum PrivateMsgs {
     static func u(_ v: UInt64) -> Fr { PrivacyHash.u64(v) }
 
     /// zk/orchard ShieldedBundle.Digest:
-    /// H(TAG_BUNDLE, N, [anchor_i, nf_i, cm_i, cvx_i, cvy_i, Bytes(ct_i)]..., M, [AssetID(denom_j), amount_j]...).
+    /// H(TAG_BUNDLE, N, [anchor_i, nf_i, cm_i, cvx_i, cvy_i, rkx_i, rky_i, Bytes(ct_i), Bytes(out_ct_i)]..., M, [AssetID(denom_j), amount_j]...).
     public static func digest(_ b: ShieldedBundle) throws -> Fr {
         var xs: [Fr] = [tagBundle, u(UInt64(b.actions.count))]
-        xs.reserveCapacity(3 + 6 * b.actions.count + 2 * b.balances.count)
+        xs.reserveCapacity(3 + 9 * b.actions.count + 2 * b.balances.count)
         for a in b.actions {
             guard a.cv.count == 64 else { throw Error.shape("cv is 64 bytes") }
+            guard a.rk.count == 64 else { throw Error.shape("rk is 64 bytes") }
             let cv = Data(a.cv)
-            xs += [try f(a.anchor), try f(a.nullifier), try f(a.commitment), try f(cv.prefix(32)), try f(cv.suffix(32)), bytes(a.ciphertext)]
+            let rk = Data(a.rk)
+            xs += [
+                try f(a.anchor), try f(a.nullifier), try f(a.commitment),
+                try f(cv.prefix(32)), try f(cv.suffix(32)),
+                try f(rk.prefix(32)), try f(rk.suffix(32)),
+                bytes(a.ciphertext), bytes(a.outCiphertext),
+            ]
         }
         xs.append(u(UInt64(b.balances.count)))
         for bal in b.balances { xs += [PrivacyHash.assetID(bal.denom), u(bal.amount)] }
@@ -425,13 +451,31 @@ public enum PrivateMsgs {
         return Grumpkin.verifyBinding(bvk: bvk, sighash: sighash, sig: b.bindingSig)
     }
 
+    /// Whether every action's spend-authorization signature holds over `sighash` (the chain's CheckSpendAuths).
+    public static func checkSpendAuths(_ b: ShieldedBundle, sighash: Fr) -> Bool {
+        for a in b.actions {
+            guard let rk = try? Grumpkin.Point(bytes: a.rk),
+                  Grumpkin.verifySpendAuth(rk: rk, sighash: sighash, sig: a.spendAuthSig) else { return false }
+        }
+        return true
+    }
+
     /// StakeFields: anchor, nf_0, nf_1, cm, Bytes(ct), credit_nf, credit_cm,
     /// Bytes(credit_ct), clear_before, debt_root, gw_0, gw_1, credit_gw,
     /// vote_tag, vote_weight, credit_vote_tag, credit_vote_weight,
-    /// pending_key, pending_time, pending_exposed (an absent ciphertext is
-    /// Bytes of nothing).
+    /// pending_key, pending_time, pending_exposed, rk_x, rk_y.
     public static func stakeFields(_ p: StakeProof) throws -> [Fr] {
         func at(_ xs: [Data], _ i: Int) -> Data? { i < xs.count ? xs[i] : nil }
+        let rkX: Fr
+        let rkY: Fr
+        if p.rk.count == 64 {
+            let rk = Data(p.rk)
+            rkX = try fieldOrZero(rk.prefix(32))
+            rkY = try fieldOrZero(rk.suffix(32))
+        } else {
+            rkX = .zero
+            rkY = .zero
+        }
         return [
             try fieldOrZero(p.anchor), try fieldOrZero(at(p.nullifiers, 0)), try fieldOrZero(at(p.nullifiers, 1)),
             try fieldOrZero(p.commitment), bytes(p.ciphertext),
@@ -440,6 +484,7 @@ public enum PrivateMsgs {
             try fieldOrZero(at(p.groundworksTags, 0)), try fieldOrZero(at(p.groundworksTags, 1)), try fieldOrZero(p.creditGroundworksTag),
             try fieldOrZero(p.voteTag), u(p.voteWeight), try fieldOrZero(p.creditVoteTag), u(p.creditVoteWeight),
             try fieldOrZero(p.pendingKey), u(p.pendingTime), u(p.pendingExposed),
+            rkX, rkY,
         ]
     }
 
@@ -505,6 +550,7 @@ public enum PrivateMsgs {
     public static let moduleAccounts = [
         "fee_collector", "distribution", "mint", "bonded_tokens_pool", "not_bonded_tokens_pool", "gov", "nft", "transfer",
         "interchainaccounts", "shielded", "shieldedstaking", "dex", "allocation", "personhood", "earth", "wasm",
+        "wasm_vault", "wasm_private_caller",
     ]
 
     public static func moduleAddress(_ name: String) -> Data { Data(SHA256.hash(data: Data(name.utf8))).prefix(20) }
@@ -551,7 +597,7 @@ public enum PrivateMsgs {
     /// Decodes a private msg from its Any (the in-memory chain, reading a tx back).
     public static func decode(typeURL: String, value: Data) throws -> any PrivateMsg {
         let types: [any DecodablePrivateMsg.Type] = [
-            MsgSend.self, MsgRegisterPrivate.self, MsgClaimAnmlPrivate.self, MsgClaimAnmlDays.self, MsgSetCaretaker.self, MsgMoveCaretaker.self,
+            MsgSend.self, MsgExecuteContractPrivate.self, MsgRegisterPrivate.self, MsgClaimAnmlPrivate.self, MsgClaimAnmlDays.self, MsgSetCaretaker.self, MsgMoveCaretaker.self,
             MsgBindHandle.self, MsgMoveHandle.self,
             MsgVoteProposalPrivate.self, MsgProposeRemoval.self, MsgVoteRemoval.self, MsgShieldedDelegate.self, MsgRestake.self,
             MsgShieldedUndelegate.self, MsgStakeVote.self, MsgRedelegate.self, MsgCheckIn.self, MsgNoteSwap.self, MsgAddLiquidityShielded.self,

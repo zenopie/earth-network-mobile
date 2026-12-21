@@ -129,6 +129,8 @@ public enum Grumpkin {
     public static let tagGen = tag("earth.gen")
     public static let tagCvR = tag("earth.cv.r")
     public static let tagBsig = tag("earth.bsig")
+    public static let tagSpendG = tag("earth.spend.g")
+    public static let tagSasig = tag("earth.sasig")
 
     private static func tag(_ s: String) -> Fr { Fr(BigUInt(Data(s.utf8))) }
 
@@ -196,6 +198,9 @@ public enum Grumpkin {
     /// The value-commitment randomness base and binding-signature base.
     public static let r: Point = hashToPoint(tag: tagCvR, input: .zero).0
 
+    /// The spend-authorization base: G_SPEND = HashToPoint("earth.spend.g", 0).
+    public static let gSpend: Point = hashToPoint(tag: tagSpendG, input: .zero).0
+
     private static let basesLock = NSLock()
     nonisolated(unsafe) private static var bases: [Fr: Point] = [:]
 
@@ -258,5 +263,51 @@ public enum Grumpkin {
         let s = BigUInt(sg.suffix(32))
         guard s < n else { return false }
         return r * s == rn + bvk * challenge(rn, bvk, sighash)
+    }
+
+    // MARK: - spend-authorization signatures (base G_SPEND)
+
+    public static let spendAuthSigBytes = 96
+
+    /// ak = ask * G_SPEND.
+    public static func spendAuthKey(ask: BigUInt) -> Point { gSpend * ask }
+
+    /// rk = ak + alpha * G_SPEND.
+    public static func randomizeAK(_ ak: Point, alpha: Fr) -> Point { ak + gSpend * alpha.bigUInt }
+
+    /// rsk = ask + alpha mod n.
+    public static func randomizeASK(_ ask: BigUInt, alpha: Fr) -> BigUInt { (ask + alpha.bigUInt) % n }
+
+    private static func spendAuthChallenge(_ rn: Point, _ rk: Point, _ sighash: Fr) -> BigUInt {
+        Poseidon2.hash([tagSasig, rn.x, rn.y, rk.x, rk.y, sighash]).bigUInt
+    }
+
+    /// Grumpkin Schnorr spend-authorization signature under base G_SPEND (zk/orchard.SignSpendAuth).
+    public static func signSpendAuth(rsk: BigUInt, sighash: Fr, rnd: Data) -> Data {
+        precondition(rnd.count == 32)
+        let rskMod = rsk % n
+        precondition(!rskMod.isZero, "identity rk")
+        var h = SHA512()
+        h.update(data: Data("earth.sasig.nonce".utf8))
+        h.update(data: be32(rskMod))
+        h.update(data: sighash.bytes)
+        h.update(data: rnd)
+        let k = BigUInt(Data(h.finalize())) % n
+        precondition(!k.isZero, "zero spend-auth nonce")
+        let rn = gSpend * k
+        let rk = gSpend * rskMod
+        let e = spendAuthChallenge(rn, rk, sighash)
+        let s = (k + e * rskMod) % n
+        return rn.bytes + be32(s)
+    }
+
+    /// s*G_SPEND == Rn + e*rk, Rn on the curve and not infinity, s < n, rk on curve and not infinity.
+    public static func verifySpendAuth(rk: Point, sighash: Fr, sig: Data) -> Bool {
+        guard sig.count == spendAuthSigBytes, rk.isOnCurve(), !rk.isInfinity else { return false }
+        let sg = Data(sig)
+        guard let rn = try? Point(bytes: sg.prefix(64)), !rn.isInfinity else { return false }
+        let s = BigUInt(sg.suffix(32))
+        guard s < n else { return false }
+        return gSpend * s == rn + rk * spendAuthChallenge(rn, rk, sighash)
     }
 }

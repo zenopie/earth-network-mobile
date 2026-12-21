@@ -84,6 +84,10 @@ final class VintageTests: XCTestCase {
     func bct(_ seed: Int) -> Data { Data((0 ..< 177).map { UInt8(truncatingIfNeeded: seed + $0) }) }
     func sct(_ seed: Int) -> Data { Data((0 ..< 201).map { UInt8(truncatingIfNeeded: seed ^ $0) }) }
 
+    func detRK(_ seed: UInt64) -> Data { Grumpkin.randomizeAK(Grumpkin.spendAuthKey(ask: BigUInt(seed + 1)), alpha: Vectors.fe(seed + 700)).bytes }
+    func detSpendSig(_ seed: UInt64) -> Data { Data(repeating: UInt8(truncatingIfNeeded: seed &+ 0x33), count: Grumpkin.spendAuthSigBytes) }
+    func detOutCT(_ seed: UInt64) -> Data { Data((0 ..< NoteCipher.outCiphertextBytes).map { UInt8(truncatingIfNeeded: Int(seed) ^ $0) }) }
+
     func fee(_ seed: UInt64, _ amount: UInt64) -> ShieldedBundle {
         var actions: [ShieldedAction] = []
         for i in 0 ..< 2 as Range<UInt64> {
@@ -91,7 +95,8 @@ final class VintageTests: XCTestCase {
             let cv = Grumpkin.valueCommit(assetSpend: PrivacyHash.assetID("uerth"), vSpend: 1000 + x, assetOut: PrivacyHash.assetID("uanml"),
                                           vOut: x, rcv: Vectors.fe(x + 500))
             actions.append(ShieldedAction(anchor: fb(x + 1), nullifier: fb(x + 2), commitment: fb(x + 3), cv: cv.bytes, ciphertext: Data("ct-\(x)".utf8),
-                                          proof: Data([0xde, 0xad, UInt8(truncatingIfNeeded: x)])))
+                                          proof: Data([0xde, 0xad, UInt8(truncatingIfNeeded: x)]),
+                                          rk: detRK(x), spendAuthSig: detSpendSig(x), outCiphertext: detOutCT(x)))
         }
         return ShieldedBundle(actions: actions, balances: [ValueBalance(denom: "uerth", amount: amount)],
                               bindingSig: Data(repeating: UInt8(truncatingIfNeeded: seed), count: 96))
@@ -105,7 +110,8 @@ final class VintageTests: XCTestCase {
                    creditCiphertext: credits ? sct(Int(seed) + 1) : Data(),
                    clearBefore: 1_790_000_000 + seed, debtRoot: fb(seed + 6),
                    groundworksTags: [fb(seed + 8), fb(seed + 9)], creditGroundworksTag: credits ? fb(seed + 10) : zero32,
-                   voteTag: zero32, voteWeight: 0, creditVoteTag: zero32, creditVoteWeight: 0, pendingKey: zero32)
+                   voteTag: zero32, voteWeight: 0, creditVoteTag: zero32, creditVoteWeight: 0, pendingKey: zero32,
+                   rk: detRK(seed), spendAuthSig: detSpendSig(seed))
     }
 
     func voting(_ p: StakeProof, _ seed: UInt64, _ w: UInt64, _ cw: UInt64) -> StakeProof {
@@ -157,7 +163,8 @@ final class VintageTests: XCTestCase {
             out["redelegate_\(v)"] = MsgRedelegate(bundle: fee(175, 2000), srcValidator: validator, dstValidator: validator2, amount: 400_000,
                                                    stake: stake(175, 1, credits: true), dstDerth: 380_000, moveTime: 1_790_000_123, vintage: v)
             out["stake_vote_\(v)"] = MsgStakeVote(bundle: fee(127, 2000), proposalID: 6, validator: validator, options: opts, weight: 999,
-                                                  proof: Data([0x70, 0x7e]), voteNullifiers: [fb(128), fb(129)], debtRoot: fb(130), vintage: v)
+                                                  proof: Data([0x70, 0x7e]), voteNullifiers: [fb(128), fb(129)], debtRoot: fb(130), vintage: v,
+                                                  rk: detRK(127), spendAuthSig: detSpendSig(127))
         }
         return out
     }
@@ -199,8 +206,8 @@ final class VintageTests: XCTestCase {
     func testCheckInSighashFields() throws {
         let m = checkInVote
         let f = try m.sighashFields()
-        XCTAssertEqual(20 + 4, f.count)
-        XCTAssertEqual(try PrivateMsgs.stakeFields(m.stake), Array(f.prefix(20)))
+        XCTAssertEqual(22 + 4, f.count)
+        XCTAssertEqual(try PrivateMsgs.stakeFields(m.stake), Array(f.prefix(22)))
         XCTAssertEqual([PrivacyHash.bytes(validator), PrivacyHash.u64(202612), PrivacyHash.u64(400_000),
                         PrivacyHash.bytes(PrivateMsgs.splitsBytes([Msg.AllocationWeight(optionID: 2, percent: 100)]))], Array(f.suffix(4)))
         var zero = m; zero.fromVintage = 0
@@ -346,7 +353,8 @@ final class VintageTests: XCTestCase {
         XCTAssertEqual(0, l.crMoveTime)
         for v in [base, UInt32(202612)] {
             let vm = MsgStakeVote(bundle: fee(127, 2000), proposalID: 6, validator: validator, options: opts, weight: 999,
-                                  voteNullifiers: [fb(128), fb(129)], debtRoot: fb(130), vintage: v)
+                                  voteNullifiers: [fb(128), fb(129)], debtRoot: fb(130), vintage: v,
+                                  rk: detRK(127), spendAuthSig: detSpendSig(127))
             let got = try ChainLayout.votePublicInputs(vm, noteRoot: Vectors.fe(131), nfRoot: Vectors.fe(132), sighash: Vectors.fe(77), ctx)
             XCTAssertEqual(want["stake_vote_\(v)"], got.map(\.hex), "vote \(v)")
         }

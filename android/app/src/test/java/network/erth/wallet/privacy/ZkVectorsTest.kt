@@ -82,7 +82,10 @@ class ZkVectorsTest {
             "stake" to Privacy.TAG_STAKE, "spc" to Privacy.TAG_SPC, "snf" to Privacy.TAG_SNF, "otag" to Privacy.TAG_OTAG, "gw" to Privacy.TAG_GW,
             "snfl" to Privacy.TAG_SNFL, "vnf" to Privacy.TAG_VNF, "slabel" to Privacy.TAG_SLABEL, "debtl" to Privacy.TAG_DEBTL,
             "gen" to network.erth.wallet.privacy.zk.Grumpkin.TAG_GEN, "cv_r" to network.erth.wallet.privacy.zk.Grumpkin.TAG_CV_R,
-            "bsig" to network.erth.wallet.privacy.zk.Grumpkin.TAG_BSIG, "bundle" to network.erth.wallet.privacy.tx.PrivateMsgs.TAG_BUNDLE,
+            "bsig" to network.erth.wallet.privacy.zk.Grumpkin.TAG_BSIG,
+            "spend_g" to network.erth.wallet.privacy.zk.Grumpkin.TAG_SPEND_G,
+            "sasig" to network.erth.wallet.privacy.zk.Grumpkin.TAG_SASIG,
+            "bundle" to network.erth.wallet.privacy.tx.PrivateMsgs.TAG_BUNDLE,
         )
         assertEquals(tags.length(), mine.size)
         mine.forEach { (k, v) -> assertEquals(k, tags.getString(k), v.toHex()) }
@@ -103,12 +106,14 @@ class ZkVectorsTest {
         val d = json.getJSONObject("derive")
         val idSecret = fr(d.getString("id_secret"))
         val nk = fr(d.getString("nk"))
+        val akX = fr(d.getString("ak_x"))
+        val akY = fr(d.getString("ak_y"))
         val rho = fr(d.getString("rho"))
         val rcm = fr(d.getString("rcm"))
         assertEquals(fe(1001), idSecret)
         val idc = Privacy.idc(idSecret)
         assertEquals(d.getString("idc"), idc.toHex())
-        val opk = Privacy.ownerPk(nk)
+        val opk = Privacy.ownerPk(akX, akY, nk)
         assertEquals(d.getString("owner_pk"), opk.toHex())
         assertEquals(d.getString("leaf"), Privacy.identityLeaf(idc, fr(d.getString("leaf_dsc")), Privacy.countryField("DE"), 1_790_000_000, 0).toHex())
         // A switched or re-entered identity's leaf commits to predecessor_at.

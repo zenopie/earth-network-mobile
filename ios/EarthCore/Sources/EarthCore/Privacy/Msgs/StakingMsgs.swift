@@ -182,11 +182,15 @@ public struct MsgStakeVote: DecodablePrivateMsg, Equatable {
     public var voteNullifiers: [Data]
     public var debtRoot: Data
     public var vintage: UInt32
+    public var rk: Data
+    public var spendAuthSig: Data
 
     public init(bundle: ShieldedBundle, proposalID: UInt64, validator: String, options: [WeightedVoteOption], weight: UInt64,
-                proof: Data = Data(), voteNullifiers: [Data] = [], debtRoot: Data = Data(), vintage: UInt32 = 0) {
+                proof: Data = Data(), voteNullifiers: [Data] = [], debtRoot: Data = Data(), vintage: UInt32 = 0,
+                rk: Data = Data(), spendAuthSig: Data = Data()) {
         self.bundle = bundle; self.proposalID = proposalID; self.validator = validator; self.options = options
         self.weight = weight; self.proof = proof; self.voteNullifiers = voteNullifiers; self.debtRoot = debtRoot; self.vintage = vintage
+        self.rk = rk; self.spendAuthSig = spendAuthSig
     }
 
     public var bundles: [ShieldedBundle] { [bundle] }
@@ -202,6 +206,8 @@ public struct MsgStakeVote: DecodablePrivateMsg, Equatable {
         w.repeatedBytes(10, voteNullifiers)
         w.bytes(11, debtRoot)
         w.uint64(12, UInt64(vintage))
+        w.bytes(13, rk)
+        w.bytes(14, spendAuthSig)
         return w.data
     }
 
@@ -209,17 +215,27 @@ public struct MsgStakeVote: DecodablePrivateMsg, Equatable {
         let f = try ProtoFields(d)
         return Self(bundle: try f.message(1, ShieldedBundle.decode), proposalID: f.uint64(2), validator: f.string(3),
                     options: try f.repeatedMessage(4, WeightedVoteOption.decode), weight: f.uint64(5),
-                    proof: f.bytes(8), voteNullifiers: f.repeatedBytes(10), debtRoot: f.bytes(11), vintage: UInt32(truncatingIfNeeded: f.uint64(12)))
+                    proof: f.bytes(8), voteNullifiers: f.repeatedBytes(10), debtRoot: f.bytes(11), vintage: UInt32(truncatingIfNeeded: f.uint64(12)),
+                    rk: f.bytes(13), spendAuthSig: f.bytes(14))
     }
 
     public func sighashFields() throws -> [Fr] {
         guard voteNullifiers.count == Self.maxVoteNotes else {
             throw PrivateMsgs.Error.shape("a stake vote carries exactly \(Self.maxVoteNotes) vote nullifiers")
         }
-        return [
+        guard rk.count == 64 else {
+            throw PrivateMsgs.Error.shape("vote rk is 64 bytes")
+        }
+        let rkBytes = Data(rk)
+        let base = [
             PrivateMsgs.u(proposalID), PrivateMsgs.bytes(validator), PrivacyHash.bytes(try PrivateMsgs.optionsBytes(options)),
             PrivateMsgs.u(weight),
-        ] + (try voteNullifiers.map(PrivateMsgs.f)) + [try PrivateMsgs.f(debtRoot)] + (vintage == 0 ? [] : [PrivateMsgs.u(UInt64(vintage))])
+        ] + (try voteNullifiers.map(PrivateMsgs.f)) + [
+            try PrivateMsgs.f(debtRoot),
+            try PrivateMsgs.f(rkBytes.prefix(32)),
+            try PrivateMsgs.f(rkBytes.suffix(32)),
+        ]
+        return PrivateMsgs.withVintage(base, vintage)
     }
 }
 

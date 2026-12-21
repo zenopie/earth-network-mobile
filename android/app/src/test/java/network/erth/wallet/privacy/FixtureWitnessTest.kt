@@ -4,6 +4,7 @@ import network.erth.wallet.privacy.prove.ActionWitness
 import network.erth.wallet.privacy.prove.MembershipWitness
 import network.erth.wallet.privacy.tx.PrivateMsgs
 import network.erth.wallet.privacy.zk.Fr
+import network.erth.wallet.privacy.zk.Grumpkin
 import network.erth.wallet.privacy.zk.MemNodeStore
 import network.erth.wallet.privacy.zk.MerkleTree
 import network.erth.wallet.privacy.zk.Privacy
@@ -101,6 +102,7 @@ class FixtureWitnessTest {
             val t = parseToml(String(Vectors.resource("privacy/fixture_action/action_$i/Prover.toml")))
             @Suppress("UNCHECKED_CAST")
             val w = ActionWitness(
+                ak = Grumpkin.Point(f(t["ak_x"]), f(t["ak_y"])), alpha = f(t["alpha"]),
                 nk = f(t["nk"]), sAsset = f(t["s_asset"]), sValue = (t["s_value"] as BigInteger).toLong(),
                 sRho = f(t["s_rho"]), sRcm = f(t["s_rcm"]), sPos = (t["s_pos"] as BigInteger).toLong(),
                 sPath = (t["s_path"] as List<BigInteger>).map { Fr.of(it) },
@@ -112,10 +114,14 @@ class FixtureWitnessTest {
             assertEquals("action $i toml", t, parseToml(w.proverToml()))
             val a = acts.getJSONObject(i)
             assertEquals(a.getString("cv"), Vectors.hex(w.cv.toBytes()))
+            assertEquals(a.getString("rk"), Vectors.hex(w.rk.toBytes()))
             bundle.addActions(
                 network.erth.earth.proto.shielded.Action.newBuilder()
                     .setAnchor(bs(w.anchor.toBytes())).setNullifier(bs(w.nf.toBytes())).setCommitment(bs(w.cmOut.toBytes()))
-                    .setCv(bs(w.cv.toBytes())).setCiphertext(bs(Vectors.unhex(a.getString("ct")))),
+                    .setCv(bs(w.cv.toBytes())).setCiphertext(bs(Vectors.unhex(a.getString("ct"))))
+                    .setRk(bs(w.rk.toBytes()))
+                    .setSpendAuthSig(bs(Vectors.unhex(a.getString("spend_auth_sig"))))
+                    .setOutCiphertext(bs(Vectors.unhex(a.getString("out_ct")))),
             )
         }
         val bal = bj.getJSONArray("balances")
@@ -130,6 +136,7 @@ class FixtureWitnessTest {
             Privacy.bytes(tx.getString("memo").toByteArray()), Privacy.u64(tx.getLong("timeout_height")), Privacy.u64(tx.getLong("gas_limit"))))
         assertEquals(bj.getString("sighash").removePrefix("0x"), sighash.toHex())
         assertTrue(PrivateMsgs.checkBalance(b, sighash))
+        assertTrue(PrivateMsgs.checkSpendAuths(b, sighash))
     }
 
     private fun bs(b: ByteArray) = com.google.protobuf.ByteString.copyFrom(b)

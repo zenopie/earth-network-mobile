@@ -103,21 +103,27 @@ public struct ClaimWitnessSpec: Sendable {
 }
 
 /// A vote proof's statement, waiting for the sighash; `vnfs` (both slots:
-/// the notes' and the padding's, in the layout's order) are known before:
+/// the notes' and the padding's, in the layout's order) and `rk` are known before:
 /// the sighash binds them.
 public struct VoteWitnessSpec: Sendable {
     public let vnfs: [Fr]
+    public let rk: Grumpkin.Point
     let make: @Sendable (Fr) throws -> VoteWitness
-    public init(vnfs: [Fr], _ make: @escaping @Sendable (Fr) throws -> VoteWitness) throws {
+    let sign: @Sendable (Fr) -> Data
+    public init(vnfs: [Fr], rk: Grumpkin.Point, sign: @escaping @Sendable (Fr) -> Data,
+                _ make: @escaping @Sendable (Fr) throws -> VoteWitness) throws {
         guard vnfs.count == MsgStakeVote.maxVoteNotes else { throw PrivacyError("a vote has \(MsgStakeVote.maxVoteNotes) vote nullifier slots") }
         guard !vnfs.contains(where: \.isZero) else { throw PrivacyError("every vote slot carries a vote nullifier (padding included)") }
-        self.vnfs = vnfs; self.make = make
+        guard rk.isOnCurve() && !rk.isInfinity else { throw PrivacyError("vote rk must be a valid Grumpkin point") }
+        self.vnfs = vnfs; self.rk = rk; self.sign = sign; self.make = make
     }
     public func witness(sighash: Fr) throws -> VoteWitness {
         let w = try make(sighash)
         guard w.vnfs == vnfs else { throw PrivacyError("the vote witness is for other vote nullifiers") }
+        guard w.rk == rk else { throw PrivacyError("the vote witness is for another rk") }
         return w
     }
+    public func signSpendAuth(sighash: Fr) -> Data { sign(sighash) }
 }
 
 /// A private msg in the making: its bundles, stake proof and membership
@@ -305,6 +311,7 @@ public struct PrivateTxEngine: Sendable {
         if let v = a.vote { g = g &+ voteGas &+ (1 &+ UInt64(v.vnfs.count)) &* noteGas }
         if msg is MsgRegisterPrivate { g = g &+ registerGas }
         if msg is MsgBindHandle { g = g &+ bindHandleExtraGas }
+        if let m = msg as? MsgExecuteContractPrivate { g = g &+ m.wasmGasLimit &+ 2 &* noteGas }
         return g
     }
 
@@ -367,13 +374,15 @@ public struct PrivateTxEngine: Sendable {
         for (i, plan) in a.bundles.enumerated() {
             let b = try await plan.prove(sighash: sighash) { try Self.proofSized(try await prover.proveAction($0)) }
             guard PrivateMsgs.checkBalance(b, sighash: sighash) else { throw PrivacyError("bundle \(i) does not balance") }
+            guard PrivateMsgs.checkSpendAuths(b, sighash: sighash) else { throw PrivacyError("bundle \(i) spend-auth signature failed") }
             bundles.append(b)
         }
         var stake: StakeProof?
         if let s = a.stake {
             let w = try s.witness(sighash: sighash)
             try w.check()
-            stake = try s.proto(proof: try Self.proofSized(try await prover.proveStake(w)))
+            stake = try s.proto(proof: try Self.proofSized(try await prover.proveStake(w)),
+                                spendAuthSig: s.signSpendAuth(sighash: sighash))
         }
         var membership: Membership?
         if let spec = a.membership {
@@ -384,7 +393,8 @@ public struct PrivateTxEngine: Sendable {
         if let v = a.vote {
             let w = try v.witness(sighash: sighash)
             try w.check()
-            msg = try Self.withVote(msg, vnfs: v.vnfs, proof: try Self.proofSized(try await prover.proveVote(w)))
+            msg = try Self.withVote(msg, vnfs: v.vnfs, proof: try Self.proofSized(try await prover.proveVote(w)),
+                                    rk: v.rk.bytes, spendAuthSig: v.signSpendAuth(sighash: sighash))
         }
         if let mv = a.move {
             let w = try mv.witness(signal: sighash)
@@ -443,8 +453,19 @@ public struct PrivateTxEngine: Sendable {
     /// debt_root zero exactly when clear_before is 0.
     static func checkShape(_ msg: any PrivateMsg) throws {
         for b in msg.bundles {
-            for a in b.actions where a.ciphertext.count != NoteCipher.ciphertextBytes {
-                throw PrivacyError("an action ciphertext is \(a.ciphertext.count) bytes")
+            for a in b.actions {
+                if a.ciphertext.count != NoteCipher.ciphertextBytes {
+                    throw PrivacyError("an action ciphertext is \(a.ciphertext.count) bytes")
+                }
+                if a.rk.count != 64 {
+                    throw PrivacyError("an action rk is \(a.rk.count) bytes")
+                }
+                if a.spendAuthSig.count != Grumpkin.spendAuthSigBytes {
+                    throw PrivacyError("an action spend_auth_sig is \(a.spendAuthSig.count) bytes")
+                }
+                if a.outCiphertext.count != NoteCipher.outCiphertextBytes {
+                    throw PrivacyError("an action out_ciphertext is \(a.outCiphertext.count) bytes")
+                }
             }
         }
         if let p = msg.stakeProof {
@@ -453,11 +474,17 @@ public struct PrivateTxEngine: Sendable {
                                                          p.creditGroundworksTag, p.voteTag, p.creditVoteTag] where f.count != 32 {
                 throw PrivacyError("a stake proof field is \(f.count) bytes")
             }
+            guard p.rk.count == 64 else { throw PrivacyError("a stake proof rk is \(p.rk.count) bytes") }
+            guard p.spendAuthSig.count == Grumpkin.spendAuthSigBytes else { throw PrivacyError("a stake proof spend_auth_sig is \(p.spendAuthSig.count) bytes") }
             for (cm, ct) in [(p.commitment, p.ciphertext), (p.creditCommitment, p.creditCiphertext)] {
                 let zero = cm.allSatisfy { $0 == 0 }
                 guard zero ? ct.isEmpty : ct.count == NoteCipher.stakeCiphertextBytes else { throw PrivacyError("a stake ciphertext is \(ct.count) bytes") }
             }
             guard (p.clearBefore == 0) == p.debtRoot.allSatisfy({ $0 == 0 }) else { throw PrivacyError("debt_root is zero exactly when clear_before is 0") }
+        }
+        if let v = msg as? MsgStakeVote {
+            guard v.rk.count == 64 else { throw PrivacyError("a stake vote rk is \(v.rk.count) bytes") }
+            guard v.spendAuthSig.count == Grumpkin.spendAuthSigBytes else { throw PrivacyError("a stake vote spend_auth_sig is \(v.spendAuthSig.count) bytes") }
         }
     }
 
@@ -541,17 +568,18 @@ public struct PrivateTxEngine: Sendable {
         // of the notes before the user confirms.
         guard let v = a.vote else { return msg }
         let vnfs = placeholders ? v.vnfs.map { _ in NotePlaintext.randomField() } : v.vnfs
-        return try Self.withVote(msg, vnfs: vnfs, proof: Self.placeholder)
+        return try Self.withVote(msg, vnfs: vnfs, proof: Self.placeholder, rk: v.rk.bytes,
+                                 spendAuthSig: Data(count: Grumpkin.spendAuthSigBytes))
     }
 
-    /// A stake vote with its vote nullifiers and proof set (the sighash binds
-    /// the nullifiers, not the proof): exactly `MsgStakeVote.maxVoteNotes`,
-    /// the used slots' first, then zeros.
-    static func withVote(_ msg: any PrivateMsg, vnfs: [Fr], proof: Data) throws -> any PrivateMsg {
+    /// A stake vote with its vote nullifiers, proof, rk and spend_auth_sig set.
+    static func withVote(_ msg: any PrivateMsg, vnfs: [Fr], proof: Data, rk: Data, spendAuthSig: Data) throws -> any PrivateMsg {
         guard var m = msg as? MsgStakeVote else { throw PrivacyError("not a stake vote") }
         guard vnfs.count == MsgStakeVote.maxVoteNotes else { throw PrivacyError("a stake vote carries exactly \(MsgStakeVote.maxVoteNotes) vote nullifiers") }
         m.voteNullifiers = vnfs.map(\.bytes)
         m.proof = proof
+        m.rk = rk
+        m.spendAuthSig = spendAuthSig
         return m
     }
 

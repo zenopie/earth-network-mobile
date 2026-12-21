@@ -481,6 +481,8 @@ class PrivacyState {
     val denoms: MutableSet<String> = sortedSetOf()
     /** The private activity list's own data (PrivateActivity): what this wallet sent, and what it expects minted to it. */
     var activity: network.erth.wallet.privacy.ActivityLog = network.erth.wallet.privacy.ActivityLog()
+    /** Outgoing notes recovered via OVK (`Action.out_ciphertext`), surviving restore. */
+    val outgoingNotes: MutableList<network.erth.wallet.privacy.OutgoingNote> = ArrayList()
 
     fun toJson(): JSONObject = JSONObject().apply {
         put("chain_id", chainId)
@@ -534,6 +536,7 @@ class PrivacyState {
         put("stake_notes", JSONArray().apply { stakeNotes.forEach { put(stakeJson(it)) } })
         put("denoms", JSONArray(denoms.toList()))
         put("activity", activity.toJson())
+        put("outgoing_notes", JSONArray().apply { outgoingNotes.forEach { put(outgoingNoteJson(it)) } })
         put("carried_marks", JSONArray().apply {
             carriedMarks.forEach { (nf, m) ->
                 put(JSONObject().put("nf", nf).put("at", m.at).put("until", m.until ?: JSONObject.NULL).put("tx", m.tx ?: JSONObject.NULL))
@@ -606,6 +609,7 @@ class PrivacyState {
             j.optJSONArray("stake_notes")?.let { a -> for (i in 0 until a.length()) stakeNotes.add(stakeFromJson(a.getJSONObject(i))) }
             j.optJSONArray("denoms")?.let { a -> for (i in 0 until a.length()) denoms.add(a.getString(i)) }
             activity = network.erth.wallet.privacy.ActivityLog.fromJson(j.optJSONObject("activity"))
+            j.optJSONArray("outgoing_notes")?.let { a -> for (i in 0 until a.length()) outgoingNotes.add(outgoingNoteFromJson(a.getJSONObject(i))) }
             j.optJSONArray("carried_marks")?.let { a ->
                 for (i in 0 until a.length()) a.getJSONObject(i).let {
                     carriedMarks[it.getString("nf")] = CarriedMark(it.getLong("at"), opt(it, "until"), optString(it, "tx"))
@@ -681,6 +685,24 @@ class PrivacyState {
                 pendingUntil = opt(o, "pending_until"),
                 pendingTx = optString(o, "pending_tx"),
                 origin = network.erth.wallet.privacy.note.NoteOrigin.of(optString(o, "origin")),
+            )
+        }
+
+        private fun outgoingNoteJson(n: network.erth.wallet.privacy.OutgoingNote) = JSONObject()
+            .put("position", n.position).put("height", n.height).put("denom", n.denom).put("value", n.value)
+            .put("recipient_ek_pub_hex", n.recipientEkPubHex).put("esk_hex", n.eskHex)
+            .put("memo", n.memo.joinToString("") { "%02x".format(it.toInt() and 0xff) })
+
+        private fun outgoingNoteFromJson(o: JSONObject): network.erth.wallet.privacy.OutgoingNote {
+            val memo = o.optString("memo")
+            return network.erth.wallet.privacy.OutgoingNote(
+                position = o.getLong("position"),
+                height = o.getLong("height"),
+                denom = o.getString("denom"),
+                value = o.getLong("value"),
+                recipientEkPubHex = o.getString("recipient_ek_pub_hex"),
+                eskHex = o.getString("esk_hex"),
+                memo = ByteArray(memo.length / 2) { memo.substring(2 * it, 2 * it + 2).toInt(16).toByte() },
             )
         }
     }

@@ -18,6 +18,7 @@ final class OrchardVectorsTests: XCTestCase {
         let r = pt(o["r"])
         XCTAssertEqual(r, Grumpkin.r)
         XCTAssertEqual(0, (o["r_ctr"] as! NSNumber).intValue)
+        XCTAssertEqual(pt(o["g_spend"]), Grumpkin.gSpend)
         XCTAssertTrue(r.isOnCurve())
         XCTAssertTrue(Grumpkin.Point.infinity.isOnCurve())
         XCTAssertEqual(Grumpkin.Point.infinity, Grumpkin.r * Grumpkin.n)
@@ -73,7 +74,8 @@ final class OrchardVectorsTests: XCTestCase {
             XCTAssertEqual(a["cv"] as? String, Vectors.hex(cv.bytes))
             actions.append(ShieldedAction(anchor: Vectors.fr(a["anchor"] as! String).bytes, nullifier: Vectors.fr(a["nf"] as! String).bytes,
                                   commitment: Vectors.fr(a["cm"] as! String).bytes, cv: cv.bytes, ciphertext: Vectors.unhex(a["ct"] as! String),
-                                  proof: Data()))
+                                  proof: Data(), rk: Vectors.unhex(a["rk"] as! String), spendAuthSig: Data(),
+                                  outCiphertext: Vectors.unhex(a["out_ct"] as! String)))
         }
         var bundle = ShieldedBundle(actions: actions, balances: [ValueBalance(denom: "uerth", amount: 10_000)])
         let digest = try PrivateMsgs.digest(bundle)
@@ -117,5 +119,25 @@ final class OrchardVectorsTests: XCTestCase {
 
         let pm1 = Fr.zero - .one
         XCTAssertEqual(b["bsk_wrap"] as? String, Vectors.hex(Grumpkin.be32(Grumpkin.bindingKey([pm1, pm1, pm1]))))
+    }
+
+    func testSpendAuthSignatureMatchesChain() throws {
+        let sa = Vectors.obj("spend_auth")
+        let ask = BigUInt(sa["ask"] as! String, radix: 16)!
+        let ak = Grumpkin.spendAuthKey(ask: ask)
+        XCTAssertEqual(pt(sa["ak"]), ak)
+        let alpha = Vectors.fr(sa["alpha"] as! String)
+        let rk = Grumpkin.randomizeAK(ak, alpha: alpha)
+        XCTAssertEqual(pt(sa["rk"]), rk)
+        let rsk = Grumpkin.randomizeASK(ask, alpha: alpha)
+        XCTAssertEqual(sa["rsk"] as? String, Vectors.hex(Grumpkin.be32(rsk)))
+        let sh = Vectors.fr(sa["sighash"] as! String)
+        let sig0 = Grumpkin.signSpendAuth(rsk: rsk, sighash: sh, rnd: Data(count: 32))
+        XCTAssertEqual(sa["sig_rnd0"] as? String, Vectors.hex(sig0))
+        let sig1 = Grumpkin.signSpendAuth(rsk: rsk, sighash: sh, rnd: Vectors.unhex(sa["rnd1"] as! String))
+        XCTAssertEqual(sa["sig_rnd1"] as? String, Vectors.hex(sig1))
+        XCTAssertTrue(Grumpkin.verifySpendAuth(rk: rk, sighash: sh, sig: sig0))
+        XCTAssertTrue(Grumpkin.verifySpendAuth(rk: rk, sighash: sh, sig: sig1))
+        XCTAssertFalse(Grumpkin.verifySpendAuth(rk: rk, sighash: sh + .one, sig: sig0))
     }
 }

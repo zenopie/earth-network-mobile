@@ -22,8 +22,10 @@ func require(_ ok: Bool, _ message: @autoclosure () -> String) throws {
 ///     cv = s_value*G(s_asset) - o_value*G(o_asset) + rcv*R
 ///
 /// Public inputs, in the chain's order (zk/orchard ShieldedBundle.PublicInputs):
-/// anchor, nf, cm_out, cv_x, cv_y, sighash.
+/// anchor, nf, cm_out, cv_x, cv_y, rk_x, rk_y, sighash.
 public struct ActionWitness: Sendable {
+    public let ak: Grumpkin.Point
+    public let alpha: Fr
     public let nk: Fr
     public let sAsset: Fr
     public let sValue: UInt64
@@ -40,31 +42,40 @@ public struct ActionWitness: Sendable {
     public let nf: Fr
     public let cmOut: Fr
     public let cv: Grumpkin.Point
+    public let rk: Grumpkin.Point
 
-    public init(nk: Fr, sAsset: Fr, sValue: UInt64, sRho: Fr, sRcm: Fr, sPos: UInt64, sPath: [Fr], oAsset: Fr, oValue: UInt64,
-                oPc: Fr, rcv: Fr, anchor: Fr, sighash: Fr, cv: Grumpkin.Point? = nil) throws {
+    public init(ak: Grumpkin.Point, alpha: Fr, nk: Fr, sAsset: Fr, sValue: UInt64, sRho: Fr, sRcm: Fr, sPos: UInt64, sPath: [Fr], oAsset: Fr, oValue: UInt64,
+                oPc: Fr, rcv: Fr, anchor: Fr, sighash: Fr, cv: Grumpkin.Point? = nil, rk: Grumpkin.Point? = nil) throws {
         try require(sPos <= 0xffff_ffff, "position is a u32")
         try require(sPath.count == Merkle.depth, "a path is \(Merkle.depth) siblings")
+        try require(ak.isOnCurve() && !ak.isInfinity, "ak must be a valid non-infinity Grumpkin point")
+        self.ak = ak; self.alpha = alpha
         self.nk = nk; self.sAsset = sAsset; self.sValue = sValue; self.sRho = sRho; self.sRcm = sRcm; self.sPos = sPos
         self.sPath = sPath; self.oAsset = oAsset; self.oValue = oValue; self.oPc = oPc; self.rcv = rcv; self.anchor = anchor
         self.sighash = sighash
         nf = PrivacyHash.nf(nk: nk, rho: sRho, position: sPos)
         cmOut = PrivacyHash.cm(asset: oAsset, value: oValue, pc: oPc)
         self.cv = cv ?? Grumpkin.valueCommit(assetSpend: sAsset, vSpend: sValue, assetOut: oAsset, vOut: oValue, rcv: rcv)
+        self.rk = rk ?? Grumpkin.randomizeAK(ak, alpha: alpha)
     }
 
     /// What the circuit will assert of the spend, checked before spending a second on a proof that cannot verify.
     public func check() throws {
+        try require(Grumpkin.randomizeAK(ak, alpha: alpha) == rk && !rk.isInfinity, "bad randomized spend key")
         if sValue != 0 {
-            let cm = PrivacyHash.cm(asset: sAsset, value: sValue, pc: PrivacyHash.pc(ownerPK: PrivacyHash.ownerPK(nk), rho: sRho, rcm: sRcm))
+            let opk = PrivacyHash.ownerPK(ak: ak, nk: nk)
+            let cm = PrivacyHash.cm(asset: sAsset, value: sValue, pc: PrivacyHash.pc(ownerPK: opk, rho: sRho, rcm: sRcm))
             try require(Merkle.rootFromPath(leaf: cm, index: sPos, siblings: sPath) == anchor, "spend not in the note tree at its anchor")
         }
     }
 
-    public func publicInputs() -> [Fr] { [anchor, nf, cmOut, cv.x, cv.y, sighash] }
+    public func publicInputs() -> [Fr] { [anchor, nf, cmOut, cv.x, cv.y, rk.x, rk.y, sighash] }
 
     public func noirInputs() -> [String: Any] {
         [
+            "ak_x": ak.x.noir,
+            "ak_y": ak.y.noir,
+            "alpha": alpha.noir,
             "nk": nk.noir,
             "s_asset": sAsset.noir,
             "s_value": noirHex(sValue),
@@ -81,12 +92,14 @@ public struct ActionWitness: Sendable {
             "cm_out": cmOut.noir,
             "cv_x": cv.x.noir,
             "cv_y": cv.y.noir,
+            "rk_x": rk.x.noir,
+            "rk_y": rk.y.noir,
             "sighash": sighash.noir,
         ]
     }
 
-    static let inputOrder = ["nk", "s_asset", "s_value", "s_rho", "s_rcm", "s_pos", "s_path", "o_asset", "o_value", "o_pc", "rcv",
-                             "anchor", "nf", "cm_out", "cv_x", "cv_y", "sighash"]
+    static let inputOrder = ["ak_x", "ak_y", "alpha", "nk", "s_asset", "s_value", "s_rho", "s_rcm", "s_pos", "s_path", "o_asset", "o_value", "o_pc", "rcv",
+                             "anchor", "nf", "cm_out", "cv_x", "cv_y", "rk_x", "rk_y", "sighash"]
 
     /// The same witness as a nargo Prover.toml, for checking against the circuit off-device.
     public func proverToml() -> String { toml(noirInputs(), order: Self.inputOrder) }
@@ -151,6 +164,8 @@ public struct StakeIn: Sendable, Equatable {
 /// cr_cm, cr_v_in, cr_move_time, gw_0, gw_1, cr_gw, gw_out, w_out, cr_gw_out,
 /// cr_w_out, p_key, p_time, p_ex, sighash.
 public struct StakeWitness: Sendable {
+    public let ak: Grumpkin.Point
+    public let alpha: Fr
     public let nk: Fr
     public let ins: [StakeIn]
     public let outAmount: UInt64
@@ -173,6 +188,7 @@ public struct StakeWitness: Sendable {
     public let crAsset: Fr
     public let crVIn: UInt64
     public let crMoveTime: UInt64
+    public let rk: Grumpkin.Point
     public let sighash: Fr
     public let nullifiers: [Fr]
     public let commitment: Fr
@@ -194,9 +210,11 @@ public struct StakeWitness: Sendable {
     public let pTime: UInt64
     public let pEx: UInt64
 
-    public init(nk: Fr, ins: [StakeIn], outAmount: UInt64, outRho: Fr, outRcm: Fr, padOut: Bool, clear: Bool, debt: DebtTree.Witness,
+    public init(ak: Grumpkin.Point, alpha: Fr, nk: Fr, ins: [StakeIn], outAmount: UInt64, outRho: Fr, outRcm: Fr, padOut: Bool, clear: Bool, debt: DebtTree.Witness,
                 crIn: StakeIn, crOutRho: Fr, crOutRcm: Fr, vote: Bool = false, crVote: Bool = false, anchor: Fr, asset: Fr,
-                vIn: UInt64, vOut: UInt64, clearBefore: UInt64, debtRoot: Fr, crAsset: Fr, crVIn: UInt64, crMoveTime: UInt64, sighash: Fr) throws {
+                vIn: UInt64, vOut: UInt64, clearBefore: UInt64, debtRoot: Fr, crAsset: Fr, crVIn: UInt64, crMoveTime: UInt64, sighash: Fr,
+                rk: Grumpkin.Point? = nil) throws {
+        try require(ak.isOnCurve() && !ak.isInfinity, "ak must be a valid non-infinity Grumpkin point")
         try require(ins.count == 2, "a stake proof has two lane A input slots")
         try require(crIn.label == nil, "the credit lane merges only into an unlabelled note")
         try require(debt.lowPath.count == Merkle.depth, "a path is \(Merkle.depth) siblings")
@@ -204,12 +222,14 @@ public struct StakeWitness: Sendable {
         try require(outAmount <= UInt64(Int64.max), "a stake amount is at most 2^63-1")
         let (crOut, overflow) = crIn.amount.addingReportingOverflow(crVIn)
         try require(!overflow, "the credit lane's note overflows")
+        self.ak = ak; self.alpha = alpha
         self.nk = nk; self.ins = ins; self.outAmount = outAmount; self.outRho = outRho; self.outRcm = outRcm; self.padOut = padOut
         self.clear = clear; self.debt = debt; self.crIn = crIn; self.crOutRho = crOutRho; self.crOutRcm = crOutRcm
         self.vote = vote; self.crVote = crVote
         self.anchor = anchor; self.asset = asset; self.vIn = vIn; self.vOut = vOut; self.clearBefore = clearBefore; self.debtRoot = debtRoot
         self.crAsset = crAsset; self.crVIn = crVIn; self.crMoveTime = crMoveTime; self.sighash = sighash
-        let opk = PrivacyHash.ownerPK(nk)
+        self.rk = rk ?? Grumpkin.randomizeAK(ak, alpha: alpha)
+        let opk = PrivacyHash.ownerPK(ak: ak, nk: nk)
         func nf(_ i: StakeIn) -> Fr { i.amount != 0 || i.pad ? PrivacyHash.stakeNF(nk: nk, rho: i.rho, position: i.pos) : .zero }
         func tag(_ i: StakeIn) -> Fr { i.amount != 0 || i.pad ? PrivacyHash.stakeGW(nk: nk, rho: i.rho) : .zero }
         nullifiers = ins.map(nf)
@@ -246,8 +266,9 @@ public struct StakeWitness: Sendable {
 
     /// What the circuit asserts, checked before spending a second on a proof that cannot verify.
     public func check() throws {
+        try require(Grumpkin.randomizeAK(ak, alpha: alpha) == rk && !rk.isInfinity, "bad randomized spend key")
         try require(ins.filter { $0.label != nil }.count <= 1, "two labelled inputs")
-        let opk = PrivacyHash.ownerPK(nk)
+        let opk = PrivacyHash.ownerPK(ak: ak, nk: nk)
         for (i, s) in ins.enumerated() where s.amount != 0 {
             let cm = PrivacyHash.stakeCM(asset: asset, amount: s.amount, spc: PrivacyHash.stakePC(ownerPK: opk, rho: s.rho, rcm: s.rcm),
                                          label: StakeLabel.hash(s.label))
@@ -280,11 +301,14 @@ public struct StakeWitness: Sendable {
         [anchor, asset, nullifiers[0], nullifiers[1], commitment, PrivacyHash.u64(vIn), PrivacyHash.u64(vOut),
          PrivacyHash.u64(clearBefore), debtRoot, crAsset, crNF, crCM, PrivacyHash.u64(crVIn), PrivacyHash.u64(crMoveTime),
          gw[0], gw[1], crGW, gwOut, PrivacyHash.u64(wOut), crGWOut, PrivacyHash.u64(crWOut),
-         pKey, PrivacyHash.u64(pTime), PrivacyHash.u64(pEx), sighash]
+         pKey, PrivacyHash.u64(pTime), PrivacyHash.u64(pEx), rk.x, rk.y, sighash]
     }
 
     public func noirInputs() -> [String: Any] {
         [
+            "ak_x": ak.x.noir,
+            "ak_y": ak.y.noir,
+            "alpha": alpha.noir,
             "nk": nk.noir,
             "in_amount": ins.map { noirHex($0.amount) },
             "in_rho": ins.map(\.rho.noir),
@@ -336,16 +360,18 @@ public struct StakeWitness: Sendable {
             "p_key": pKey.noir,
             "p_time": noirHex(pTime),
             "p_ex": noirHex(pEx),
+            "rk_x": rk.x.noir,
+            "rk_y": rk.y.noir,
             "sighash": sighash.noir,
         ]
     }
 
-    static let inputOrder = ["nk", "in_amount", "in_rho", "in_rcm", "in_pos", "in_path", "in_move_key", "in_move_time", "in_exposed",
+    static let inputOrder = ["ak_x", "ak_y", "alpha", "nk", "in_amount", "in_rho", "in_rcm", "in_pos", "in_path", "in_move_key", "in_move_time", "in_exposed",
                              "out_amount", "out_rho", "out_rcm", "clear", "debt_low_key", "debt_low_next_key", "debt_low_next_index",
                              "debt_low_retained", "debt_low_index", "debt_low_path", "cr_in_amount", "cr_in_rho", "cr_in_rcm", "cr_in_pos",
                              "cr_in_path", "cr_out_rho", "cr_out_rcm", "anchor", "asset", "nf_0", "nf_1", "cm_out", "v_in",
                              "v_out", "clear_before", "debt_root", "cr_asset", "cr_nf", "cr_cm", "cr_v_in", "cr_move_time",
-                             "gw_0", "gw_1", "cr_gw", "gw_out", "w_out", "cr_gw_out", "cr_w_out", "p_key", "p_time", "p_ex", "sighash"]
+                             "gw_0", "gw_1", "cr_gw", "gw_out", "w_out", "cr_gw_out", "cr_w_out", "p_key", "p_time", "p_ex", "rk_x", "rk_y", "sighash"]
 
     public func proverToml() -> String { toml(noirInputs(), order: Self.inputOrder) }
 }
@@ -627,6 +653,8 @@ public struct VoteSlot: Sendable {
 public struct VoteWitness: Sendable {
     /// circuits/vote MAX_NOTES: the most notes one vote proof carries.
     public static let maxNotes = 2
+    public let ak: Grumpkin.Point
+    public let alpha: Fr
     public let nk: Fr
     public let slots: [VoteSlot]
     public let layout: VoteLayout
@@ -636,25 +664,30 @@ public struct VoteWitness: Sendable {
     public let asset: Fr
     public let weight: UInt64
     public let proposalID: UInt64
+    public let rk: Grumpkin.Point
     public let sighash: Fr
     /// The used slots' spend nullifiers: private, never published by a vote.
     public let spendNFs: [Fr]
     /// Every circuit slot's vote nullifier: a note's, or a padding nullifier (`layout`).
     public let vnfs: [Fr]
 
-    public init(nk: Fr, slots: [VoteSlot], layout: VoteLayout, noteRoot: Fr, nfRoot: Fr, debtRoot: Fr, asset: Fr, weight: UInt64, proposalID: UInt64,
-                sighash: Fr) throws {
+    public init(ak: Grumpkin.Point, alpha: Fr, nk: Fr, slots: [VoteSlot], layout: VoteLayout, noteRoot: Fr, nfRoot: Fr, debtRoot: Fr, asset: Fr, weight: UInt64, proposalID: UInt64,
+                sighash: Fr, rk: Grumpkin.Point? = nil) throws {
+        try require(ak.isOnCurve() && !ak.isInfinity, "ak must be a valid non-infinity Grumpkin point")
         try require((1 ... Self.maxNotes).contains(slots.count), "a vote carries 1..\(Self.maxNotes) notes")
         try require(layout.used == slots.count, "the layout places \(layout.used) notes, the vote has \(slots.count)")
+        self.ak = ak; self.alpha = alpha
         self.nk = nk; self.slots = slots; self.layout = layout; self.noteRoot = noteRoot; self.nfRoot = nfRoot; self.debtRoot = debtRoot; self.asset = asset
         self.weight = weight; self.proposalID = proposalID; self.sighash = sighash
+        self.rk = rk ?? Grumpkin.randomizeAK(ak, alpha: alpha)
         spendNFs = slots.map { PrivacyHash.stakeNF(nk: nk, rho: $0.rho, position: $0.pos) }
         vnfs = layout.vnfs(nk: nk, slots: slots, proposalID: proposalID)
     }
 
     /// What the circuit asserts, checked before spending seconds on a proof that cannot verify.
     public func check() throws {
-        let opk = PrivacyHash.ownerPK(nk)
+        try require(Grumpkin.randomizeAK(ak, alpha: alpha) == rk && !rk.isInfinity, "bad randomized spend key")
+        let opk = PrivacyHash.ownerPK(ak: ak, nk: nk)
         var sum = BigUInt(0)
         for (i, sl) in slots.enumerated() {
             let cm = PrivacyHash.stakeCM(asset: asset, amount: sl.amount, spc: PrivacyHash.stakePC(ownerPK: opk, rho: sl.rho, rcm: sl.rcm),
@@ -670,7 +703,7 @@ public struct VoteWitness: Sendable {
     }
 
     public func publicInputs() -> [Fr] {
-        [noteRoot, nfRoot, debtRoot, asset, PrivacyHash.u64(weight), PrivacyHash.u64(proposalID)] + vnfs + [sighash]
+        [noteRoot, nfRoot, debtRoot, asset, PrivacyHash.u64(weight), PrivacyHash.u64(proposalID)] + vnfs + [rk.x, rk.y, sighash]
     }
 
     public func noirInputs() -> [String: Any] {
@@ -679,6 +712,9 @@ public struct VoteWitness: Sendable {
         func slot<T>(_ i: Int, _ used: (VoteSlot) -> T, _ unused: T) -> T { layout.order[i].map { used(slots[$0]) } ?? unused }
         let idx = 0 ..< Self.maxNotes
         return [
+            "ak_x": ak.x.noir,
+            "ak_y": ak.y.noir,
+            "alpha": alpha.noir,
             "nk": nk.noir,
             "amount": idx.map { slot($0, { noirHex($0.amount) }, "0x0") },
             "rho": idx.map { i in slot(i, { $0.rho.noir }, layout.padR(i).noir) },
@@ -706,14 +742,16 @@ public struct VoteWitness: Sendable {
             "weight": noirHex(weight),
             "proposal_id": noirHex(proposalID),
             "vnf": vnfs.map(\.noir),
+            "rk_x": rk.x.noir,
+            "rk_y": rk.y.noir,
             "sighash": sighash.noir,
         ]
     }
 
-    static let inputOrder = ["nk", "amount", "rho", "rcm", "pos", "path", "move_key", "move_time", "exposed", "low_value", "low_next_value",
+    static let inputOrder = ["ak_x", "ak_y", "alpha", "nk", "amount", "rho", "rcm", "pos", "path", "move_key", "move_time", "exposed", "low_value", "low_next_value",
                              "low_next_index", "low_index", "low_path", "debt_low_key", "debt_low_next_key", "debt_low_next_index",
                              "debt_low_retained", "debt_low_index", "debt_low_path", "note_root", "nf_root", "debt_root", "asset", "weight",
-                             "proposal_id", "vnf", "sighash"]
+                             "proposal_id", "vnf", "rk_x", "rk_y", "sighash"]
 
     public func proverToml() -> String { toml(noirInputs(), order: Self.inputOrder) }
 }

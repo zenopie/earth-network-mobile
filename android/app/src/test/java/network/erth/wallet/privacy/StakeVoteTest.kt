@@ -103,7 +103,7 @@ class StakeVoteTest : WalletTest() {
     }
 
     @Test
-    fun aVoteHasTwoSlotsAndNinePublicInputs() {
+    fun aVoteHasTwoSlotsAndElevenPublicInputs() {
         val chain = FakeChain()
         val a = staked(chain)
         // A top-up merges into the one note.
@@ -120,7 +120,7 @@ class StakeVoteTest : WalletTest() {
         assertEquals(2, vs.toSet().size)
         assertEquals(chain.debtRoot(), Fr.fromBytes(m.debtRoot.toByteArray()))
         val w = chain.prover.allVotes.last()
-        assertEquals(9, w.publicInputs().size)
+        assertEquals(11, w.publicInputs().size)
         assertEquals(vs, w.vnfs)
         val padAt = w.layout.order.indexOf(null)
         assertEquals(Privacy.votePadNf(w.nk, w.layout.padR(padAt), 7), vs[padAt])
@@ -138,7 +138,11 @@ class StakeVoteTest : WalletTest() {
         dumpWitnesses(chain, "fix7VoteSlots")
         // The msg's own checks: two slots, used first, distinct.
         assertThrows(IllegalArgumentException::class.java) {
-            PrivateMsgs.withVote(m, vs.take(1), ByteArray(0))
+            PrivateMsgs.withVote(
+                m, vs.take(1), ByteArray(0),
+                network.erth.wallet.privacy.zk.Grumpkin.G_SPEND.toBytes(),
+                ByteArray(network.erth.wallet.privacy.zk.Grumpkin.SPEND_AUTH_SIG_BYTES),
+            )
         }
     }
 

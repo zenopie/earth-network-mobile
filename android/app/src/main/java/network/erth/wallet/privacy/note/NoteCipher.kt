@@ -1,5 +1,7 @@
 package network.erth.wallet.privacy.note
 
+import network.erth.wallet.privacy.keys.IncomingViewingKey
+import network.erth.wallet.privacy.keys.PaymentDisclosure
 import network.erth.wallet.privacy.keys.PrivacyKeys
 import network.erth.wallet.privacy.keys.ShieldedAddress
 import network.erth.wallet.privacy.zk.Fr
@@ -73,7 +75,21 @@ object NoteCipher {
     /** The chain's WalletStakeCiphertextBytes (201): every stake proof output's. */
     const val STAKE_CIPHERTEXT_BYTES = 32 + STAKE_PLAINTEXT_BYTES + 16
     private val STAKE_SALT = "earth.stake.v2".toByteArray()
+    /** Outgoing viewing ciphertext ("earth.out.v1"): ChaCha20-Poly1305(recipient_ek_pub(32) || esk(32)) = 80 bytes. */
+    const val OUT_PLAINTEXT_BYTES = 64
+    const val OUT_CIPHERTEXT_BYTES = OUT_PLAINTEXT_BYTES + 16
+    private val OUT_SALT = "earth.out.v1".toByteArray()
     private val rng = SecureRandom()
+
+    /**
+     * Encrypts [note] to [to] and also returns the ephemeral secret `esk` (32 bytes)
+     * for building Action.out_ciphertext and per-tx `erthpay1...` disclosures.
+     */
+    fun encryptReturningEsk(note: NotePlaintext, to: ShieldedAddress): Pair<ByteArray, ByteArray> {
+        val esk = X25519PrivateKeyParameters(rng)
+        val ct = seal(esk, to.ekPub, note.cm(to.ownerPk), plaintext(note))
+        return ct to esk.encoded
+    }
 
     /** Encrypts [note] to [to]; cm is the note's commitment under to's owner key. */
     fun encrypt(note: NotePlaintext, to: ShieldedAddress): ByteArray =
@@ -103,20 +119,87 @@ object NoteCipher {
      * The note if [ct] opens with our ek for commitment [cm] and its fields
      * recompute [cm] under our owner key; else null. Never throws.
      */
-    fun tryDecrypt(ct: ByteArray, cm: Fr, keys: PrivacyKeys, denoms: AssetDenoms = AssetDenoms()): NotePlaintext? {
+    fun tryDecrypt(ct: ByteArray, cm: Fr, keys: PrivacyKeys, denoms: AssetDenoms = AssetDenoms()): NotePlaintext? =
+        tryDecrypt(ct, cm, keys.incomingViewingKey, denoms)
+
+    /** Watch-only trial decryption using an [IncomingViewingKey] (no `nk` or `ask` required). */
+    fun tryDecrypt(ct: ByteArray, cm: Fr, ivk: IncomingViewingKey, denoms: AssetDenoms = AssetDenoms()): NotePlaintext? {
         if (ct.size != CIPHERTEXT_BYTES) return null
         return try {
             val epk = ct.copyOf(32)
             val shared = ByteArray(32)
-            X25519Agreement().apply { init(keys.ek()) }.calculateAgreement(X25519PublicKeyParameters(epk, 0), shared, 0)
+            X25519Agreement().apply { init(X25519PrivateKeyParameters(ivk.ek, 0)) }.calculateAgreement(X25519PublicKeyParameters(epk, 0), shared, 0)
             val pt = aead(false, kdf(shared, epk, cm), ct.copyOfRange(32, ct.size))
             val (asset, note) = parse(pt, denoms) ?: return null
-            if (Privacy.cm(asset, note.value, note.pc(keys.ownerPk)) != cm) return null
+            if (Privacy.cm(asset, note.value, note.pc(ivk.ownerPk)) != cm) return null
             note
         } catch (e: Exception) {
             // Not ours (the tag fails), a low-order epk, or a malformed body.
             null
         }
+    }
+
+    // ---- outgoing viewing ciphertext ("earth.out.v1") & erthpay1... verification ----
+
+    private fun outKey(ovk: ByteArray, cm: Fr, cv: ByteArray, epk: ByteArray): ByteArray {
+        require(ovk.size == 32 && cv.size == 64 && epk.size == 32) { "bad out_ciphertext key material" }
+        val out = ByteArray(32)
+        HKDFBytesGenerator(SHA256Digest())
+            .apply { init(HKDFParameters(ovk, OUT_SALT, cm.toBytes() + cv + epk)) }
+            .generateBytes(out, 0, 32)
+        return out
+    }
+
+    /** Encrypts `(recipientEkPub || esk)` under [ovk] bound to `(cm, cv, epk)` (80 bytes). */
+    fun encryptOutCiphertext(ovk: ByteArray, recipientEkPub: ByteArray, esk: ByteArray, cm: Fr, cv: ByteArray, epk: ByteArray): ByteArray {
+        require(recipientEkPub.size == 32 && esk.size == 32) { "bad out_ciphertext plaintext material" }
+        return aead(true, outKey(ovk, cm, cv, epk), recipientEkPub + esk)
+    }
+
+    /** 80 random bytes for a dummy action's out_ciphertext (indistinguishable). */
+    fun dummyOutCiphertext(): ByteArray = ByteArray(OUT_CIPHERTEXT_BYTES).also { rng.nextBytes(it) }
+
+    /** Opens an 80-byte out_ciphertext with [ovk]; null if not ours. */
+    fun tryDecryptOutCiphertext(ovk: ByteArray, outCiphertext: ByteArray, cm: Fr, cv: ByteArray, epk: ByteArray): Pair<ByteArray, ByteArray>? {
+        if (outCiphertext.size != OUT_CIPHERTEXT_BYTES) return null
+        return try {
+            val pt = aead(false, outKey(ovk, cm, cv, epk), outCiphertext)
+            if (pt.size != OUT_PLAINTEXT_BYTES) return null
+            pt.copyOfRange(0, 32) to pt.copyOfRange(32, 64)
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    /**
+     * Opens a v1 note ciphertext using the sender's ephemeral secret [esk] and
+     * [recipientEkPub], verifying `X25519(esk, G) == epk` (used by OVK recovery
+     * and `erthpay1...` per-tx payment disclosure verification).
+     */
+    fun tryDecryptWithEsk(ct: ByteArray, cm: Fr, recipientEkPub: ByteArray, esk: ByteArray, denoms: AssetDenoms = AssetDenoms()): NotePlaintext? {
+        if (ct.size != CIPHERTEXT_BYTES || recipientEkPub.size != 32 || esk.size != 32) return null
+        return try {
+            val sk = X25519PrivateKeyParameters(esk, 0)
+            val epk = ct.copyOf(32)
+            if (!sk.generatePublicKey().encoded.contentEquals(epk)) return null
+            val shared = ByteArray(32)
+            X25519Agreement().apply { init(sk) }.calculateAgreement(X25519PublicKeyParameters(recipientEkPub, 0), shared, 0)
+            val pt = aead(false, kdf(shared, epk, cm), ct.copyOfRange(32, ct.size))
+            val (_, note) = parse(pt, denoms) ?: return null
+            note
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    /**
+     * Verifies a per-tx `erthpay1...` payment disclosure against the on-chain
+     * action's `(ciphertext, cm)`: confirms `esk` matches `epk`, decrypts the
+     * note, and verifies `cm == CM(asset, value, PC(recipient.ownerPk, rho, rcm))`.
+     */
+    fun verifyPaymentDisclosure(disclosure: PaymentDisclosure, ciphertext: ByteArray, cm: Fr, denoms: AssetDenoms = AssetDenoms()): NotePlaintext? {
+        val note = tryDecryptWithEsk(ciphertext, cm, disclosure.recipient.ekPub, disclosure.esk, denoms) ?: return null
+        return if (note.cm(disclosure.recipient.ownerPk) == cm) note else null
     }
 
     private fun kdf(shared: ByteArray, epk: ByteArray, cm: Fr): ByteArray = hkdf(shared, SALT, epk + cm.toBytes())
@@ -173,7 +256,10 @@ object NoteCipher {
      * owner key. Null otherwise; never throws.
      */
     fun tryDecryptBlind(ct: ByteArray, cm: Fr, denom: String, value: Long, keys: PrivacyKeys): NotePlaintext? =
-        tryDecryptBlind(ct, cm, denom, value, keys.ek(), keys.ownerPk)
+        tryDecryptBlind(ct, cm, denom, value, keys.incomingViewingKey)
+
+    fun tryDecryptBlind(ct: ByteArray, cm: Fr, denom: String, value: Long, ivk: IncomingViewingKey): NotePlaintext? =
+        tryDecryptBlind(ct, cm, denom, value, X25519PrivateKeyParameters(ivk.ek, 0), ivk.ownerPk)
 
     internal fun tryDecryptBlind(ct: ByteArray, cm: Fr, denom: String, value: Long, ek: X25519PrivateKeyParameters, ownerPk: Fr): NotePlaintext? {
         val (rho, rcm, memo) = openBlind(ct, ek) ?: return null

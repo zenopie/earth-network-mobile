@@ -274,7 +274,7 @@ extension PrivacyWallet {
         // window closes, the chain needing nothing more from us).
         let vote = Self.votes(gw, denom: denom, unexposed: out.amount)
         let creditVote = credit.map { Self.votes(gw, denom: $0.denom, unexposed: $0.out.amount) } ?? false
-        return try StakePlan(nk: keys.nk, denom: denom, spends: spends, paths: spends.map { store.stakeTree.path($0.position) }, out: out,
+        return try StakePlan(keys: keys, denom: denom, spends: spends, paths: spends.map { store.stakeTree.path($0.position) }, out: out,
                              vIn: vIn, vOut: vOut, clear: clear, credit: credit, vote: vote, creditVote: creditVote, anchor: stakeAnchor())
     }
 

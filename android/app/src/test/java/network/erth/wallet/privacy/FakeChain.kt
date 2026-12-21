@@ -1138,16 +1138,22 @@ class FakeChain(val chainId: String = "earth-1", var now: Long = 1_790_000_000L)
             require(nf !in nullifiers) { "nullifier spent" }
             require(seen.add(nf)) { "duplicate nullifier" }
             Grumpkin.Point.fromBytes(a.cv.toByteArray())
+            Grumpkin.Point.fromBytes(a.rk.toByteArray())
+            require(a.spendAuthSig.size() == Grumpkin.SPEND_AUTH_SIG_BYTES) { "spend_auth_sig size" }
+            require(a.outCiphertext.size() == NoteCipher.OUT_CIPHERTEXT_BYTES) { "out_ciphertext size" }
             require(a.proof.size() == PROOF_BYTES) { "a proof is exactly $PROOF_BYTES bytes" }
         }
         require(b.bindingSig.size() == Grumpkin.BINDING_SIG_BYTES)
         if (simulate) return
         require(PrivateMsgs.checkBalance(b, sighash)) { "bundle $i: binding signature" }
+        require(PrivateMsgs.checkSpendAuths(b, sighash)) { "bundle $i: spend-auth signature" }
         b.actionsList.forEachIndexed { j, a ->
             val w = prover.actions.removeFirstOrNull() ?: error("no proof for bundle $i action $j")
             val cv = a.cv.toByteArray()
+            val rk = a.rk.toByteArray()
             val expect = listOf(f(a.anchor), f(a.nullifier), f(a.commitment),
-                Fr.fromBytes(cv.copyOfRange(0, 32)), Fr.fromBytes(cv.copyOfRange(32, 64)), sighash)
+                Fr.fromBytes(cv.copyOfRange(0, 32)), Fr.fromBytes(cv.copyOfRange(32, 64)),
+                Fr.fromBytes(rk.copyOfRange(0, 32)), Fr.fromBytes(rk.copyOfRange(32, 64)), sighash)
             require(w.publicInputs() == expect) { "bundle $i action $j proof is for other public inputs" }
         }
     }
@@ -1226,6 +1232,8 @@ class FakeChain(val chainId: String = "earth-1", var now: Long = 1_790_000_000L)
                 require(f(stake.debtRoot) == debtRoot()) { "debt root is not the current slash debt root (a slash reached a redelegation since: re-prove)" }
             }
             if (!simulate) {
+                val rk = Grumpkin.Point.fromBytes(stake.rk.toByteArray())
+                require(Grumpkin.verifySpendAuth(rk, sighash, stake.spendAuthSig.toByteArray())) { "stake spend-auth signature" }
                 val w = prover.stakes.removeFirstOrNull() ?: error("no stake proof")
                 require(w.publicInputs() == ChainLayout.stakePublicInputs(stake, lanes(m), sighash)) { "stake proof is for other public inputs" }
             }
@@ -1235,6 +1243,8 @@ class FakeChain(val chainId: String = "earth-1", var now: Long = 1_790_000_000L)
             val snap = snapshots[m.proposalId] ?: error("no open snapshot for proposal ${m.proposalId}")
             require(m.debtRoot.size() == 32 && f(m.debtRoot) == debtRoot()) { "debt root is not the current slash debt root (a slash reached a redelegation since: re-prove)" }
             if (!simulate) {
+                val rk = Grumpkin.Point.fromBytes(m.rk.toByteArray())
+                require(Grumpkin.verifySpendAuth(rk, sighash, m.spendAuthSig.toByteArray())) { "vote spend-auth signature" }
                 val w = prover.votes.removeFirstOrNull() ?: error("no vote proof")
                 require(w.publicInputs() == ChainLayout.votePublicInputs(m, snap.root, snap.nfRoot, sighash, baseVintage)) { "vote proof is for other public inputs" }
             }
@@ -1295,7 +1305,7 @@ class FakeChain(val chainId: String = "earth-1", var now: Long = 1_790_000_000L)
             nullifiers[f(a.nullifier)] = height
             val cm = f(a.commitment)
             val pos = noteTree.append(cm)
-            notes.add(NoteRow(pos, height, cm, a.ciphertext.toByteArray(), null))
+            notes.add(NoteRow(pos, height, cm, a.ciphertext.toByteArray(), null, cv = a.cv.toByteArray(), outCiphertext = a.outCiphertext.toByteArray()))
         }
         val stakePositions = ArrayList<Long>()
         if (stake != null) {
@@ -1724,18 +1734,24 @@ object ChainLayout {
 
     private fun f(b: ByteString): Fr = Fr.fromBytes(b.toByteArray())
 
-    fun stakePublicInputs(p: StakeProof, l: Lanes, sighash: Fr): List<Fr> = listOf(
-        f(p.anchor), l.denom?.let(Privacy::assetId) ?: Fr.ZERO, f(p.getNullifiers(0)), f(p.getNullifiers(1)),
-        f(p.commitment), Privacy.u64(l.vIn), Privacy.u64(l.vOut), Privacy.u64(p.clearBefore), f(p.debtRoot),
-        l.crDenom?.let(Privacy::assetId) ?: Fr.ZERO, f(p.creditNullifier), f(p.creditCommitment), Privacy.u64(l.crVIn),
-        Privacy.u64(l.crMoveTime), f(p.getGroundworksTags(0)), f(p.getGroundworksTags(1)), f(p.creditGroundworksTag),
-        f(p.voteTag), Privacy.u64(p.voteWeight), f(p.creditVoteTag), Privacy.u64(p.creditVoteWeight),
-        f(p.pendingKey), Privacy.u64(p.pendingTime), Privacy.u64(p.pendingExposed), sighash,
-    )
+    fun stakePublicInputs(p: StakeProof, l: Lanes, sighash: Fr): List<Fr> {
+        val rk = p.rk.toByteArray()
+        return listOf(
+            f(p.anchor), l.denom?.let(Privacy::assetId) ?: Fr.ZERO, f(p.getNullifiers(0)), f(p.getNullifiers(1)),
+            f(p.commitment), Privacy.u64(l.vIn), Privacy.u64(l.vOut), Privacy.u64(p.clearBefore), f(p.debtRoot),
+            l.crDenom?.let(Privacy::assetId) ?: Fr.ZERO, f(p.creditNullifier), f(p.creditCommitment), Privacy.u64(l.crVIn),
+            Privacy.u64(l.crMoveTime), f(p.getGroundworksTags(0)), f(p.getGroundworksTags(1)), f(p.creditGroundworksTag),
+            f(p.voteTag), Privacy.u64(p.voteWeight), f(p.creditVoteTag), Privacy.u64(p.creditVoteWeight),
+            f(p.pendingKey), Privacy.u64(p.pendingTime), Privacy.u64(p.pendingExposed),
+            Fr.fromBytes(rk.copyOfRange(0, 32)), Fr.fromBytes(rk.copyOfRange(32, 64)), sighash,
+        )
+    }
 
-    fun votePublicInputs(m: MsgStakeVote, noteRoot: Fr, nfRoot: Fr, sighash: Fr, base: Int = 0): List<Fr> =
-        listOf(noteRoot, nfRoot, f(m.debtRoot), Privacy.assetId(Vintages.denom(m.validator, if (m.vintage == 0) base else m.vintage, base)), Privacy.u64(m.weight), Privacy.u64(m.proposalId)) +
-            m.voteNullifiersList.map(::f) + listOf(sighash)
+    fun votePublicInputs(m: MsgStakeVote, noteRoot: Fr, nfRoot: Fr, sighash: Fr, base: Int = 0): List<Fr> {
+        val rk = m.rk.toByteArray()
+        return listOf(noteRoot, nfRoot, f(m.debtRoot), Privacy.assetId(Vintages.denom(m.validator, if (m.vintage == 0) base else m.vintage, base)), Privacy.u64(m.weight), Privacy.u64(m.proposalId)) +
+            m.voteNullifiersList.map(::f) + listOf(Fr.fromBytes(rk.copyOfRange(0, 32)), Fr.fromBytes(rk.copyOfRange(32, 64)), sighash)
+    }
 }
 
 /**

@@ -214,11 +214,11 @@ public final class PrivacyStore {
     }
 
     /// Forgets the synced data. On the same chain (an inconsistent sync, a
-    /// root mismatch) it keeps the owner-tag counter, the registration (its
+    /// root mismatch) it keeps the Groundworks split, the registration (its
     /// leaf only when it was matched against a verified tree; or
     /// the one pending) and what the wallet itself cast (claims, caretaker
     /// split, handle, the moves, its stake votes); a different chain or genesis (a relaunch under the same chain
-    /// id) keeps only the owner-tag counter.
+    /// id) keeps only the Groundworks split.
     public func reset(chainID: String?) throws { try reset(chainID: chainID, genesis: state.genesis) }
 
     public func reset(chainID: String?, genesis: String?) throws {
@@ -285,7 +285,7 @@ public final class PrivacyStore {
     /// A relaunch of the same chain id under a new genesis, confirmed by the
     /// LCD: the synced data goes, but the registration stays (the
     /// identity record, its passport nullifier, a pending registration) and
-    /// so do the owner-tag counters; the old chain's bookkeeping does not.
+    /// so does the Groundworks split; the old chain's bookkeeping does not.
     public func switchGenesis(_ genesis: String) throws {
         noteTree.clear()
         identityTree.clear()

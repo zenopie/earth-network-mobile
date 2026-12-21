@@ -56,6 +56,13 @@ class PrivateMsgsTest {
     private val chainId = "earth-1"
     private fun fb(i: Long): ByteString = ByteString.copyFrom(fe(i).toBytes())
     private fun bs(s: String): ByteString = ByteString.copyFromUtf8(s)
+    private fun detRK(seed: Long): ByteString = ByteString.copyFrom(
+        Grumpkin.randomizeAK(Grumpkin.spendAuthKey(java.math.BigInteger.valueOf(seed + 1)), fe(seed + 700)).toBytes(),
+    )
+    private fun detSpendSig(seed: Long): ByteString =
+        ByteString.copyFrom(ByteArray(Grumpkin.SPEND_AUTH_SIG_BYTES) { (seed + 0x33).toByte() })
+    private fun detOutCT(seed: Long): ByteString =
+        ByteString.copyFrom(ByteArray(network.erth.wallet.privacy.note.NoteCipher.OUT_CIPHERTEXT_BYTES) { (seed.toInt() xor it).toByte() })
     private fun addr(b: Int): String = Bech32.encode("earth", Bech32.convertBits(ByteArray(20) { (b + it).toByte() }, 8, 5, true))
 
     private fun bundle(seed: Long, vararg bal: Pair<String, Long>): Bundle {
@@ -66,7 +73,8 @@ class PrivateMsgsTest {
             b.addActions(
                 Action.newBuilder().setAnchor(fb(x + 1)).setNullifier(fb(x + 2)).setCommitment(fb(x + 3))
                     .setCv(ByteString.copyFrom(cv.toBytes())).setCiphertext(bs("ct-$x"))
-                    .setProof(ByteString.copyFrom(byteArrayOf(0xde.toByte(), 0xad.toByte(), x.toByte()))),
+                    .setProof(ByteString.copyFrom(byteArrayOf(0xde.toByte(), 0xad.toByte(), x.toByte())))
+                    .setRk(detRK(x)).setSpendAuthSig(detSpendSig(x)).setOutCiphertext(detOutCT(x)),
             )
         }
         bal.forEach { (d, v) -> b.addBalances(ValueBalance.newBuilder().setDenom(d).setAmount(v)) }
@@ -97,6 +105,7 @@ class PrivateMsgsTest {
                 .setCreditGroundworksTag(fb(seed + 10))
         }
         if (clears) p.setClearBefore(1_790_000_000 + seed).setDebtRoot(fb(seed + 6))
+        p.setRk(detRK(seed)).setSpendAuthSig(detSpendSig(seed))
         return p.build()
     }
 
@@ -188,10 +197,12 @@ class PrivateMsgsTest {
                 .setStake(stake(102, 2, true)).setPc(fb(103)).setCiphertext(bct(103)).build(),
             "stake_vote" to MsgStakeVote.newBuilder().setBundle(fee(120, 2000)).setProposalId(5).setValidator(validator)
                 .addAllOptions(opts()).setWeight(400000).setProof(ByteString.copyFrom(byteArrayOf(0x70, 0x7e)))
-                .addAllVoteNullifiers(listOf(fb(121), fb(122))).setDebtRoot(ByteString.copyFrom(network.erth.wallet.privacy.zk.DebtTree.EMPTY_ROOT.toBytes())).build(),
+                .addAllVoteNullifiers(listOf(fb(121), fb(122))).setDebtRoot(ByteString.copyFrom(network.erth.wallet.privacy.zk.DebtTree.EMPTY_ROOT.toBytes()))
+                .setRk(detRK(120)).setSpendAuthSig(detSpendSig(120)).build(),
             "stake_vote_two" to MsgStakeVote.newBuilder().setBundle(fee(127, 2000)).setProposalId(6).setValidator(validator)
                 .addAllOptions(opts()).setWeight(999).setProof(ByteString.copyFrom(byteArrayOf(0x70, 0x7e)))
-                .addAllVoteNullifiers(listOf(fb(128), fb(129))).setDebtRoot(fb(130)).build(),
+                .addAllVoteNullifiers(listOf(fb(128), fb(129))).setDebtRoot(fb(130))
+                .setRk(detRK(127)).setSpendAuthSig(detSpendSig(127)).build(),
             "delegate_vote" to MsgDelegate.newBuilder().setBundle(fee(140, 502_000)).setValidator(validator).setAmount(500_000).setDerth(449_995)
                 .setStake(voting(stake(140, 1, true), 140, 849_995)).addGroundworksSplit(w(2, 100)).build(),
             "restake_vote" to MsgRestake.newBuilder().setBundle(fee(150, 2000)).setValidator(validator)

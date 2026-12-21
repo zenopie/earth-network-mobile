@@ -67,6 +67,10 @@ message StakeProof {
   bytes pending_key = 22;
   uint64 pending_time = 23;
   uint64 pending_exposed = 24;
+  // Re-randomized spend-authorization key rk = ak + alpha*G_SPEND (64 bytes, x || y)
+  // and Grumpkin Schnorr signature over the msg's sighash (96 bytes).
+  bytes rk = 25;
+  bytes spend_auth_sig = 26;
 }
 
 // The wallet names derth (the derth/<validator> credited to its note, v_in);
@@ -155,6 +159,10 @@ message MsgStakeVote {
   // vintage: the voted notes' (live, not after the snapshot's month); the
   // vote circuit's asset is its derth denom's.
   uint32 vintage = 12;
+  // Re-randomized spend-authorization key rk = ak + alpha*G_SPEND (64 bytes, x || y)
+  // and Grumpkin Schnorr signature over the msg's sighash (96 bytes).
+  bytes rk = 13;
+  bytes spend_auth_sig = 14;
 }
 
 // MsgLockPosition, MsgUpdatePosition, MsgUnlockPosition and MsgPositionVote

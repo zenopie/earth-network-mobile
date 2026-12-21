@@ -21,12 +21,22 @@ import java.math.BigInteger
 import java.security.SecureRandom
 
 /** One output of a bundle, or a note a msg has the chain mint: its denom, pc, ciphertext and (when ours) opening. */
-class NoteOut private constructor(val denom: String, val value: Long, val pc: Fr, val ciphertext: ByteArray, val note: NotePlaintext?) {
+class NoteOut private constructor(
+    val denom: String,
+    val value: Long,
+    val pc: Fr,
+    val ciphertext: ByteArray,
+    val note: NotePlaintext?,
+    /** Recipient address and ephemeral X25519 secret for OVK `out_ciphertext` and `erthpay1...` payment disclosures. */
+    val recipient: ShieldedAddress? = null,
+    val esk: ByteArray? = null,
+) {
     companion object {
         /** A note of [value] [denom] to [to]. */
         fun to(to: ShieldedAddress, denom: String, value: Long, memo: ByteArray = ByteArray(0)): NoteOut {
             val n = NotePlaintext.fresh(denom, value, memo)
-            return NoteOut(denom, value, n.pc(to.ownerPk), NoteCipher.encrypt(n, to), n)
+            val (ct, esk) = NoteCipher.encryptReturningEsk(n, to)
+            return NoteOut(denom, value, n.pc(to.ownerPk), ct, n, recipient = to, esk = esk)
         }
 
         fun toSelf(keys: PrivacyKeys, denom: String, value: Long): NoteOut = to(keys.address, denom, value)
@@ -86,8 +96,13 @@ class ActionSpend private constructor(
     }
 }
 
-/** A spend paired with an output, and the action's value-commitment randomness. */
-class PlannedAction(val spend: ActionSpend, val out: NoteOut, val rcv: Fr)
+/** A spend paired with an output, value-commitment randomness `rcv`, and spend-auth randomizer `alpha`. */
+class PlannedAction(
+    val spend: ActionSpend,
+    val out: NoteOut,
+    val rcv: Fr,
+    val alpha: Fr = NotePlaintext.randomField(),
+)
 
 /**
  * One bundle laid out: its actions (real or dummy spends and outputs, any
@@ -95,9 +110,10 @@ class PlannedAction(val spend: ActionSpend, val out: NoteOut, val rcv: Fr)
  * balance per denom, which is computed here from the actions themselves
  * (spends less outputs; zk/orchard refuses a negative one) so the plan can
  * never disagree with its own binding signature. Everything the sighash binds
- * is final once built; proofs and the binding signature are made over it.
+ * is final once built; proofs, spend-auth signatures and the binding signature
+ * are made over it.
  */
-class BundlePlan(val actions: List<PlannedAction>, val anchor: Fr, private val nk: Fr) {
+class BundlePlan(val actions: List<PlannedAction>, val anchor: Fr, private val keys: PrivacyKeys) {
     init {
         require(actions.size in MIN_ACTIONS..MAX_ACTIONS) { "a bundle carries $MIN_ACTIONS..$MAX_ACTIONS actions" }
     }
@@ -119,26 +135,46 @@ class BundlePlan(val actions: List<PlannedAction>, val anchor: Fr, private val n
     private val assets = HashMap<String, Fr>()
     private fun asset(d: String): Fr = assets.getOrPut(d) { NotePlaintext.assetOf(d) }
 
-    val nullifiers: List<Fr> by lazy { actions.map { Privacy.nf(nk, it.spend.rho, it.spend.position) } }
-    val commitments: List<Fr> by lazy { actions.map { Privacy.cm(asset(it.out.denom), it.out.value, it.out.pc) } }
-    val cvs: List<Grumpkin.Point> by lazy {
-        actions.map { Grumpkin.valueCommit(asset(it.spend.denom), it.spend.value, asset(it.out.denom), it.out.value, it.rcv) }
+    val nullifiers: List<Fr> = actions.map { Privacy.nf(keys.nk, it.spend.rho, it.spend.position) }
+    val commitments: List<Fr> = actions.map { Privacy.cm(asset(it.out.denom), it.out.value, it.out.pc) }
+    val cvs: List<Grumpkin.Point> = actions.map {
+        Grumpkin.valueCommit(asset(it.spend.denom), it.spend.value, asset(it.out.denom), it.out.value, it.rcv)
+    }
+    val rks: List<Grumpkin.Point> = actions.map { a ->
+        Grumpkin.randomizeAK(keys.ak, a.alpha).also { require(!it.isInfinity) { "degenerate randomized spend key" } }
+    }
+    val outCiphertexts: List<ByteArray> = actions.indices.map { i ->
+        val o = actions[i].out
+        val recipient = o.recipient
+        val esk = o.esk
+        if (recipient != null && esk != null && o.ciphertext.size == NoteCipher.CIPHERTEXT_BYTES) {
+            NoteCipher.encryptOutCiphertext(
+                ovk = keys.ovk,
+                recipientEkPub = recipient.ekPub,
+                esk = esk,
+                cm = commitments[i],
+                cv = cvs[i].toBytes(),
+                epk = o.ciphertext.copyOf(32),
+            )
+        } else {
+            NoteCipher.dummyOutCiphertext()
+        }
     }
 
     fun witness(i: Int, sighash: Fr): ActionWitness {
         val a = actions[i]
         return ActionWitness(
-            nk = nk, sAsset = asset(a.spend.denom), sValue = a.spend.value, sRho = a.spend.rho, sRcm = a.spend.rcm,
-            sPos = a.spend.position, sPath = a.spend.path, oAsset = asset(a.out.denom), oValue = a.out.value,
-            oPc = a.out.pc, rcv = a.rcv, anchor = anchor, sighash = sighash,
+            ak = keys.ak, alpha = a.alpha, nk = keys.nk, sAsset = asset(a.spend.denom), sValue = a.spend.value, sRho = a.spend.rho,
+            sRcm = a.spend.rcm, sPos = a.spend.position, sPath = a.spend.path, oAsset = asset(a.out.denom), oValue = a.out.value,
+            oPc = a.out.pc, rcv = a.rcv, anchor = anchor, sighash = sighash, cv = cvs[i], rk = rks[i],
         )
     }
 
     /** bsk = sum of rcv mod n. */
     fun bindingKey(): BigInteger = Grumpkin.bindingKey(actions.map { it.rcv })
 
-    /** The bundle with [proofs] (placeholders before proving) and [bindingSig] (zeros before signing). */
-    fun proto(proofs: List<ByteArray>? = null, bindingSig: ByteArray? = null): Bundle {
+    /** The bundle with [proofs] (placeholders before proving), [spendAuthSigs] and [bindingSig] (zeros before signing). */
+    fun proto(proofs: List<ByteArray>? = null, spendAuthSigs: List<ByteArray>? = null, bindingSig: ByteArray? = null): Bundle {
         val anchorBytes = ByteString.copyFrom(anchor.toBytes())
         val b = Bundle.newBuilder()
         actions.forEachIndexed { i, a ->
@@ -149,18 +185,26 @@ class BundlePlan(val actions: List<PlannedAction>, val anchor: Fr, private val n
                     .setCommitment(ByteString.copyFrom(commitments[i].toBytes()))
                     .setCv(ByteString.copyFrom(cvs[i].toBytes()))
                     .setCiphertext(ByteString.copyFrom(a.out.ciphertext))
-                    .setProof(ByteString.copyFrom(proofs?.get(i) ?: PrivateTxEngine.PLACEHOLDER)),
+                    .setProof(ByteString.copyFrom(proofs?.get(i) ?: PrivateTxEngine.PLACEHOLDER))
+                    .setRk(ByteString.copyFrom(rks[i].toBytes()))
+                    .setSpendAuthSig(ByteString.copyFrom(spendAuthSigs?.get(i) ?: ByteArray(Grumpkin.SPEND_AUTH_SIG_BYTES)))
+                    .setOutCiphertext(ByteString.copyFrom(outCiphertexts[i])),
             )
         }
         balances.forEach { (d, v) -> b.addBalances(ValueBalance.newBuilder().setDenom(d).setAmount(v)) }
         return b.setBindingSig(ByteString.copyFrom(bindingSig ?: ByteArray(Grumpkin.BINDING_SIG_BYTES))).build()
     }
 
-    /** Proves every action under [sighash] and signs the balance. */
+    /** Proves every action under [sighash], signs every action's spend-auth sig, and signs the balance. */
     fun prove(sighash: Fr, prove: (ActionWitness) -> ByteArray): Bundle {
         val proofs = actions.indices.map { prove(witness(it, sighash)) }
+        val spendSigs = actions.indices.map { i ->
+            val rsk = Grumpkin.randomizeASK(keys.ask, actions[i].alpha)
+            val rnd = ByteArray(32).also { rng.nextBytes(it) }
+            Grumpkin.signSpendAuth(rsk, sighash, rnd)
+        }
         val rnd = ByteArray(32).also { rng.nextBytes(it) }
-        return proto(proofs, Grumpkin.signBinding(bindingKey(), sighash, rnd))
+        return proto(proofs, spendSigs, Grumpkin.signBinding(bindingKey(), sighash, rnd))
     }
 
     companion object {
@@ -170,6 +214,13 @@ class BundlePlan(val actions: List<PlannedAction>, val anchor: Fr, private val n
         const val MAX_ACTIONS = 32
 
         private val rng = SecureRandom()
+
+        fun randomAlpha(ask: BigInteger): Fr {
+            while (true) {
+                val a = NotePlaintext.randomField()
+                if (Grumpkin.randomizeASK(ask, a).signum() != 0) return a
+            }
+        }
 
         /**
          * Pairs [spends] with [outputs] into max(#spends, #outputs, [minActions])
@@ -184,9 +235,9 @@ class BundlePlan(val actions: List<PlannedAction>, val anchor: Fr, private val n
             val ss = spends.shuffled(rng)
             val os = outputs.shuffled(rng)
             val actions = (0 until n).map { i ->
-                PlannedAction(ss.getOrElse(i) { ActionSpend.dummy() }, os.getOrElse(i) { NoteOut.dummy() }, NotePlaintext.randomField())
+                PlannedAction(ss.getOrElse(i) { ActionSpend.dummy() }, os.getOrElse(i) { NoteOut.dummy() }, NotePlaintext.randomField(), randomAlpha(keys.ask))
             }
-            return BundlePlan(actions, anchor, keys.nk)
+            return BundlePlan(actions, anchor, keys)
         }
     }
 }

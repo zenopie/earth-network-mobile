@@ -57,6 +57,7 @@ final class ZkVectorsTests: XCTestCase {
             "stake": PrivacyHash.tagStake, "spc": PrivacyHash.tagSPC, "snf": PrivacyHash.tagSNF, "otag": PrivacyHash.tagOTag, "gw": PrivacyHash.tagGW,
             "snfl": PrivacyHash.tagSNFL, "vnf": PrivacyHash.tagVNF, "slabel": PrivacyHash.tagSLabel, "debtl": PrivacyHash.tagDebtL,
             "gen": Grumpkin.tagGen, "cv_r": Grumpkin.tagCvR, "bsig": Grumpkin.tagBsig, "bundle": PrivateMsgs.tagBundle,
+            "spend_g": Grumpkin.tagSpendG, "sasig": Grumpkin.tagSasig,
         ]
         XCTAssertEqual(tags.count, mine.count)
         for (k, v) in mine { XCTAssertEqual(tags[k] as? String, v.hex, k) }
@@ -74,12 +75,14 @@ final class ZkVectorsTests: XCTestCase {
         func s(_ k: String) -> String { d[k] as! String }
         let idSecret = Vectors.fr(s("id_secret"))
         let nk = Vectors.fr(s("nk"))
+        let akX = Vectors.fr(s("ak_x"))
+        let akY = Vectors.fr(s("ak_y"))
         let rho = Vectors.fr(s("rho"))
         let rcm = Vectors.fr(s("rcm"))
         XCTAssertEqual(Vectors.fe(1001), idSecret)
         let idc = PrivacyHash.idc(idSecret)
         XCTAssertEqual(s("idc"), idc.hex)
-        let opk = PrivacyHash.ownerPK(nk)
+        let opk = PrivacyHash.ownerPK(akX: akX, akY: akY, nk: nk)
         XCTAssertEqual(s("owner_pk"), opk.hex)
         XCTAssertEqual(s("leaf"), PrivacyHash.identityLeaf(idc: idc, dscKey: Vectors.fr(s("leaf_dsc")), country: PrivacyHash.countryField("DE"),
                                                            activatedAt: 1_790_000_000, predecessorAt: 0).hex)

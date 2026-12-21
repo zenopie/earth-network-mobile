@@ -64,10 +64,10 @@ final class FeeTests: PrivacyTestCase {
 
     func testTheVoteGasEstimateIsTheSameForEveryVote() throws {
         // Every vote carries two vote nullifiers (padding included): one gas, whatever it votes.
-        let spec = try VoteWitnessSpec(vnfs: [Fr(UInt64(1)), Fr(UInt64(2))]) { _ in throw PrivacyError("unused") }
+        let spec = try VoteWitnessSpec(vnfs: [Fr(UInt64(1)), Fr(UInt64(2))], rk: Grumpkin.gSpend, sign: { _ in Data(count: Grumpkin.spendAuthSigBytes) }) { _ in throw PrivacyError("unused") }
         let msg = MsgStakeVote(bundle: ShieldedBundle(actions: [], balances: [], bindingSig: Data()), proposalID: 1, validator: validator, options: [], weight: 1)
         let g = PrivateTxEngine.estimateGas(msg, Assembled(bundles: [], vote: spec) { _, _, _ in msg }, txBytes: 0)
         XCTAssertEqual(PrivateTxEngine.baseGas + PrivateTxEngine.bundleGas + 250_000 + 2_000_000 + 3 * PrivateTxEngine.noteGas, g)
-        XCTAssertThrowsError(try VoteWitnessSpec(vnfs: [Fr(UInt64(1)), .zero]) { _ in throw PrivacyError("unused") })
+        XCTAssertThrowsError(try VoteWitnessSpec(vnfs: [Fr(UInt64(1)), .zero], rk: Grumpkin.gSpend, sign: { _ in Data(count: Grumpkin.spendAuthSigBytes) }) { _ in throw PrivacyError("unused") })
     }
 }

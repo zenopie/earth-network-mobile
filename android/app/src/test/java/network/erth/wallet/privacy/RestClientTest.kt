@@ -53,7 +53,7 @@ class RestClientTest : WalletTest() {
     fun redirectsAreNotFollowed() {
         val hits = java.util.Collections.synchronizedList(ArrayList<String>())
         val other = serve { p -> hits.add(p); "HTTP/1.0 200 OK\r\nContent-Type: application/json" to
-            """{"format":2,"fields":["position","height","cm","ciphertext","amount","owner_pk","rho","rcm"],"notes":[],"next_pos":0,"complete":false,"synced_height":1}""".toByteArray() }
+            """{"format":3,"fields":["position","height","cm","ciphertext","amount","owner_pk","rho","rcm","cv","out_ciphertext"],"notes":[],"next_pos":0,"complete":false,"synced_height":1}""".toByteArray() }
         val s = serve { p ->
             if (p == "/privacy/status") "HTTP/1.0 200 OK\r\nContent-Type: application/json" to status
             else "HTTP/1.0 302 Found\r\nLocation: http://127.0.0.1:${other.localPort}/elsewhere$p" to ByteArray(0)

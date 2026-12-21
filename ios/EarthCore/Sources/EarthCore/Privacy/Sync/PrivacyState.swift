@@ -405,6 +405,8 @@ public struct PrivacyState: Codable, Sendable {
     public var unmatchedRecordWindow: Int = 0
     /// The private activity list's own data (PrivateActivity): what this wallet sent, and what it expects minted to it.
     public var activity = ActivityLog()
+    /// Outgoing notes recovered via OVK (`Action.out_ciphertext`), surviving restore.
+    public var outgoingNotes: [OutgoingNote] = []
 
     public init() {}
 
@@ -497,7 +499,7 @@ public struct PrivacyState: Codable, Sendable {
              pendingUnbonds, groundworksSplit, groundworksChosen, stakeNext, stakeHeight, stakeNullifiersNext, stakeNotes, denoms, groundworksExpiresAt,
              syncGeneration, verifiedGeneration, verifiedHeight, stakeVotes, identityHeights, identityRowsSeen,
              voidRecordHeights, labelWindowSeconds, vintageBase, vintageCurrent, carriedMarks, registrationKeepUntil,
-             generation, generationFloor, identities, unmatchedRecordFrom, unmatchedRecordWindow, activity
+             generation, generationFloor, identities, unmatchedRecordFrom, unmatchedRecordWindow, activity, outgoingNotes
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -523,6 +525,7 @@ public struct PrivacyState: Codable, Sendable {
         try c.encode(generation, forKey: .generation); try c.encode(generationFloor, forKey: .generationFloor)
         try c.encodeIfPresent(unmatchedRecordFrom, forKey: .unmatchedRecordFrom); try c.encode(unmatchedRecordWindow, forKey: .unmatchedRecordWindow)
         try c.encode(activity, forKey: .activity)
+        try c.encode(outgoingNotes, forKey: .outgoingNotes)
         // String keys: a JSON object, not an alternating array.
         try c.encode(Dictionary(uniqueKeysWithValues: identities.filter { $0.key == generation || !$0.value.empty }.map { (String($0.key), $0.value) }),
                      forKey: .identities)
@@ -563,6 +566,7 @@ public struct PrivacyState: Codable, Sendable {
         unmatchedRecordFrom = try c.decodeIfPresent(UInt64.self, forKey: .unmatchedRecordFrom)
         unmatchedRecordWindow = try v(.unmatchedRecordWindow, 0)
         activity = try v(.activity, ActivityLog())
+        outgoingNotes = try v(.outgoingNotes, [])
     }
 }
 

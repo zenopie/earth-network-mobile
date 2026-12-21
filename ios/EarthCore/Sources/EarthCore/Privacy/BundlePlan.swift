@@ -9,13 +9,24 @@ public struct NoteOut: Sendable {
     public let pc: Fr
     public let ciphertext: Data
     public let note: NotePlaintext?
+    /// Recipient address and ephemeral X25519 secret for OVK `out_ciphertext`
+    /// and per-transaction `erthpay1...` payment disclosures (nil for dummies / blind mints).
+    public let recipient: ShieldedAddress?
+    public let esk: Data?
+
+    public init(denom: String, value: UInt64, pc: Fr, ciphertext: Data, note: NotePlaintext?,
+                recipient: ShieldedAddress? = nil, esk: Data? = nil) {
+        self.denom = denom; self.value = value; self.pc = pc; self.ciphertext = ciphertext; self.note = note
+        self.recipient = recipient; self.esk = esk
+    }
 
     /// A note of `value` `denom` to `to`.
     public static func to(_ to: ShieldedAddress, denom: String, value: UInt64, memo: Data = Data()) throws -> NoteOut {
         // The circuits bound a note to 2^63-1; refused here, before proving.
         guard value <= UInt64(Int64.max) else { throw PrivacyError("a note holds at most 2^63-1 of a denom") }
         let n = NotePlaintext.fresh(denom, value, memo: memo)
-        return NoteOut(denom: denom, value: value, pc: n.pc(ownerPK: to.ownerPK), ciphertext: try NoteCipher.encrypt(n, to: to), note: n)
+        let (ct, esk) = try NoteCipher.encryptReturningEsk(n, to: to)
+        return NoteOut(denom: denom, value: value, pc: n.pc(ownerPK: to.ownerPK), ciphertext: ct, note: n, recipient: to, esk: esk)
     }
 
     public static func toSelf(_ keys: PrivacyKeys, denom: String, value: UInt64) throws -> NoteOut {
@@ -71,11 +82,16 @@ public struct ActionSpend: Sendable {
     }
 }
 
-/// A spend paired with an output, and the action's value-commitment randomness.
+/// A spend paired with an output, value-commitment randomness `rcv`, and spend-auth randomizer `alpha`.
 public struct PlannedAction: Sendable {
     public let spend: ActionSpend
     public let out: NoteOut
     public let rcv: Fr
+    public let alpha: Fr
+
+    public init(spend: ActionSpend, out: NoteOut, rcv: Fr, alpha: Fr = NotePlaintext.randomField()) {
+        self.spend = spend; self.out = out; self.rcv = rcv; self.alpha = alpha
+    }
 }
 
 /// Go's string order (bytewise), the order the chain sorts denoms in.
@@ -95,19 +111,21 @@ public struct BundlePlan: Sendable {
 
     public let actions: [PlannedAction]
     public let anchor: Fr
-    private let nk: Fr
+    private let keys: PrivacyKeys
     /// Public balances, positive only, in denom order.
     public let balances: [(denom: String, amount: UInt64)]
     public let nullifiers: [Fr]
     public let commitments: [Fr]
     public let cvs: [Grumpkin.Point]
+    public let rks: [Grumpkin.Point]
+    public let outCiphertexts: [Data]
     private let spendAssets: [Fr]
     private let outAssets: [Fr]
 
-    public init(actions: [PlannedAction], anchor: Fr, nk: Fr) throws {
+    public init(actions: [PlannedAction], anchor: Fr, keys: PrivacyKeys) throws {
         try require((Self.minActions ... Self.maxActions).contains(actions.count),
                     "a bundle carries \(Self.minActions)..\(Self.maxActions) actions")
-        self.actions = actions; self.anchor = anchor; self.nk = nk
+        self.actions = actions; self.anchor = anchor; self.keys = keys
         var net: [String: BigInt] = [:]
         for a in actions {
             net[a.spend.denom, default: 0] += BigInt(a.spend.value)
@@ -124,11 +142,29 @@ public struct BundlePlan: Sendable {
         let oa = actions.map { asset($0.out.denom) }
         spendAssets = sa
         outAssets = oa
-        nullifiers = actions.map { PrivacyHash.nf(nk: nk, rho: $0.spend.rho, position: $0.spend.position) }
-        commitments = actions.indices.map { PrivacyHash.cm(asset: oa[$0], value: actions[$0].out.value, pc: actions[$0].out.pc) }
-        cvs = actions.indices.map {
+        nullifiers = actions.map { PrivacyHash.nf(nk: keys.nk, rho: $0.spend.rho, position: $0.spend.position) }
+        let cms = actions.indices.map { PrivacyHash.cm(asset: oa[$0], value: actions[$0].out.value, pc: actions[$0].out.pc) }
+        commitments = cms
+        let computedCvs = actions.indices.map {
             Grumpkin.valueCommit(assetSpend: sa[$0], vSpend: actions[$0].spend.value, assetOut: oa[$0], vOut: actions[$0].out.value,
                                  rcv: actions[$0].rcv)
+        }
+        cvs = computedCvs
+        rks = actions.map { Grumpkin.randomizeAK(keys.ak, alpha: $0.alpha) }
+        for rk in rks where rk.isInfinity { throw PrivacyError("degenerate randomized spend key") }
+        outCiphertexts = try actions.indices.map { i in
+            let o = actions[i].out
+            if let recipient = o.recipient, let esk = o.esk, o.ciphertext.count == NoteCipher.ciphertextBytes {
+                return try NoteCipher.encryptOutCiphertext(
+                    ovk: keys.ovk,
+                    recipientEKPub: recipient.ekPub,
+                    esk: esk,
+                    cm: cms[i],
+                    cv: computedCvs[i].bytes,
+                    epk: Data(o.ciphertext.prefix(32))
+                )
+            }
+            return NoteCipher.dummyOutCiphertext()
         }
     }
 
@@ -139,30 +175,45 @@ public struct BundlePlan: Sendable {
 
     public func witness(_ i: Int, sighash: Fr) throws -> ActionWitness {
         let a = actions[i]
-        return try ActionWitness(nk: nk, sAsset: spendAssets[i], sValue: a.spend.value, sRho: a.spend.rho, sRcm: a.spend.rcm,
+        return try ActionWitness(ak: keys.ak, alpha: a.alpha, nk: keys.nk, sAsset: spendAssets[i], sValue: a.spend.value, sRho: a.spend.rho, sRcm: a.spend.rcm,
                                  sPos: a.spend.position, sPath: a.spend.path, oAsset: outAssets[i], oValue: a.out.value, oPc: a.out.pc,
-                                 rcv: a.rcv, anchor: anchor, sighash: sighash, cv: cvs[i])
+                                 rcv: a.rcv, anchor: anchor, sighash: sighash, cv: cvs[i], rk: rks[i])
     }
 
     /// bsk = sum of rcv mod n.
     public func bindingKey() -> BigUInt { Grumpkin.bindingKey(actions.map(\.rcv)) }
 
-    /// The bundle with `proofs` (placeholders before proving) and `bindingSig` (zeros before signing).
-    public func proto(proofs: [Data]? = nil, bindingSig: Data? = nil) -> ShieldedBundle {
+    /// The bundle with `proofs` (placeholders before proving), `spendAuthSigs` and `bindingSig` (zeros before signing).
+    public func proto(proofs: [Data]? = nil, spendAuthSigs: [Data]? = nil, bindingSig: Data? = nil) -> ShieldedBundle {
         let anchorBytes = anchor.bytes
         let acts = actions.indices.map { i in
             ShieldedAction(anchor: anchorBytes, nullifier: nullifiers[i].bytes, commitment: commitments[i].bytes, cv: cvs[i].bytes,
-                   ciphertext: actions[i].out.ciphertext, proof: proofs?[i] ?? PrivateTxEngine.placeholder)
+                           ciphertext: actions[i].out.ciphertext, proof: proofs?[i] ?? PrivateTxEngine.placeholder,
+                           rk: rks[i].bytes, spendAuthSig: spendAuthSigs?[i] ?? Data(count: Grumpkin.spendAuthSigBytes),
+                           outCiphertext: outCiphertexts[i])
         }
         return ShieldedBundle(actions: acts, balances: balances.map { ValueBalance(denom: $0.denom, amount: $0.amount) },
                       bindingSig: bindingSig ?? Data(count: Grumpkin.bindingSigBytes))
     }
 
-    /// Proves every action under `sighash` and signs the balance.
+    /// Proves every action under `sighash`, signs every action's spend-auth sig, and signs the balance.
     public func prove(sighash: Fr, _ prove: (ActionWitness) async throws -> Data) async throws -> ShieldedBundle {
         var proofs: [Data] = []
-        for i in actions.indices { proofs.append(try await prove(witness(i, sighash: sighash))) }
-        return proto(proofs: proofs, bindingSig: Grumpkin.signBinding(bsk: bindingKey(), sighash: sighash, rnd: NotePlaintext.randomBytes(32)))
+        var sigs: [Data] = []
+        for i in actions.indices {
+            proofs.append(try await prove(witness(i, sighash: sighash)))
+            let rsk = Grumpkin.randomizeASK(keys.ask, alpha: actions[i].alpha)
+            sigs.append(Grumpkin.signSpendAuth(rsk: rsk, sighash: sighash, rnd: NotePlaintext.randomBytes(32)))
+        }
+        return proto(proofs: proofs, spendAuthSigs: sigs,
+                     bindingSig: Grumpkin.signBinding(bsk: bindingKey(), sighash: sighash, rnd: NotePlaintext.randomBytes(32)))
+    }
+
+    static func randomAlpha(ask: BigUInt) -> Fr {
+        while true {
+            let a = NotePlaintext.randomField()
+            if !Grumpkin.randomizeASK(ask, alpha: a).isZero { return a }
+        }
     }
 
     /// Pairs `spends` with `outputs` into max(#spends, #outputs, `minActions`)
@@ -177,9 +228,10 @@ public struct BundlePlan: Sendable {
         let ss = spends.shuffled()
         let os = outputs.shuffled()
         let actions = (0 ..< n).map { i in
-            PlannedAction(spend: i < ss.count ? ss[i] : .dummy(), out: i < os.count ? os[i] : .dummy(), rcv: NotePlaintext.randomField())
+            PlannedAction(spend: i < ss.count ? ss[i] : .dummy(), out: i < os.count ? os[i] : .dummy(),
+                          rcv: NotePlaintext.randomField(), alpha: randomAlpha(ask: keys.ask))
         }
-        return try BundlePlan(actions: actions, anchor: anchor, nk: keys.nk)
+        return try BundlePlan(actions: actions, anchor: anchor, keys: keys)
     }
 }
 

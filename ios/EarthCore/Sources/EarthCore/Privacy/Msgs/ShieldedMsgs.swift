@@ -56,6 +56,57 @@ public struct MsgShield: ProtoMessage, Equatable {
     }
 }
 
+/// earth.shielded.v1.MsgExecuteContractPrivate: anonymous shielded CosmWasm contract execution.
+public struct MsgExecuteContractPrivate: DecodablePrivateMsg, Equatable {
+    public static let typeURL = "/earth.shielded.v1.MsgExecuteContractPrivate"
+    public var bundle: ShieldedBundle
+    public var contract: String
+    public var msg: Data
+    public var wasmGasLimit: UInt64
+    public var fee: UInt64
+    public var refundPC: Data
+    public var refundCiphertext: Data
+
+    public init(bundle: ShieldedBundle, contract: String, msg: Data, wasmGasLimit: UInt64, fee: UInt64,
+                refundPC: Data = Data(), refundCiphertext: Data = Data()) {
+        self.bundle = bundle; self.contract = contract; self.msg = msg
+        self.wasmGasLimit = wasmGasLimit; self.fee = fee
+        self.refundPC = refundPC; self.refundCiphertext = refundCiphertext
+    }
+
+    public var bundles: [ShieldedBundle] { [bundle] }
+    public var privateFee: UInt64 { fee }
+
+    public func encoded() -> Data {
+        var w = ProtoWriter()
+        w.message(1, bundle)
+        w.string(2, contract)
+        w.bytes(3, msg)
+        w.uint64(4, wasmGasLimit)
+        w.uint64(5, fee)
+        w.bytes(6, refundPC)
+        w.bytes(7, refundCiphertext)
+        return w.data
+    }
+
+    public static func decodeMsg(_ d: Data) throws -> Self {
+        let f = try ProtoFields(d)
+        return Self(bundle: try f.message(1, ShieldedBundle.decode), contract: f.string(2), msg: f.bytes(3),
+                    wasmGasLimit: f.uint64(4), fee: f.uint64(5), refundPC: f.bytes(6), refundCiphertext: f.bytes(7))
+    }
+
+    public func sighashFields() throws -> [Fr] {
+        [
+            try PrivateMsgs.addressField(contract),
+            PrivateMsgs.bytes(msg),
+            PrivateMsgs.u(wasmGasLimit),
+            PrivateMsgs.u(fee),
+            PrivateMsgs.bytes(refundPC),
+            PrivateMsgs.bytes(refundCiphertext),
+        ]
+    }
+}
+
 extension Coin: Equatable {
     public static func == (a: Coin, b: Coin) -> Bool { a.denom == b.denom && a.amount == b.amount }
 }

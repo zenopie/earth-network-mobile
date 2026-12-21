@@ -525,6 +525,12 @@ public final class WalletSync {
                         }
                         found.append(n)
                         store.mutate { $0.notes.append(n) }
+                    } else if let outNote = openOutgoing(r) {
+                        store.mutate { s in
+                            if !s.outgoingNotes.contains(where: { $0.position == outNote.position }) {
+                                s.outgoingNotes.append(outNote)
+                            }
+                        }
                     }
                 }
                 store.mutate { $0.notesNext += UInt64(rows.count) }
@@ -635,6 +641,31 @@ public final class WalletSync {
         learnOwn(note.denom)
         return OwnedNote(position: r.position, height: r.height, note: note, cm: r.cm,
                          nf: PrivacyHash.nf(nk: keys.nk, rho: note.rho, position: r.position), origin: origin)
+    }
+
+    /// Outgoing note recovery via our OutgoingViewingKey (`ovk`): opens the
+    /// action's 80-byte `out_ciphertext` to recover `(recipientEKPub, esk)`,
+    /// then opens the note's 217-byte v1 ciphertext to recover amount/denom/memo.
+    func openOutgoing(_ r: NoteRow) -> OutgoingNote? {
+        guard r.ciphertext.count == NoteCipher.ciphertextBytes,
+              let cv = r.cv, cv.count == 64,
+              let cvPoint = try? Grumpkin.Point(bytes: cv), !cvPoint.isInfinity,
+              let outCt = r.outCiphertext, outCt.count == NoteCipher.outCiphertextBytes
+        else { return nil }
+        let epk = Data(r.ciphertext.prefix(32))
+        guard let (recEK, esk) = NoteCipher.tryDecryptOutCiphertext(ovk: keys.ovk, outCiphertext: outCt, cm: r.cm, cv: cv, epk: epk),
+              let note = NoteCipher.tryDecryptWithEsk(r.ciphertext, cm: r.cm, recipientEKPub: recEK, esk: esk, denoms: assetDenoms),
+              note.value > 0, note.value <= UInt64(Int64.max)
+        else { return nil }
+        return OutgoingNote(
+            position: r.position,
+            height: r.height,
+            denom: note.denom,
+            value: note.value,
+            recipientEKPubHex: recEK.map { String(format: "%02x", $0) }.joined(),
+            eskHex: esk.map { String(format: "%02x", $0) }.joined(),
+            memo: note.memo
+        )
     }
 
     static func publicAmount(_ amount: String?) -> (value: UInt64, denom: String)? {
@@ -856,7 +887,7 @@ public final class WalletSync {
     }
 
     /// The earliest suffixed vintage a stake note is looked for in before the
-    /// base vintage is known: earth-2's genesis month. As Android's VINTAGE_FLOOR.
+    /// base vintage is known: earth-3's genesis window. As Android's VINTAGE_FLOOR.
     static let vintageFloor: UInt32 = 202611
 
     /// The suffixed stake denoms whose asset ids are among `ids`: every

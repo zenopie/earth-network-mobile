@@ -92,6 +92,40 @@ extension PrivacyWallet {
         return n
     }
 
+    /// Executes a CosmWasm contract anonymously via `MsgExecuteContractPrivate`,
+    /// optionally depositing shielded funds (`denom`, `amount`) into the contract's
+    /// shielded vault (`wasm_vault`) with automatic shielded refund on revert.
+    public func executeContractPrivate(
+        contract: String,
+        msg: Data,
+        funds: [String: UInt64] = [:],
+        wasmGasLimit: UInt64 = 1_000_000,
+        counterparty: String = ""
+    ) async throws -> TxResult {
+        for (d, _) in funds { try Self.requireTransferable(d) }
+        let m = await maxActions()
+        let hasFunds = funds.values.contains { $0 > 0 }
+        return try await locked {
+            let refund: NoteOut? = hasFunds ? try self.mint(funds.keys.first { (funds[$0] ?? 0) > 0 } ?? "uanml") : nil
+            return try await run(Act(kind: .send, counterparty: counterparty.isEmpty ? contract : counterparty,
+                                     receives: refund.map { [$0] } ?? [])) { fee in
+                let release = try Self.plus(funds, Self.fee, fee)
+                let b = try self.bundle(release: release, maxActions: m)
+                return Assembled(bundles: [b]) { bs, _, _ in
+                    MsgExecuteContractPrivate(
+                        bundle: bs[0],
+                        contract: contract,
+                        msg: msg,
+                        wasmGasLimit: wasmGasLimit,
+                        fee: fee,
+                        refundPC: refund?.pc.bytes ?? Data(),
+                        refundCiphertext: refund?.ciphertext ?? Data()
+                    )
+                }
+            }
+        }
+    }
+
     static func requireTransferable(_ denom: String) throws {
         try require(!denom.hasPrefix(derthPrefix), "stake is owner-locked: it cannot be sent or unshielded")
     }

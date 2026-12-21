@@ -38,7 +38,7 @@ object Constants {
     const val EARTH_API_URL = "https://api.erth.network"
 
     // The chain id: this app's one copy. Everything else reads it from here.
-    const val EARTH_CHAIN_ID = "earth-2"
+    const val EARTH_CHAIN_ID = "earth-3"
 
     // ======================== SET AT THE GENESIS CEREMONY ========================
     // sha256 of the live chain's genesis as a CometBFT node serves it: the
@@ -52,11 +52,9 @@ object Constants {
     // NOT the sha256 of genesis.json (deploy's akash/genesis.sha256): CometBFT
     // v0.38 serves its own re-encoding of the genesis doc (compact, app_name
     // and app_version dropped), so the bytes differ from the file's. Compute
-    // it from the ceremony's genesis.json with tools/genesishash, or from any
-    // node started on it. The value below is for the chain repo's genesis at
-    // v1.1.0 (file sha256 26b396b4...), the launch genesis. Must equal
-    // iOS Constants.genesisSHA256.
-    const val EARTH_GENESIS_SHA256 = "db7be87319dae33606afdc7c3d4595a51480c8b1c998f3b8caafea195f4840ac"
+    // Computed from the earth-3 ceremony's genesis.json (v2.0.0) with tools/genesishash.
+    // Must equal iOS Constants.genesisSHA256.
+    const val EARTH_GENESIS_SHA256 = "4fd99be273c12154edb9f3195f4e3ea1a19624540da98a10b9ea33f1c7a15dfc"
     // =============================================================================
     const val EARTH_PREFIX = "earth"
     const val UERTH_DENOM = "uerth"

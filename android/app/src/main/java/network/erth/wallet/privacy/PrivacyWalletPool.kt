@@ -17,6 +17,7 @@ import network.erth.earth.proto.personhood.MsgMoveCaretaker
 import network.erth.earth.proto.personhood.MsgMoveHandle
 import network.erth.earth.proto.personhood.MsgRegister
 import network.erth.earth.proto.personhood.MsgSetCaretaker
+import network.erth.earth.proto.shielded.MsgExecuteContractPrivate
 import network.erth.earth.proto.shielded.MsgSend
 import network.erth.earth.proto.shieldedstaking.MsgCheckIn
 import network.erth.earth.proto.shieldedstaking.MsgDelegate
@@ -150,6 +151,38 @@ internal fun PrivacyWallet.mergeableImpl(): Map<String, Int> =
  */
 @Suppress("UNUSED_PARAMETER")
 internal fun PrivacyWallet.shieldOutputImpl(denom: String, amount: Long): NoteOut = mint(denom).also { expect(PrivateActivityKind.SHIELD, it) }
+
+/**
+ * Executes a CosmWasm contract anonymously via `MsgExecuteContractPrivate`,
+ * optionally depositing shielded funds into the contract's shielded vault
+ * (`wasm_vault`) with automatic shielded refund on revert.
+ */
+internal fun PrivacyWallet.executeContractPrivateImpl(
+    contract: String,
+    msg: ByteArray,
+    funds: Map<String, Long> = emptyMap(),
+    wasmGasLimit: Long = 1_000_000L,
+    counterparty: String = "",
+): TxResult {
+    funds.keys.forEach { requireTransferable(it) }
+    val hasFunds = funds.values.any { it > 0L }
+    val refund = if (hasFunds) mint(funds.entries.firstOrNull { it.value > 0L }?.key ?: "uanml") else null
+    return run(Act(PrivateActivityKind.SEND, counterparty.ifEmpty { contract }, listOfNotNull(refund))) { fee ->
+        val release = plus(funds, FEE, fee)
+        val b = bundle(release = release)
+        Assembled(listOf(b)) { bs, _, _ ->
+            MsgExecuteContractPrivate.newBuilder()
+                .setBundle(bs[0])
+                .setContract(contract)
+                .setMsg(ByteString.copyFrom(msg))
+                .setWasmGasLimit(wasmGasLimit)
+                .setFee(fee)
+                .setRefundPc(ByteString.copyFrom(refund?.pc?.toBytes() ?: ByteArray(0)))
+                .setRefundCiphertext(ByteString.copyFrom(refund?.ciphertext ?: ByteArray(0)))
+                .build()
+        }
+    }
+}
 
 internal fun PrivacyWallet.requireTransferable(denom: String) {
     require(!denom.startsWith(DERTH_PREFIX)) { "stake is owner-locked: it cannot be sent or unshielded" }

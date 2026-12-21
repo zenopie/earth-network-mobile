@@ -32,7 +32,7 @@ class IndexerStreamTest : WalletTest() {
 
     private val hex1 = "00".repeat(31) + "01"
 
-    private val fields = """["position","height","cm","ciphertext","amount","owner_pk","rho","rcm"]"""
+    private val fields = """["position","height","cm","ciphertext","amount","owner_pk","rho","rcm","cv","out_ciphertext"]"""
 
     private fun others(chain: FakeChain, n: Int) {
         repeat(n) { chain.mint("uerth", 1, NotePlaintext.randomField(), ByteArray(NoteCipher.BLIND_CIPHERTEXT_BYTES)) }
@@ -87,30 +87,41 @@ class IndexerStreamTest : WalletTest() {
 
 
     @Test
-    fun notesFormat2ByNameWithOpenRows() {
+    fun notesFormat3ByNameWithOpenRows() {
+        val cvHex = "11".repeat(64)
+        val outCtB64 = okio.ByteString.of(*ByteArray(NoteCipher.OUT_CIPHERTEXT_BYTES) { 0x22 }).base64()
         // Columns read by name, in any order; the three row kinds.
-        val page = HttpPrivacyIndexer.parseNotes(JSONObject("""{"format":2,"fields":["rcm","rho","owner_pk","amount","ciphertext","cm","height","position"],
-            "notes":[[null,null,null,null,"AAAA","$hex1",5,0],[null,null,null,"7uerth","AAAA","$hex1",5,1],["$hex1","$hex0","$hex1","5000000uerth",null,"$hex1",6,2]],
+        val page = HttpPrivacyIndexer.parseNotes(JSONObject("""{"format":3,"fields":["out_ciphertext","cv","rcm","rho","owner_pk","amount","ciphertext","cm","height","position"],
+            "notes":[["$outCtB64","$cvHex",null,null,null,null,"AAAA","$hex1",5,0],[null,null,null,null,null,"7uerth","AAAA","$hex1",5,1],[null,null,"$hex1","$hex0","$hex1","5000000uerth",null,"$hex1",6,2]],
             "next_pos":3,"complete":false,"synced_height":6}"""))
         assertEquals(listOf(0L, 1L, 2L), page.rows.map { it.position })
         assertNull(page.rows[0].amount); assertNull(page.rows[0].ownerPk)
+        assertEquals(64, page.rows[0].cv?.size); assertEquals(80, page.rows[0].outCiphertext?.size)
         assertEquals("7uerth", page.rows[1].amount); assertNull(page.rows[1].rho)
         val open = page.rows[2]
         assertEquals(0, open.ciphertext.size)
         assertEquals(Fr.of(1), open.ownerPk); assertEquals(Fr.ZERO, open.rho); assertEquals(Fr.of(1), open.rcm)
-        // An old backend (format 1, five columns) is refused, not misread.
+        // Earlier note stream formats are refused, not misread.
         assertThrows(java.io.IOException::class.java) {
             HttpPrivacyIndexer.parseNotes(JSONObject("""{"notes":[[0,1,"$hex1","AAAA",null]],"next_pos":1,"complete":false,"synced_height":1}"""))
         }
+        assertThrows(java.io.IOException::class.java) {
+            HttpPrivacyIndexer.parseNotes(JSONObject("""{"format":2,"fields":["position","height","cm","ciphertext","amount","owner_pk","rho","rcm"],"notes":[],"next_pos":0,"complete":false,"synced_height":1}"""))
+        }
+        // Malformed cv or out_ciphertext on any row is ignored cleanly rather than halting sync.
+        val malformedOut = HttpPrivacyIndexer.parseNotes(JSONObject("""{"format":3,"fields":$fields,"notes":[[0,1,"$hex1","AAAA",null,null,null,null,"not-hex","!!!not-b64!!!"],[1,1,"$hex1","AAAA",null,null,null,null,"abcd","AAAA"]],"next_pos":2,"complete":false,"synced_height":1}"""))
+        assertEquals(2, malformedOut.rows.size)
+        assertNull(malformedOut.rows[0].cv); assertNull(malformedOut.rows[0].outCiphertext)
+        assertNull(malformedOut.rows[1].cv); assertNull(malformedOut.rows[1].outCiphertext)
         // Part of an opening, an opening beside a ciphertext, an open row with no amount: refused.
         for (row in listOf(
-            """[0,1,"$hex1",null,"5uerth","$hex1",null,"$hex1"]""",
-            """[0,1,"$hex1","AAAA","5uerth","$hex1","$hex1","$hex1"]""",
-            """[0,1,"$hex1",null,null,"$hex1","$hex1","$hex1"]""",
-            """[0,1,"$hex1",null,"5uerth",null,null,null]""",
+            """[0,1,"$hex1",null,"5uerth","$hex1",null,"$hex1",null,null]""",
+            """[0,1,"$hex1","AAAA","5uerth","$hex1","$hex1","$hex1",null,null]""",
+            """[0,1,"$hex1",null,null,"$hex1","$hex1","$hex1",null,null]""",
+            """[0,1,"$hex1",null,"5uerth",null,null,null,null,null]""",
         )) {
             assertThrows(row, java.io.IOException::class.java) {
-                HttpPrivacyIndexer.parseNotes(JSONObject("""{"format":2,"fields":$fields,"notes":[$row],"next_pos":1,"complete":false,"synced_height":1}"""))
+                HttpPrivacyIndexer.parseNotes(JSONObject("""{"format":3,"fields":$fields,"notes":[$row],"next_pos":1,"complete":false,"synced_height":1}"""))
             }
         }
     }
@@ -234,7 +245,7 @@ class IndexerStreamTest : WalletTest() {
             when {
                 p == "/privacy/status" -> "HTTP/1.0 200 OK\r\nContent-Type: application/json" to status
                 busy-- > 0 -> "HTTP/1.0 503 Service Unavailable\r\nRetry-After: 3" to ByteArray(0)
-                else -> "HTTP/1.0 200 OK\r\nContent-Type: application/json" to """{"format":2,"fields":["position","height","cm","ciphertext","amount","owner_pk","rho","rcm"],"notes":[],"next_pos":0,"complete":false,"synced_height":1}""".toByteArray()
+                else -> "HTTP/1.0 200 OK\r\nContent-Type: application/json" to """{"format":3,"fields":["position","height","cm","ciphertext","amount","owner_pk","rho","rcm","cv","out_ciphertext"],"notes":[],"next_pos":0,"complete":false,"synced_height":1}""".toByteArray()
             }
         }
         val slept = ArrayList<Long>()

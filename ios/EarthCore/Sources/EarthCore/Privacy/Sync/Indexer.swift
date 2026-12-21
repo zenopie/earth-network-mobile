@@ -107,9 +107,13 @@ public struct NoteRow: Sendable {
     public let ownerPK: Fr?
     public let rho: Fr?
     public let rcm: Fr?
-    public init(position: UInt64, height: UInt64, cm: Fr, ciphertext: Data, amount: String?, ownerPK: Fr? = nil, rho: Fr? = nil, rcm: Fr? = nil) {
+    /// Action value commitment (64 bytes) and OVK outgoing ciphertext (80 bytes) for bundle outputs.
+    public let cv: Data?
+    public let outCiphertext: Data?
+    public init(position: UInt64, height: UInt64, cm: Fr, ciphertext: Data, amount: String?,
+                ownerPK: Fr? = nil, rho: Fr? = nil, rcm: Fr? = nil, cv: Data? = nil, outCiphertext: Data? = nil) {
         self.position = position; self.height = height; self.cm = cm; self.ciphertext = ciphertext; self.amount = amount
-        self.ownerPK = ownerPK; self.rho = rho; self.rcm = rcm
+        self.ownerPK = ownerPK; self.rho = rho; self.rcm = rcm; self.cv = cv; self.outCiphertext = outCiphertext
     }
 }
 
@@ -459,15 +463,15 @@ public final class HTTPPrivacyIndexer: PrivacyIndexer, @unchecked Sendable {
                               syncedHeight: j.synced_height.uint64(default: 0))
     }
 
-    /// The notes stream format this wallet reads (backend README "Note stream format 2").
-    public static let noteFormat = 2
-    static let noteFields = ["position", "height", "cm", "ciphertext", "amount", "owner_pk", "rho", "rcm"]
+    /// The notes stream format this wallet reads (backend README "Note stream format 3").
+    public static let noteFormat = 3
+    static let noteFields = ["position", "height", "cm", "ciphertext", "amount", "owner_pk", "rho", "rcm", "cv", "out_ciphertext"]
 
-    /// /notes, format 2: columns by name from `fields` (position, height, cm,
-    /// ciphertext, amount, owner_pk, rho, rcm). `ciphertext` is null exactly
+    /// /notes, format 3: columns by name from `fields` (position, height, cm,
+    /// ciphertext, amount, owner_pk, rho, rcm, cv, out_ciphertext). `ciphertext` is null exactly
     /// for an open note, whose owner_pk, rho and rcm (hex) are then all set;
-    /// they are null on every other row. A page of another format (an old
-    /// backend) or one missing a column is refused.
+    /// they are null on every other row. `cv` (128 hex = 64 bytes) and `out_ciphertext`
+    /// (base64 = 80 bytes) are set on bundle outputs for OVK outgoing recovery.
     static func parseNotes(_ j: JSON) throws -> NotesPage {
         let format = j.format.int64 ?? 1
         guard format == Int64(noteFormat) else { throw PrivacyError("the privacy indexer serves notes format \(format), not \(noteFormat); it needs an update") }
@@ -487,9 +491,25 @@ public final class HTTPPrivacyIndexer: PrivacyIndexer, @unchecked Sendable {
                 throw PrivacyError("a note row has \(open ? "neither a ciphertext nor an opening" : "both a ciphertext and an opening")")
             }
             if open, !v("amount").exists { throw PrivacyError("an open note row has no amount") }
+            // Outgoing recovery metadata (cv, out_ciphertext) is decoded leniently:
+            // a malformed value on any chain row must never halt sync.
+            let cvData: Data?
+            if let cvHex = v("cv").string, !cvHex.isEmpty,
+               let decoded = Data(hexString: cvHex), decoded.count == 64 {
+                cvData = decoded
+            } else {
+                cvData = nil
+            }
+            let outCtData: Data?
+            if let outB64 = v("out_ciphertext").string, !outB64.isEmpty,
+               let decoded = Data(base64Encoded: outB64), decoded.count == NoteCipher.outCiphertextBytes {
+                outCtData = decoded
+            } else {
+                outCtData = nil
+            }
             return NoteRow(position: v("position").uint64(default: 0), height: v("height").uint64(default: 0), cm: try Fr(hex: v("cm").string ?? ""),
                            ciphertext: open ? Data() : Data(base64Encoded: v("ciphertext").string ?? "") ?? Data(), amount: v("amount").string,
-                           ownerPK: opening[0], rho: opening[1], rcm: opening[2])
+                           ownerPK: opening[0], rho: opening[1], rcm: opening[2], cv: cvData, outCiphertext: outCtData)
         }
         return NotesPage(rows: rows, nextPos: j.next_pos.uint64(default: 0), complete: j.complete.bool(default: false),
                          syncedHeight: j.synced_height.uint64(default: 0))

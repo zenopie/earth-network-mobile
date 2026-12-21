@@ -4,14 +4,14 @@ Guidance for coding agents working in this repository.
 
 ## What this is
 
-Earth Wallet: a self-custody wallet for **earth-2**, a sovereign Cosmos SDK
+Earth Wallet: a self-custody wallet for **earth-3**, a sovereign Cosmos SDK
 chain built on proof-of-personhood. A user proves they are a unique human by
 reading their ePassport's NFC chip and generating a zero-knowledge proof
 **on device**, which the chain verifies. No custodian, no server sees the
 passport. Registered humans claim a daily ANML token and direct the chain's
 emissions by vote. Balances, stake and votes are private: ERTH and ANML are
 shielded notes, stake is stake notes, and every private tx is proven on the
-phone (formats: `PRIVACY_FORMATS.md`; audit rounds: `AUDIT_HISTORY.md`).
+phone (formats: `PRIVACY_FORMATS.md`).
 
 Android is the behavioural reference; iOS is a port of it with the same
 privacy core, checked against the same vectors.
@@ -66,7 +66,7 @@ For iOS commands see `ios/README.md`. The short version:
 
 ## Chain facts
 
-    chain id     earth-2 (Constants.EARTH_CHAIN_ID / Constants.chainID)
+    chain id     earth-3 (Constants.EARTH_CHAIN_ID / Constants.chainID)
     LCD          https://lcd.erth.network
     RPC          https://rpc.erth.network
     backend      https://api.erth.network

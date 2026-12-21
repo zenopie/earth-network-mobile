@@ -207,6 +207,20 @@ struct ActivityDetailSheet: View {
                     EarthPillButton(title: "View in explorer", role: .secondary) {
                         URL(string: Self.explorer + hash).map { openURL($0) }
                     }
+                } else if e.isPrivate, let hash = e.hash,
+                          let disclosures = model.privacy?.paymentDisclosures(for: hash),
+                          let first = disclosures.first {
+                    Spacer().frame(height: theme.space.x24)
+                    EarthPillButton(
+                        title: copied == "payment_proof" ? "Payment Proof Copied" : "Copy Payment Proof (erthpay1…)",
+                        role: .secondary
+                    ) {
+                        Clipboard.copy(first.disclosure.encode())
+                        copied = "payment_proof"
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                            if copied == "payment_proof" { copied = nil }
+                        }
+                    }
                 }
                 Spacer().frame(height: theme.space.x32)
             }

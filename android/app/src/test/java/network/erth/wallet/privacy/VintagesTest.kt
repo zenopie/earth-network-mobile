@@ -100,6 +100,13 @@ class VintagesTest {
 
     private fun fb(i: Long): ByteString = ByteString.copyFrom(fe(i).toBytes())
     private val zero32 = ByteString.copyFrom(ByteArray(32))
+    private fun detRK(seed: Long): ByteString = ByteString.copyFrom(
+        Grumpkin.randomizeAK(Grumpkin.spendAuthKey(java.math.BigInteger.valueOf(seed + 1)), fe(seed + 700)).toBytes(),
+    )
+    private fun detSpendSig(seed: Long): ByteString =
+        ByteString.copyFrom(ByteArray(Grumpkin.SPEND_AUTH_SIG_BYTES) { (seed + 0x33).toByte() })
+    private fun detOutCT(seed: Long): ByteString =
+        ByteString.copyFrom(ByteArray(network.erth.wallet.privacy.note.NoteCipher.OUT_CIPHERTEXT_BYTES) { (seed.toInt() xor it).toByte() })
 
     private fun fee(seed: Long, amount: Long): Bundle {
         val b = Bundle.newBuilder()
@@ -109,7 +116,8 @@ class VintagesTest {
             b.addActions(
                 Action.newBuilder().setAnchor(fb(x + 1)).setNullifier(fb(x + 2)).setCommitment(fb(x + 3))
                     .setCv(ByteString.copyFrom(cv.toBytes())).setCiphertext(ByteString.copyFromUtf8("ct-$x"))
-                    .setProof(ByteString.copyFrom(byteArrayOf(0xde.toByte(), 0xad.toByte(), x.toByte()))),
+                    .setProof(ByteString.copyFrom(byteArrayOf(0xde.toByte(), 0xad.toByte(), x.toByte())))
+                    .setRk(detRK(x)).setSpendAuthSig(detSpendSig(x)).setOutCiphertext(detOutCT(x)),
             )
         }
         b.addBalances(ValueBalance.newBuilder().setDenom("uerth").setAmount(amount))
@@ -131,7 +139,8 @@ class VintagesTest {
             p.setCreditNullifier(fb(seed + 4)).setCreditCommitment(fb(seed + 5)).setCreditCiphertext(sct(seed.toInt() + 1))
                 .setCreditGroundworksTag(fb(seed + 10))
         }
-        return p.setClearBefore(1_790_000_000 + seed).setDebtRoot(fb(seed + 6)).build()
+        return p.setClearBefore(1_790_000_000 + seed).setDebtRoot(fb(seed + 6))
+            .setRk(detRK(seed)).setSpendAuthSig(detSpendSig(seed)).build()
     }
 
     private fun voting(p: StakeProof, seed: Long, w: Long, cw: Long): StakeProof {
@@ -162,7 +171,7 @@ class VintagesTest {
         "stake_vote_vintage" to MsgStakeVote.newBuilder().setBundle(fee(360, 2000)).setProposalId(7).setValidator(v)
             .addOptions(WeightedVoteOption.newBuilder().setOption(GovVoteOption.VOTE_OPTION_YES).setWeight("1.000000000000000000"))
             .setWeight(999).setProof(ByteString.copyFrom(byteArrayOf(0x70, 0x7e))).addAllVoteNullifiers(listOf(fb(361), fb(362))).setDebtRoot(fb(363))
-            .setVintage(202611).build(),
+            .setVintage(202611).setRk(detRK(360)).setSpendAuthSig(detSpendSig(360)).build(),
         // credit_vintage named (chain fix pass 1).
         "redelegate_credit" to MsgRedelegate.newBuilder().setBundle(fee(370, 2000)).setSrcValidator(v).setDstValidator(v2).setAmount(400000)
             .setStake(stake(370, 1, credits = true)).setDstDerth(380_000).setMoveTime(1_790_000_123).setVintage(202611).setCreditVintage(202702).build(),
@@ -199,12 +208,12 @@ class VintagesTest {
         assertEquals(m.stake, PrivateMsgs.stake(m))
         assertEquals(2000L, PrivateMsgs.privateFee(m))
         val fields = PrivateMsgs.sighashFields(m)
-        assertEquals(20 + 4, fields.size)
-        assertEquals(PrivateMsgs.stakeFields(m.stake), fields.take(20))
-        assertEquals(Privacy.bytes(v.toByteArray()), fields[20])
-        assertEquals(Privacy.u64(202611), fields[21])
-        assertEquals(Privacy.u64(400_000), fields[22])
-        assertEquals(Privacy.bytes(ByteArray(0)), fields[23])
+        assertEquals(22 + 4, fields.size)
+        assertEquals(PrivateMsgs.stakeFields(m.stake), fields.take(22))
+        assertEquals(Privacy.bytes(v.toByteArray()), fields[22])
+        assertEquals(Privacy.u64(202611), fields[23])
+        assertEquals(Privacy.u64(400_000), fields[24])
+        assertEquals(Privacy.bytes(ByteArray(0)), fields[25])
         // Another month or amount is another sighash.
         val s0 = PrivateMsgs.sighash(m, chainId, PrivateMsgs.TxFields())
         assertFalse(s0 == PrivateMsgs.sighash(m.toBuilder().setFromVintage(202612).build(), chainId, PrivateMsgs.TxFields()))
@@ -285,7 +294,7 @@ class VintagesTest {
         val ci = msgs.getValue("check_in_credit") as MsgCheckIn
         val plain = ci.toBuilder().clearCreditVintage().build()
         assertEquals(PrivateMsgs.sighashFields(plain) + Privacy.u64(cur.toLong()), PrivateMsgs.sighashFields(ci))
-        assertEquals(20 + 5, PrivateMsgs.sighashFields(ci).size)
+        assertEquals(22 + 5, PrivateMsgs.sighashFields(ci).size)
         // The credit lane proves credit_vintage's asset.
         assertEquals("derth/$v2/202702", ChainLayout.lanes(mv, base, cur).crDenom)
     }

@@ -94,6 +94,9 @@ data class NoteRow(
     val ownerPk: Fr? = null,
     val rho: Fr? = null,
     val rcm: Fr? = null,
+    /** Action value commitment (64 bytes) and OVK outgoing ciphertext (80 bytes) for bundle outputs. */
+    val cv: ByteArray? = null,
+    val outCiphertext: ByteArray? = null,
 )
 
 data class NotesPage(val rows: List<NoteRow>, val nextPos: Long, val complete: Boolean, val syncedHeight: Long)
@@ -368,16 +371,29 @@ class HttpPrivacyIndexer(
             return StakeSnapshotsPage(rows, j.getLong("next_height"), j.getBoolean("complete"), j.getLong("synced_height"))
         }
 
-        /** The notes stream format this wallet reads (backend README "Note stream format 2"). */
-        const val NOTE_FORMAT = 2
-        private val NOTE_FIELDS = listOf("position", "height", "cm", "ciphertext", "amount", "owner_pk", "rho", "rcm")
+        /** The notes stream format this wallet reads (backend README "Note stream format 3"). */
+        const val NOTE_FORMAT = 3
+        private val NOTE_FIELDS = listOf("position", "height", "cm", "ciphertext", "amount", "owner_pk", "rho", "rcm", "cv", "out_ciphertext")
+
+        private fun decodeHexExact(hex: String, bytes: Int): ByteArray? {
+            if (hex.length != bytes * 2) return null
+            val out = ByteArray(bytes)
+            for (i in 0 until bytes) {
+                val hi = Character.digit(hex[2 * i], 16)
+                val lo = Character.digit(hex[2 * i + 1], 16)
+                if (hi < 0 || lo < 0) return null
+                out[i] = ((hi shl 4) or lo).toByte()
+            }
+            return out
+        }
 
         /**
-         * /notes, format 2: columns by name from `fields` (position, height,
-         * cm, ciphertext, amount, owner_pk, rho, rcm). `ciphertext` is null
-         * exactly for an open note, whose owner_pk, rho and rcm (hex) are
-         * then all set; they are null on every other row. A page of another
-         * format (an old backend) or one missing a column is refused.
+         * /notes, format 3: columns by name from `fields` (position, height,
+         * cm, ciphertext, amount, owner_pk, rho, rcm, cv, out_ciphertext).
+         * `ciphertext` is null exactly for an open note, whose owner_pk, rho
+         * and rcm (hex) are then all set; they are null on every other row.
+         * `cv` (128 hex = 64 bytes) and `out_ciphertext` (base64 = 80 bytes)
+         * are set on bundle outputs for OVK outgoing recovery.
          */
         fun parseNotes(j: JSONObject): NotesPage {
             if (j.optInt("format", 1) != NOTE_FORMAT) throw IOException("the privacy indexer serves notes format ${j.opt("format")}, not $NOTE_FORMAT; it needs an update")
@@ -394,6 +410,18 @@ class HttpPrivacyIndexer(
                 if (opening.any { it == null } && opening.any { it != null }) throw IOException("a note row carries part of an opening")
                 if (open != (opening[0] != null)) throw IOException("a note row has ${if (open) "neither a ciphertext nor an opening" else "both a ciphertext and an opening"}")
                 if (open && isNull("amount")) throw IOException("an open note row has no amount")
+                // Outgoing recovery metadata (cv, out_ciphertext) is decoded leniently:
+                // a malformed value on any chain row must never halt sync.
+                val cvData = if (isNull("cv")) null else {
+                    val cvHex = str("cv")
+                    if (cvHex.isEmpty()) null else decodeHexExact(cvHex, 64)
+                }
+                val outCtData = if (isNull("out_ciphertext")) null else {
+                    val outB64 = str("out_ciphertext")
+                    if (outB64.isEmpty()) null else {
+                        outB64.decodeBase64()?.toByteArray()?.takeIf { it.size == network.erth.wallet.privacy.note.NoteCipher.OUT_CIPHERTEXT_BYTES }
+                    }
+                }
                 NoteRow(
                     position = r.getLong(col.getValue("position")),
                     height = r.getLong(col.getValue("height")),
@@ -403,6 +431,8 @@ class HttpPrivacyIndexer(
                     ownerPk = opening[0],
                     rho = opening[1],
                     rcm = opening[2],
+                    cv = cvData,
+                    outCiphertext = outCtData,
                 )
             }
             return NotesPage(rows, j.getLong("next_pos"), j.getBoolean("complete"), j.getLong("synced_height"))

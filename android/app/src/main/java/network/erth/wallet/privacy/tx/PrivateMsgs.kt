@@ -20,6 +20,7 @@ import network.erth.earth.proto.personhood.MoveProof
 import network.erth.earth.proto.personhood.MsgRegister
 import network.erth.earth.proto.personhood.MsgSetCaretaker
 import network.erth.earth.proto.shielded.Bundle
+import network.erth.earth.proto.shielded.MsgExecuteContractPrivate
 import network.erth.earth.proto.shielded.MsgSend
 import network.erth.earth.proto.shieldedstaking.MsgCheckIn
 import network.erth.earth.proto.shieldedstaking.MsgDelegate
@@ -50,6 +51,7 @@ import java.nio.ByteBuffer
 object PrivateMsgs {
     const val SEND = "/earth.shielded.v1.MsgSend"
     const val SHIELD = "/earth.shielded.v1.MsgShield"
+    const val EXECUTE_CONTRACT_PRIVATE = "/earth.shielded.v1.MsgExecuteContractPrivate"
     const val REGISTER = "/earth.personhood.v1.MsgRegister"
     const val CLAIM_ANML = "/earth.personhood.v1.MsgClaimAnml"
     const val CLAIM_ANML_DAYS = "/earth.personhood.v1.MsgClaimAnmlDays"
@@ -139,6 +141,7 @@ object PrivateMsgs {
     val MODULE_ACCOUNTS = listOf(
         "fee_collector", "distribution", "mint", "bonded_tokens_pool", "not_bonded_tokens_pool", "gov", "nft", "transfer",
         "interchainaccounts", "shielded", "shieldedstaking", "dex", "allocation", "personhood", "earth", "wasm",
+        "wasm_vault", "wasm_private_caller",
     )
 
     fun moduleAddress(name: String): ByteArray =
@@ -184,17 +187,20 @@ object PrivateMsgs {
 
     /**
      * zk/orchard Bundle.Digest:
-     * H(TAG_BUNDLE, N, [anchor_i, nf_i, cm_i, cvx_i, cvy_i, Bytes(ct_i)]..., M, [AssetID(denom_j), amount_j]...).
+     * H(TAG_BUNDLE, N, [anchor_i, nf_i, cm_i, cvx_i, cvy_i, rkx_i, rky_i, Bytes(ct_i), Bytes(out_ct_i)]..., M, [AssetID(denom_j), amount_j]...).
      */
     fun digest(b: Bundle): Fr {
-        val xs = ArrayList<Fr>(3 + 6 * b.actionsCount + 2 * b.balancesCount)
+        val xs = ArrayList<Fr>(3 + 9 * b.actionsCount + 2 * b.balancesCount)
         xs.add(TAG_BUNDLE); xs.add(u(b.actionsCount.toLong()))
         for (a in b.actionsList) {
             val cv = a.cv.toByteArray()
             require(cv.size == 64) { "cv is 64 bytes" }
+            val rk = a.rk.toByteArray()
+            require(rk.size == 64) { "rk is 64 bytes" }
             xs.add(f(a.anchor)); xs.add(f(a.nullifier)); xs.add(f(a.commitment))
             xs.add(Fr.fromBytes(cv.copyOfRange(0, 32))); xs.add(Fr.fromBytes(cv.copyOfRange(32, 64)))
-            xs.add(bytes(a.ciphertext))
+            xs.add(Fr.fromBytes(rk.copyOfRange(0, 32))); xs.add(Fr.fromBytes(rk.copyOfRange(32, 64)))
+            xs.add(bytes(a.ciphertext)); xs.add(bytes(a.outCiphertext))
         }
         xs.add(u(b.balancesCount.toLong()))
         for (bal in b.balancesList) { xs.add(Privacy.assetId(bal.denom)); xs.add(u(bal.amount)) }
@@ -213,9 +219,16 @@ object PrivateMsgs {
     fun checkBalance(b: Bundle, sighash: Fr): Boolean =
         Grumpkin.verifyBinding(bindingKey(b), sighash, b.bindingSig.toByteArray())
 
+    /** Whether every action's spend-authorization signature holds over [sighash] (the chain's CheckSpendAuths). */
+    fun checkSpendAuths(b: Bundle, sighash: Fr): Boolean = b.actionsList.all { a ->
+        val rk = runCatching { Grumpkin.Point.fromBytes(a.rk.toByteArray()) }.getOrNull() ?: return false
+        Grumpkin.verifySpendAuth(rk, sighash, a.spendAuthSig.toByteArray())
+    }
+
     /** Every bundle [msg] spends, in sighash order (PrivateMsg.PrivateBundles). */
     fun bundles(msg: MessageLite): List<Bundle> = when (msg) {
         is MsgSend -> listOf(msg.bundle)
+        is MsgExecuteContractPrivate -> listOf(msg.bundle)
         is MsgRegister -> listOf(msg.fee)
         is MsgClaimAnml -> listOf(msg.fee)
         is MsgClaimAnmlDays -> listOf(msg.fee)
@@ -242,15 +255,16 @@ object PrivateMsgs {
     const val MAX_VOTE_NOTES = 2
 
     /**
-     * A stake vote with its vote nullifiers and proof set (the sighash binds
-     * the nullifiers, not the proof): exactly [MAX_VOTE_NOTES], the used
-     * slots' first, then zeros.
+     * A stake vote with its vote nullifiers, proof, rk and spend_auth_sig set.
      */
-    fun withVote(msg: MessageLite, vnfs: List<Fr>, proof: ByteArray): MessageLite = when (msg) {
+    fun withVote(msg: MessageLite, vnfs: List<Fr>, proof: ByteArray, rk: ByteArray, spendAuthSig: ByteArray): MessageLite = when (msg) {
         is MsgStakeVote -> {
             require(vnfs.size == MAX_VOTE_NOTES) { "a stake vote carries exactly $MAX_VOTE_NOTES vote nullifiers" }
             msg.toBuilder().clearVoteNullifiers().addAllVoteNullifiers(vnfs.map { ByteString.copyFrom(it.toBytes()) })
-                .setProof(ByteString.copyFrom(proof)).build()
+                .setProof(ByteString.copyFrom(proof))
+                .setRk(ByteString.copyFrom(rk))
+                .setSpendAuthSig(ByteString.copyFrom(spendAuthSig))
+                .build()
         }
         else -> throw IllegalArgumentException("not a stake vote: ${msg.javaClass.simpleName}")
     }
@@ -314,18 +328,30 @@ object PrivateMsgs {
      * StakeFields: anchor, nf_0, nf_1, cm, Bytes(ct), credit_nf, credit_cm,
      * Bytes(credit_ct), clear_before, debt_root, gw_0, gw_1, credit_gw,
      * vote_tag, vote_weight, credit_vote_tag, credit_vote_weight,
-     * pending_key, pending_time, pending_exposed (an absent
-     * ciphertext is Bytes of nothing).
+     * pending_key, pending_time, pending_exposed, rk_x, rk_y.
      */
-    fun stakeFields(p: StakeProof): List<Fr> = listOf(
-        fieldOrZero(p.anchor), fieldOrZero(p.nullifiersList.getOrNull(0)), fieldOrZero(p.nullifiersList.getOrNull(1)),
-        fieldOrZero(p.commitment), bytes(p.ciphertext),
-        fieldOrZero(p.creditNullifier), fieldOrZero(p.creditCommitment), bytes(p.creditCiphertext),
-        u(p.clearBefore), fieldOrZero(p.debtRoot),
-        fieldOrZero(p.groundworksTagsList.getOrNull(0)), fieldOrZero(p.groundworksTagsList.getOrNull(1)), fieldOrZero(p.creditGroundworksTag),
-        fieldOrZero(p.voteTag), u(p.voteWeight), fieldOrZero(p.creditVoteTag), u(p.creditVoteWeight),
-        fieldOrZero(p.pendingKey), u(p.pendingTime), u(p.pendingExposed),
-    )
+    fun stakeFields(p: StakeProof): List<Fr> {
+        val rkBytes = p.rk.toByteArray()
+        val rkX: Fr
+        val rkY: Fr
+        if (rkBytes.size == 64) {
+            rkX = Fr.fromBytes(rkBytes.copyOfRange(0, 32))
+            rkY = Fr.fromBytes(rkBytes.copyOfRange(32, 64))
+        } else {
+            rkX = Fr.ZERO
+            rkY = Fr.ZERO
+        }
+        return listOf(
+            fieldOrZero(p.anchor), fieldOrZero(p.nullifiersList.getOrNull(0)), fieldOrZero(p.nullifiersList.getOrNull(1)),
+            fieldOrZero(p.commitment), bytes(p.ciphertext),
+            fieldOrZero(p.creditNullifier), fieldOrZero(p.creditCommitment), bytes(p.creditCiphertext),
+            u(p.clearBefore), fieldOrZero(p.debtRoot),
+            fieldOrZero(p.groundworksTagsList.getOrNull(0)), fieldOrZero(p.groundworksTagsList.getOrNull(1)), fieldOrZero(p.creditGroundworksTag),
+            fieldOrZero(p.voteTag), u(p.voteWeight), fieldOrZero(p.creditVoteTag), u(p.creditVoteWeight),
+            fieldOrZero(p.pendingKey), u(p.pendingTime), u(p.pendingExposed),
+            rkX, rkY,
+        )
+    }
 
     /** The bundles' summed uerth balance (shielded UerthBalance). */
     fun uerthBalance(msg: MessageLite): Long =
@@ -342,6 +368,7 @@ object PrivateMsgs {
      */
     fun privateFee(msg: MessageLite): Long = when (msg) {
         is MsgSend -> msg.fee
+        is MsgExecuteContractPrivate -> msg.fee
         is MsgDelegate -> feeAfter(msg, msg.amount)
         is MsgNoteSwap -> feeAfter(msg, if (msg.denomIn == "uerth") msg.amountIn else 0)
         is MsgAddLiquidityShielded -> feeAfter(msg, msg.erthAmount)
@@ -354,6 +381,10 @@ object PrivateMsgs {
     /** The msg's own fields, bound after the bundle digests (each msg's Go SighashFields). */
     fun sighashFields(msg: MessageLite): List<Fr> = when (msg) {
         is MsgSend -> listOf(Privacy.bytes(if (msg.receiver.isEmpty()) ByteArray(0) else addressBytes(msg.receiver)), u(msg.fee))
+        is MsgExecuteContractPrivate -> listOf(
+            Privacy.bytes(if (msg.contract.isEmpty()) ByteArray(0) else addressBytes(msg.contract)),
+            bytes(msg.msg), u(msg.wasmGasLimit), u(msg.fee), bytes(msg.refundPc), bytes(msg.refundCiphertext),
+        )
         is MsgRegister -> listOf(
             f(msg.idc), f(msg.pcAnml), bytes(msg.ciphertextAnml), f(msg.pcErth), bytes(msg.ciphertextErth),
             affiliateField(msg), bytes(msg.signatureAlgorithm),
@@ -382,8 +413,11 @@ object PrivateMsgs {
         // A vote carries no stake proof (ORCHARD_DESIGN 8.5): its vote proof's statement is the chain's.
         is MsgStakeVote -> {
             require(msg.voteNullifiersCount == MAX_VOTE_NOTES) { "a stake vote carries exactly $MAX_VOTE_NOTES vote nullifiers" }
+            val rkBytes = msg.rk.toByteArray()
+            require(rkBytes.size == 64) { "vote rk is 64 bytes" }
             withVintage(listOf(u(msg.proposalId), bytes(msg.validator), Privacy.bytes(optionsBytes(msg.optionsList)), u(msg.weight)) +
-                msg.voteNullifiersList.map { f(it) } + listOf(f(msg.debtRoot)), msg.vintage)
+                msg.voteNullifiersList.map { f(it) } +
+                listOf(f(msg.debtRoot), Fr.fromBytes(rkBytes.copyOfRange(0, 32)), Fr.fromBytes(rkBytes.copyOfRange(32, 64))), msg.vintage)
         }
         // credit_vintage (the credit lane's month) after vintage, when named (it needs a named vintage, so the two never hash alike).
         is MsgRedelegate -> withVintage(withVintage(stakeFields(msg.stake) + listOf(
@@ -426,6 +460,7 @@ object PrivateMsgs {
 
     fun typeUrl(msg: MessageLite): String = when (msg) {
         is MsgSend -> SEND
+        is MsgExecuteContractPrivate -> EXECUTE_CONTRACT_PRIVATE
         is MsgRegister -> REGISTER
         is MsgClaimAnml -> CLAIM_ANML
         is MsgClaimAnmlDays -> CLAIM_ANML_DAYS

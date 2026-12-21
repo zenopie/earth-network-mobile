@@ -172,11 +172,6 @@ struct TabsView: View {
             model.tab = tab
             EarthNotifications.Router.shared.tab = nil
         }
-        .onChange(of: model.dataVersion) { _, _ in
-            if !WalletLinkBridge.shared.connections.isEmpty {
-                WalletLinkBridge.shared.publishSharedSnapshot(model: model)
-            }
-        }
         .sheet(isPresented: $settingsOpen) { SettingsSheet().earthThemed() }
         .sheet(isPresented: $handleOpen) { HandleScreen().earthThemed() }
         .sheet(item: Binding<WalletLinkBridge.Request?>(
@@ -192,29 +187,27 @@ struct TabsView: View {
             }
             .earthThemed()
         }
-        // Auto-refresh & respond silently for already-approved apps (`sync` or re-`connect`).
+        // Auto-respond silently for already-approved apps (`sync` or re-`connect` within granted scope).
         .task(id: WalletLinkBridge.shared.pending?.id) {
             guard let req = WalletLinkBridge.shared.pending,
                   !WalletLinkBridge.shared.requiresSheet(req) else { return }
             let bridge = WalletLinkBridge.shared
             switch req.action {
             case .sync:
-                guard bridge.isApproved(callbackBase: req.callbackBase) else {
+                guard let existing = bridge.connection(for: req.callbackBase) else {
                     bridge.pending = nil
                     bridge.respond(to: req, query: ["status": "revoked", "action": "sync"])
                     return
                 }
                 await model.refresh()
                 bridge.recordSync(for: req.callbackBase)
-                bridge.publishSharedSnapshot(model: model)
                 bridge.pending = nil
-                bridge.respond(to: req, query: bridge.balanceQuery(model: model, action: "sync"))
-            case .connect:
+                bridge.respond(to: req, query: bridge.connectQuery(model: model, action: "sync", scope: existing.scope))
+            case let .connect(scope):
                 await model.refresh()
                 bridge.recordSync(for: req.callbackBase)
-                bridge.publishSharedSnapshot(model: model)
                 bridge.pending = nil
-                bridge.respond(to: req, query: bridge.balanceQuery(model: model, action: "connect"))
+                bridge.respond(to: req, query: bridge.connectQuery(model: model, action: "connect", scope: scope))
             default:
                 break
             }
@@ -223,7 +216,7 @@ struct TabsView: View {
             guard let active = WalletLinkBridge.shared.activeTxCallback,
                   let outcome = tx.outcome else { return }
             let actionName: String = switch active.request.action {
-            case .enterLottery: "enter_lottery"
+            case .executeContractPrivate: "execute_contract_private"
             case .executeContract: "execute_contract"
             case .voteCaretaker: "vote_caretaker"
             case .connect: "connect"
@@ -232,16 +225,11 @@ struct TabsView: View {
             switch outcome {
             case let .succeeded(action, hash) where action == active.actionTitle:
                 WalletLinkBridge.shared.activeTxCallback = nil
-                var extra: [String: String] = ["txhash": hash]
-                if case let .enterLottery(entry) = active.request.action {
-                    extra["round_id"] = String(entry.roundID)
-                    extra["ticket_index"] = String(entry.ticketIndex)
-                }
+                let scope = WalletLinkBridge.shared.connection(for: active.request.callbackBase)?.scope ?? .identity
                 Task {
                     await model.refresh()
                     WalletLinkBridge.shared.recordSync(for: active.request.callbackBase)
-                    WalletLinkBridge.shared.publishSharedSnapshot(model: model)
-                    let query = WalletLinkBridge.shared.balanceQuery(model: model, action: actionName, extra: extra)
+                    let query = WalletLinkBridge.shared.connectQuery(model: model, action: actionName, scope: scope, extra: ["txhash": hash])
                     WalletLinkBridge.shared.respond(to: active.request, query: query)
                 }
             case let .failed(action, reason) where action == active.actionTitle:

@@ -35,13 +35,13 @@ object PrivacyProver {
         MOVE("move", SRS_SIZE, 5),
         // root, scopes[7], nullifiers[7], signal, max_activation (claim 6,109 gates: 2^14).
         CLAIM("claim", SRS_SIZE, 17),
-        ACTION("action", SRS_SIZE, 6),
+        ACTION("action", SRS_SIZE, 8),
         // anchor, asset, nf_0, nf_1, cm_out, v_in, v_out, clear_before,
         // debt_root, cr_asset, cr_nf, cr_cm, cr_v_in, cr_move_time, gw_0, gw_1,
-        // cr_gw, gw_out, w_out, cr_gw_out, cr_w_out, p_key, p_time, p_ex, sighash.
-        STAKE("stake", SRS_SIZE, 25),
-        // note_root, nf_root, debt_root, asset, weight, proposal_id, vnf[0..1], sighash.
-        VOTE("vote", SRS_SIZE, 9),
+        // cr_gw, gw_out, w_out, cr_gw_out, cr_w_out, p_key, p_time, p_ex, rk_x, rk_y, sighash.
+        STAKE("stake", SRS_SIZE, 27),
+        // note_root, nf_root, debt_root, asset, weight, proposal_id, vnf[0..1], rk_x, rk_y, sighash.
+        VOTE("vote", SRS_SIZE, 11),
     }
 
     /** The privacy circuits' SRS size hint (2^15: 32,769 points). */

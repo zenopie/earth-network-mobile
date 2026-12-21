@@ -421,7 +421,7 @@ final class StakeVoteFlowTests: PrivacyTestCase {
         XCTAssertEqual(2, Set(vs).count)
         XCTAssertEqual(chain.debtRoot(), try Fr(bytes: m.debtRoot))
         let w = chain.prover.allVotes.last!
-        XCTAssertEqual(9, w.publicInputs().count)
+        XCTAssertEqual(11, w.publicInputs().count)
         XCTAssertEqual(vs, w.vnfs)
         let padAt = try XCTUnwrap(w.layout.order.firstIndex(where: { $0 == nil }))
         XCTAssertEqual(PrivacyHash.votePadNF(nk: w.nk, r: w.layout.padR(padAt), proposalID: 7), vs[padAt])
@@ -437,7 +437,7 @@ final class StakeVoteFlowTests: PrivacyTestCase {
         XCTAssertEqual(32, ((inputs["path"] as! [[String]])[padAt]).count)
         XCTAssertEqual(m.weight, try PrivacyWallet.voteWeight(note.amount))
         // The msg's own checks: two slots.
-        XCTAssertThrowsError(try PrivateTxEngine.withVote(m, vnfs: Array(vs.prefix(1)), proof: Data()))
+        XCTAssertThrowsError(try PrivateTxEngine.withVote(m, vnfs: Array(vs.prefix(1)), proof: Data(), rk: Grumpkin.gSpend.bytes, spendAuthSig: Data(count: Grumpkin.spendAuthSigBytes)))
         dump(chain, "voteSlots")
     }
 
@@ -450,11 +450,11 @@ final class StakeVoteFlowTests: PrivacyTestCase {
         let w = chain.prover.allVotes.last!
         // The same note twice; more weight than the notes; three slots.
         let two = try VoteLayout.inOrder(used: 2, pads: [])
-        XCTAssertThrowsError(try VoteWitness(nk: w.nk, slots: w.slots + w.slots, layout: two, noteRoot: w.noteRoot, nfRoot: w.nfRoot, debtRoot: w.debtRoot,
+        XCTAssertThrowsError(try VoteWitness(ak: w.ak, alpha: w.alpha, nk: w.nk, slots: w.slots + w.slots, layout: two, noteRoot: w.noteRoot, nfRoot: w.nfRoot, debtRoot: w.debtRoot,
                                              asset: w.asset, weight: w.weight, proposalID: w.proposalID, sighash: w.sighash).check())
-        XCTAssertThrowsError(try VoteWitness(nk: w.nk, slots: w.slots, layout: w.layout, noteRoot: w.noteRoot, nfRoot: w.nfRoot, debtRoot: w.debtRoot, asset: w.asset,
+        XCTAssertThrowsError(try VoteWitness(ak: w.ak, alpha: w.alpha, nk: w.nk, slots: w.slots, layout: w.layout, noteRoot: w.noteRoot, nfRoot: w.nfRoot, debtRoot: w.debtRoot, asset: w.asset,
                                              weight: w.slots.reduce(0) { $0 + $1.amount } + 1, proposalID: w.proposalID, sighash: w.sighash).check())
-        XCTAssertThrowsError(try VoteWitness(nk: w.nk, slots: Array(repeating: w.slots[0], count: 3), layout: two, noteRoot: w.noteRoot, nfRoot: w.nfRoot,
+        XCTAssertThrowsError(try VoteWitness(ak: w.ak, alpha: w.alpha, nk: w.nk, slots: Array(repeating: w.slots[0], count: 3), layout: two, noteRoot: w.noteRoot, nfRoot: w.nfRoot,
                                              debtRoot: w.debtRoot, asset: w.asset, weight: w.weight, proposalID: w.proposalID, sighash: w.sighash))
         XCTAssertEqual(VoteWitness.maxNotes, MsgStakeVote.maxVoteNotes)
     }

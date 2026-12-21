@@ -31,6 +31,7 @@ class OrchardVectorsTest {
         val r = pt(o.getJSONObject("r"))
         assertEquals(r, Grumpkin.R)
         assertEquals(0, o.getInt("r_ctr"))
+        assertEquals(pt(o.getJSONObject("g_spend")), Grumpkin.G_SPEND)
         assertTrue(r.isOnCurve())
         assertTrue(Grumpkin.Point.INFINITY.isOnCurve())
         assertEquals(Grumpkin.Point.INFINITY, Grumpkin.R * Grumpkin.N)
@@ -104,7 +105,8 @@ class OrchardVectorsTest {
             bundle.addActions(
                 Action.newBuilder()
                     .setAnchor(bs(fr(a.getString("anchor")).toBytes())).setNullifier(bs(fr(a.getString("nf")).toBytes()))
-                    .setCommitment(bs(fr(a.getString("cm")).toBytes())).setCv(bs(cv.toBytes())).setCiphertext(bs(unhex(a.getString("ct")))),
+                    .setCommitment(bs(fr(a.getString("cm")).toBytes())).setCv(bs(cv.toBytes())).setCiphertext(bs(unhex(a.getString("ct"))))
+                    .setRk(bs(unhex(a.getString("rk")))).setOutCiphertext(bs(unhex(a.getString("out_ct")))),
             )
         }
         bundle.addBalances(ValueBalance.newBuilder().setDenom("uerth").setAmount(10_000))
@@ -144,6 +146,27 @@ class OrchardVectorsTest {
 
         val pm1 = Fr.ZERO - Fr.ONE
         assertEquals(b.getString("bsk_wrap"), "%064x".format(Grumpkin.bindingKey(listOf(pm1, pm1, pm1))))
+    }
+
+    @Test
+    fun spendAuthSignatureMatchesChain() {
+        val sa = json.getJSONObject("spend_auth")
+        val ask = BigInteger(sa.getString("ask"), 16)
+        val ak = Grumpkin.spendAuthKey(ask)
+        assertEquals(pt(sa.getJSONObject("ak")), ak)
+        val alpha = fr(sa.getString("alpha"))
+        val rk = Grumpkin.randomizeAK(ak, alpha)
+        assertEquals(pt(sa.getJSONObject("rk")), rk)
+        val rsk = Grumpkin.randomizeASK(ask, alpha)
+        assertEquals(sa.getString("rsk"), hex(Grumpkin.be32(rsk)))
+        val sh = fr(sa.getString("sighash"))
+        val sig0 = Grumpkin.signSpendAuth(rsk, sh, ByteArray(32))
+        assertEquals(sa.getString("sig_rnd0"), hex(sig0))
+        val sig1 = Grumpkin.signSpendAuth(rsk, sh, unhex(sa.getString("rnd1")))
+        assertEquals(sa.getString("sig_rnd1"), hex(sig1))
+        assertTrue(Grumpkin.verifySpendAuth(rk, sh, sig0))
+        assertTrue(Grumpkin.verifySpendAuth(rk, sh, sig1))
+        assertFalse(Grumpkin.verifySpendAuth(rk, sh + Fr.ONE, sig0))
     }
 
     private fun bs(b: ByteArray) = com.google.protobuf.ByteString.copyFrom(b)

@@ -1,6 +1,7 @@
 package network.erth.wallet.privacy.sync
 
 import java.io.IOException
+import network.erth.wallet.privacy.OutgoingNote
 import network.erth.wallet.privacy.PrivateActivity
 import network.erth.wallet.privacy.Vintages
 import network.erth.wallet.privacy.keys.PrivacyKeys
@@ -148,7 +149,7 @@ class WalletSync(
     companion object {
         /**
          * The earliest suffixed vintage a stake note is looked for in before
-         * the base vintage is known: earth-2's genesis month.
+         * the base vintage is known: earth-3's genesis month.
          */
         const val VINTAGE_FLOOR = 202611
 
@@ -642,11 +643,23 @@ class WalletSync(
                 // a row that cannot be opened is skipped, never thrown on: a
                 // throw between the append and the cursor would add the
                 // page's notes again on the retry.
-                val mine = rows.mapNotNull { r -> openTotal(r) }
+                val mine = ArrayList<OwnedNote>()
+                val outgoing = ArrayList<OutgoingNote>()
+                for (r in rows) {
+                    val m = openTotal(r)
+                    if (m != null) {
+                        mine.add(m)
+                    } else {
+                        openOutgoingTotal(r)?.let { outgoing.add(it) }
+                    }
+                }
                 store.noteTree.appendAll(rows.map { it.cm })
                 for (m in mine) {
                     val n = s.carriedMarks.remove(m.nf.toHex())?.let { c -> m.copy(pendingAt = c.at, pendingUntil = c.until, pendingTx = c.tx) } ?: m
                     found.add(n); s.notes.add(n)
+                }
+                for (o in outgoing) {
+                    if (s.outgoingNotes.none { it.position == o.position }) s.outgoingNotes.add(o)
                 }
                 s.notesNext += rows.size
             }
@@ -699,6 +712,39 @@ class WalletSync(
         open(r)
     } catch (e: RuntimeException) {
         null
+    }
+
+    private fun openOutgoingTotal(r: NoteRow): OutgoingNote? = try {
+        openOutgoing(r)
+    } catch (e: RuntimeException) {
+        null
+    }
+
+    /**
+     * Outgoing note recovery via our OutgoingViewingKey (`ovk`): opens the
+     * action's 80-byte `out_ciphertext` to recover `(recipientEkPub, esk)`,
+     * then opens the note's 217-byte v1 ciphertext to recover amount/denom/memo.
+     */
+    internal fun openOutgoing(r: NoteRow): OutgoingNote? {
+        if (r.ciphertext.size != NoteCipher.CIPHERTEXT_BYTES) return null
+        val cv = r.cv ?: return null
+        val outCt = r.outCiphertext ?: return null
+        if (cv.size != 64 || outCt.size != NoteCipher.OUT_CIPHERTEXT_BYTES) return null
+        val cvPoint = runCatching { network.erth.wallet.privacy.zk.Grumpkin.Point.fromBytes(cv) }.getOrNull() ?: return null
+        if (cvPoint.isInfinity) return null
+        val epk = r.ciphertext.copyOf(32)
+        val (recEk, esk) = NoteCipher.tryDecryptOutCiphertext(keys.ovk, outCt, r.cm, cv, epk) ?: return null
+        val note = NoteCipher.tryDecryptWithEsk(r.ciphertext, r.cm, recEk, esk, assetDenoms) ?: return null
+        if (note.value <= 0L) return null
+        return OutgoingNote(
+            position = r.position,
+            height = r.height,
+            denom = note.denom,
+            value = note.value,
+            recipientEkPubHex = recEk.joinToString("") { "%02x".format(it.toInt() and 0xff) },
+            eskHex = esk.joinToString("") { "%02x".format(it.toInt() and 0xff) },
+            memo = note.memo,
+        )
     }
 
     /**

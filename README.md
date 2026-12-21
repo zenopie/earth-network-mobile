@@ -1,6 +1,6 @@
 # Earth Wallet
 
-Self-custody wallet for **earth-2**, a Cosmos SDK chain built on
+Self-custody wallet for **earth-3**, a Cosmos SDK chain built on
 proof-of-personhood. The app reads an ePassport's NFC chip, proves on the
 device in zero knowledge that its holder is a unique human, and registers that
 proof on-chain. No server sees the passport. Balances, stake and votes are
@@ -8,7 +8,7 @@ private: every private transaction is proven on the phone.
 
     android/    the Android app: Kotlin + Jetpack Compose (behavioural reference)
     ios/        the iOS app: see ios/README.md
-    circuits/   Noir circuits: passport registration, action, stake, vote, membership, move
+    circuits/   Noir circuits: passport registration, action, stake, vote, membership, move, claim
     tools/      vector generator, proof checker, Go ground-truth checks, registry builder
 
 | Document | What it is |
@@ -16,7 +16,6 @@ private: every private transaction is proven on the phone.
 | [PRIVACY_FORMATS.md](PRIVACY_FORMATS.md) | Every private format, tag, size and public-input order |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Android structure and conventions |
 | [AGENTS.md](AGENTS.md) | Working notes and the version pins that must not float |
-| [AUDIT_HISTORY.md](AUDIT_HISTORY.md) | Audit rounds, what changed, what is still open |
 | [LICENSES.md](LICENSES.md) | Third-party code |
 
 ## Build

@@ -55,7 +55,9 @@ public enum PrivacyHash {
 
     public static func idc(_ idSecret: Fr) -> Fr { h(tagID, idSecret) }
 
-    public static func ownerPK(_ nk: Fr) -> Fr { h(tagOwner, nk) }
+    public static func ownerPK(akX: Fr, akY: Fr, nk: Fr) -> Fr { h(tagOwner, akX, akY, nk) }
+
+    public static func ownerPK(ak: Grumpkin.Point, nk: Fr) -> Fr { h(tagOwner, ak.x, ak.y, nk) }
 
     /// H(TAG_LEAF, idc, dsc_key, country, activated_at, predecessor_at):
     /// predecessor_at is the time of the switch or re-entry that made the

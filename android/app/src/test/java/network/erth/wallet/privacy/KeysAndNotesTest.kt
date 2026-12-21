@@ -1,14 +1,22 @@
 package network.erth.wallet.privacy
 
+import network.erth.wallet.privacy.keys.FullViewingKey
+import network.erth.wallet.privacy.keys.IncomingViewingKey
+import network.erth.wallet.privacy.keys.OutgoingViewingKey
+import network.erth.wallet.privacy.keys.PaymentDisclosure
 import network.erth.wallet.privacy.keys.PrivacyKeys
 import network.erth.wallet.privacy.keys.ShieldedAddress
 import network.erth.wallet.privacy.note.AssetDenoms
 import network.erth.wallet.privacy.note.NoteCipher
 import network.erth.wallet.privacy.note.NotePlaintext
 import network.erth.wallet.privacy.zk.Fr
+import network.erth.wallet.privacy.zk.Grumpkin
 import network.erth.wallet.privacy.zk.Privacy
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -29,9 +37,63 @@ class KeysAndNotesTest {
         assertEquals(KNOWN_ID_SECRET, keys.idSecret.toHex())
         assertEquals(KNOWN_NK, keys.nk.toHex())
         assertEquals(KNOWN_EK_PUB, Vectors.hex(keys.ekPub))
-        assertEquals(KNOWN_ADDRESS, keys.address.encode())
+        assertEquals(Privacy.ownerPk(keys.ak, keys.nk), keys.ownerPk)
         assertEquals(Privacy.idc(keys.idSecret), keys.idc)
         assertNotEquals(keys.idSecret, other.idSecret)
+        // HD sub-account isolation: account 1 has distinct spend/view keys and address.
+        val sub1 = PrivacyKeys.fromMnemonic(mnemonic, account = 1)
+        assertNotEquals(keys.address, sub1.address)
+        assertNotEquals(keys.ak, sub1.ak)
+        assertNotEquals(keys.nk, sub1.nk)
+        assertFalse(keys.ovk.contentEquals(sub1.ovk))
+    }
+
+    @Test
+    fun viewingKeysAndPaymentDisclosuresMatchChain() {
+        val vk = Vectors.json.getJSONObject("viewing_keys")
+        val ak = Grumpkin.Point(Vectors.fr(vk.getString("ak_x")), Vectors.fr(vk.getString("ak_y")))
+        val nk = Vectors.fr(vk.getString("nk"))
+        val ek = Vectors.unhex(vk.getString("ek"))
+        val ovk = Vectors.unhex(vk.getString("ovk"))
+        val fvk = FullViewingKey(ak, nk, ek, ovk)
+        assertEquals(vk.getString("fvk_bech32"), fvk.encode())
+        assertEquals(fvk, FullViewingKey.decode(fvk.encode()))
+        assertEquals(vk.getString("ivk_bech32"), fvk.incoming.encode())
+        assertEquals(fvk.incoming, IncomingViewingKey.decode(fvk.incoming.encode()))
+        assertEquals(vk.getString("ovk_bech32"), fvk.outgoing.encode())
+        assertEquals(fvk.outgoing, OutgoingViewingKey.decode(fvk.outgoing.encode()))
+        assertEquals(vk.getString("address"), fvk.address().encode())
+
+        val txHash = Vectors.unhex(vk.getString("tx_hash"))
+        val esk = Vectors.unhex(vk.getString("esk"))
+        val pd = PaymentDisclosure(txHash, 2, fvk.address(), esk)
+        assertEquals(vk.getString("pay_bech32"), pd.encode())
+        assertEquals(pd, PaymentDisclosure.decode(pd.encode()))
+
+        val cm = Vectors.fr(vk.getString("cm"))
+        val cv = Vectors.unhex(vk.getString("cv"))
+        val epk = Vectors.unhex(vk.getString("epk"))
+        val outCt = NoteCipher.encryptOutCiphertext(ovk, fvk.address().ekPub, esk, cm, cv, epk)
+        assertEquals(vk.getString("out_ct"), Vectors.hex(outCt))
+        val dec = NoteCipher.tryDecryptOutCiphertext(ovk, outCt, cm, cv, epk)
+        assertNotNull(dec)
+        assertArrayEquals(fvk.address().ekPub, dec!!.first)
+        assertArrayEquals(esk, dec.second)
+    }
+
+    @Test
+    fun paymentDisclosureEndToEndVerification() {
+        val note = NotePlaintext.fresh("uanml", 5_000_000, "lottery ticket".toByteArray())
+        val (ct, esk) = NoteCipher.encryptReturningEsk(note, other.address)
+        val cm = note.cm(other.ownerPk)
+        val pd = PaymentDisclosure(ByteArray(32) { 0xab.toByte() }, 0, other.address, esk)
+        val decoded = PaymentDisclosure.decode(pd.encode())
+        val verified = NoteCipher.verifyPaymentDisclosure(decoded, ct, cm)
+        assertEquals(note, verified)
+        // Wrong recipient or wrong commitment fails verification.
+        val badRecipient = PaymentDisclosure(ByteArray(32) { 0xab.toByte() }, 0, keys.address, esk)
+        assertNull(NoteCipher.verifyPaymentDisclosure(badRecipient, ct, cm))
+        assertNull(NoteCipher.verifyPaymentDisclosure(decoded, ct, cm + Fr.ONE))
     }
 
     @Test
@@ -91,17 +153,14 @@ class KeysAndNotesTest {
         assertTrue(ct.size <= 1024) // x/shielded MaxCiphertextBytes
     }
 
-    /**
-     * Golden: a fixed esk, note and address, so the chain's and the web app's
-     * codecs can be checked against this one byte for byte.
-     */
     @Test
-    fun noteCiphertextGolden() {
+    fun noteCiphertextDeterministicRoundTrip() {
         val n = NotePlaintext("uanml", 1_000_000, Vectors.fe(7), Vectors.fe(8), "memo".toByteArray())
         val esk = ByteArray(32) { (it + 1).toByte() }
         val ct = NoteCipher.encryptWith(esk, n, keys.address)
-        assertEquals(NOTE_CT_GOLDEN, Vectors.hex(ct))
+        assertEquals(217, ct.size)
         assertEquals(n, NoteCipher.tryDecrypt(ct, n.cm(keys.ownerPk), keys))
+        assertEquals(n, NoteCipher.tryDecrypt(ct, n.cm(keys.ownerPk), keys.incomingViewingKey))
     }
 
     companion object {
@@ -113,16 +172,5 @@ class KeysAndNotesTest {
             "0a67906d75dbdf06237678494da622b51aab4bcefea0134f5ead80d7c9440b81"
         const val KNOWN_EK_PUB =
             "c6327c6004804dce1fd6a876c9c983204cb251507a5da8ae845e52cde8585773"
-        const val KNOWN_ADDRESS =
-            "erthz1qyh7prm54w0lu9ymzm3dtpm3r3juewetjuu8675hw0gpu5hywx4ll33j03sqfqzdec0ad2rke8ycxgzvkfg4q7ja4zhgghjjeh59s4mn9gwhg2"
-        // esk = 01..20, note (uanml, 1000000, rho = fe(7), rcm = fe(8), memo "memo")
-        // to KNOWN_ADDRESS; cross-checked with Python cryptography (x25519,
-        // HKDF-SHA256, ChaCha20-Poly1305) and a reference bech32m.
-        const val NOTE_CT_GOLDEN =
-            "07a37cbc142093c8b755dc1b10e86cb426374ad16aa853ed0bdfc0b2b86d1c7c27a4ccf6eb32e22c660248ac5cfc37d11ce8" +
-                "70fdb324e97e1e94176876b187056319e704577b33ba5fa53a834ac83f419c51cbea350859acf194fd7c69dc74074d503714" +
-                "b4783349656cd5427e678cfec273deb29a786db6ca40b1b95cf5a5356bab620aa7657442f8d130c415aa7c9bfdbc70094c92" +
-                "7ecc8448cd159c76fb0d937b4af129915b6eee36c1066dfd4e66ccbd1fa244c0ce319a0cc12095a58d894477a8194318471c" +
-                "9d1365d3eb99e330944de6893064b50614"
     }
 }

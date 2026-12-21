@@ -76,6 +76,52 @@ public struct ActivityCoin: Codable, Equatable, Hashable, Sendable {
 /// (the broadcast's own wait, or sync seeing its nullifiers or outputs);
 /// `failure` once the wallet learns it failed (the broadcast's wait, or the
 /// checks sync already makes on a tx it marked notes for).
+/// Per-output data recorded on a sent transaction so the sender can export
+/// a zero-trust per-transaction payment disclosure (`erthpay1...`) later.
+public struct PaymentProofRecord: Codable, Equatable, Sendable {
+    public let actionIndex: UInt16
+    public let recipient: String
+    public let eskHex: String
+    public let denom: String
+    public let value: UInt64
+    public let memo: String
+
+    public init(actionIndex: UInt16, recipient: String, eskHex: String, denom: String, value: UInt64, memo: String = "") {
+        self.actionIndex = actionIndex; self.recipient = recipient; self.eskHex = eskHex
+        self.denom = denom; self.value = value; self.memo = memo
+    }
+
+    /// Encodes this record + its tx hash into an `erthpay1...` payment disclosure.
+    public func disclosure(txHash: String) throws -> PaymentDisclosure {
+        guard let hashBytes = Data(hexString: txHash), hashBytes.count == 32 else {
+            throw PrivacyError("tx hash must be 32 bytes hex")
+        }
+        guard let eskBytes = Data(hexString: eskHex), eskBytes.count == 32 else {
+            throw PrivacyError("esk must be 32 bytes hex")
+        }
+        let addr = try ShieldedAddress.decode(recipient)
+        return try PaymentDisclosure(txHash: hashBytes, actionIdx: actionIndex, recipient: addr, esk: eskBytes)
+    }
+}
+
+/// An outgoing note recovered via our OutgoingViewingKey (`ovk`) from an
+/// action's `out_ciphertext` during sync (survives full mnemonic restore!).
+public struct OutgoingNote: Codable, Equatable, Sendable {
+    public let position: UInt64
+    public let height: UInt64
+    public let denom: String
+    public let value: UInt64
+    public let recipientEKPubHex: String
+    public let eskHex: String
+    public let memo: Data
+
+    public init(position: UInt64, height: UInt64, denom: String, value: UInt64,
+                recipientEKPubHex: String, eskHex: String, memo: Data = Data()) {
+        self.position = position; self.height = height; self.denom = denom; self.value = value
+        self.recipientEKPubHex = recipientEKPubHex; self.eskHex = eskHex; self.memo = memo
+    }
+}
+
 public struct SentPrivateTx: Codable, Equatable, Sendable {
     public let hash: String
     public var kind: PrivateActivityKind
@@ -92,13 +138,38 @@ public struct SentPrivateTx: Codable, Equatable, Sendable {
     /// The block's time when the wallet learned it from the broadcast's wait.
     public var time: Int64?
     public var failure: String?
+    /// Per-tx payment disclosure material for outgoing payments in this tx.
+    public var paymentProofs: [PaymentProofRecord]
 
     public init(hash: String, kind: PrivateActivityKind, generation: Int, counterparty: String, fee: UInt64, submittedAt: Int64,
                 outs: [ActivityCoin], ins: [ActivityCoin], change: [String], receives: [String], spent: [String],
-                height: UInt64? = nil, time: Int64? = nil, failure: String? = nil) {
+                height: UInt64? = nil, time: Int64? = nil, failure: String? = nil, paymentProofs: [PaymentProofRecord] = []) {
         self.hash = hash; self.kind = kind; self.generation = generation; self.counterparty = counterparty; self.fee = fee
         self.submittedAt = submittedAt; self.outs = outs; self.ins = ins; self.change = change; self.receives = receives
-        self.spent = spent; self.height = height; self.time = time; self.failure = failure
+        self.spent = spent; self.height = height; self.time = time; self.failure = failure; self.paymentProofs = paymentProofs
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case hash, kind, generation, counterparty, fee, submittedAt, outs, ins, change, receives, spent, height, time, failure, paymentProofs
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        hash = try c.decode(String.self, forKey: .hash)
+        kind = try c.decode(PrivateActivityKind.self, forKey: .kind)
+        generation = try c.decode(Int.self, forKey: .generation)
+        counterparty = try c.decode(String.self, forKey: .counterparty)
+        fee = try c.decode(UInt64.self, forKey: .fee)
+        submittedAt = try c.decode(Int64.self, forKey: .submittedAt)
+        outs = try c.decode([ActivityCoin].self, forKey: .outs)
+        ins = try c.decode([ActivityCoin].self, forKey: .ins)
+        change = try c.decode([String].self, forKey: .change)
+        receives = try c.decode([String].self, forKey: .receives)
+        spent = try c.decode([String].self, forKey: .spent)
+        height = try c.decodeIfPresent(UInt64.self, forKey: .height)
+        time = try c.decodeIfPresent(Int64.self, forKey: .time)
+        failure = try c.decodeIfPresent(String.self, forKey: .failure)
+        paymentProofs = try c.decodeIfPresent([PaymentProofRecord].self, forKey: .paymentProofs) ?? []
     }
 }
 

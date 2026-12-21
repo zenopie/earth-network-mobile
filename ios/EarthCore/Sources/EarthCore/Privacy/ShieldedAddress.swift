@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// A shielded address: what a sender needs to pay a note to its owner,
@@ -53,6 +54,180 @@ public struct ShieldedAddress: Hashable, Sendable, CustomStringConvertible {
     }
 
     public static func isShielded(_ s: String) -> Bool { (try? decode(s)) != nil }
+}
+
+// MARK: - Orchard-grade Viewing Keys (FVK / IVK / OVK) & Per-Tx Payment Disclosure
+
+/// Full Viewing Key (`erthfvk1...`): grants full read-only visibility
+/// (incoming notes, spends via nullifiers, outgoing notes via ovk, address
+/// derivation) WITHOUT spend authority (`ask`).
+///
+/// Payload (161 bytes): `0x01 || ak_x(32) || ak_y(32) || nk(32) || ek(32) || ovk(32)`.
+public struct FullViewingKey: Hashable, Sendable, CustomStringConvertible {
+    public static let hrp = "erthfvk"
+    public static let version: UInt8 = 1
+    public static let payloadBytes = 161
+
+    public let ak: Grumpkin.Point
+    public let nk: Fr
+    public let ek: Data
+    public let ovk: Data
+
+    public init(ak: Grumpkin.Point, nk: Fr, ek: Data, ovk: Data) throws {
+        guard ak.isOnCurve(), !ak.isInfinity else { throw ShieldedAddress.Error.malformed("ak must be a non-infinity Grumpkin point") }
+        guard ek.count == 32, ovk.count == 32 else { throw ShieldedAddress.Error.badLength }
+        self.ak = ak; self.nk = nk; self.ek = Data(ek); self.ovk = Data(ovk)
+    }
+
+    public var ownerPK: Fr { PrivacyHash.ownerPK(ak: ak, nk: nk) }
+
+    public var incoming: IncomingViewingKey { try! IncomingViewingKey(ownerPK: ownerPK, ek: ek) }
+
+    public var outgoing: OutgoingViewingKey { try! OutgoingViewingKey(ovk: ovk) }
+
+    public func address() throws -> ShieldedAddress {
+        let pub = try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: ek).publicKey.rawRepresentation
+        return try ShieldedAddress(ownerPK: ownerPK, ekPub: pub)
+    }
+
+    public var payload: Data { Data([Self.version]) + ak.x.bytes + ak.y.bytes + nk.bytes + ek + ovk }
+
+    public func encode() -> String {
+        Bech32m.encode(hrp: Self.hrp, data: try! Bech32m.convertBits([UInt8](payload), from: 8, to: 5, pad: true))
+    }
+
+    public var description: String { encode() }
+
+    public static func decode(_ s: String) throws -> FullViewingKey {
+        let (hrp, data) = try Bech32m.decode(s.trimmingCharacters(in: .whitespacesAndNewlines))
+        guard hrp == Self.hrp else { throw ShieldedAddress.Error.wrongHRP }
+        let payload = try Bech32m.convertBits(data, from: 5, to: 8, pad: false)
+        guard payload.count == payloadBytes else { throw ShieldedAddress.Error.badLength }
+        guard payload[0] == version else { throw ShieldedAddress.Error.unknownVersion }
+        let ak = try Grumpkin.Point(x: Fr(bytes: Data(payload[1 ..< 33])), y: Fr(bytes: Data(payload[33 ..< 65])))
+        let nk = try Fr(bytes: Data(payload[65 ..< 97]))
+        return try FullViewingKey(ak: ak, nk: nk, ek: Data(payload[97 ..< 129]), ovk: Data(payload[129 ..< 161]))
+    }
+}
+
+/// Incoming Viewing Key (`erthivk1...`): detects incoming notes and derives
+/// `erthz1...` without exposing `nk` (cannot link spends) or `ovk`.
+///
+/// Payload (65 bytes): `0x01 || owner_pk(32) || ek(32)`.
+public struct IncomingViewingKey: Hashable, Sendable, CustomStringConvertible {
+    public static let hrp = "erthivk"
+    public static let version: UInt8 = 1
+    public static let payloadBytes = 65
+
+    public let ownerPK: Fr
+    public let ek: Data
+
+    public init(ownerPK: Fr, ek: Data) throws {
+        guard ek.count == 32 else { throw ShieldedAddress.Error.badLength }
+        self.ownerPK = ownerPK; self.ek = Data(ek)
+    }
+
+    public func address() throws -> ShieldedAddress {
+        let pub = try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: ek).publicKey.rawRepresentation
+        return try ShieldedAddress(ownerPK: ownerPK, ekPub: pub)
+    }
+
+    public var payload: Data { Data([Self.version]) + ownerPK.bytes + ek }
+
+    public func encode() -> String {
+        Bech32m.encode(hrp: Self.hrp, data: try! Bech32m.convertBits([UInt8](payload), from: 8, to: 5, pad: true))
+    }
+
+    public var description: String { encode() }
+
+    public static func decode(_ s: String) throws -> IncomingViewingKey {
+        let (hrp, data) = try Bech32m.decode(s.trimmingCharacters(in: .whitespacesAndNewlines))
+        guard hrp == Self.hrp else { throw ShieldedAddress.Error.wrongHRP }
+        let payload = try Bech32m.convertBits(data, from: 5, to: 8, pad: false)
+        guard payload.count == payloadBytes else { throw ShieldedAddress.Error.badLength }
+        guard payload[0] == version else { throw ShieldedAddress.Error.unknownVersion }
+        return try IncomingViewingKey(ownerPK: Fr(bytes: Data(payload[1 ..< 33])), ek: Data(payload[33 ..< 65]))
+    }
+}
+
+/// Outgoing Viewing Key (`erthovk1...`): recovers sent notes via Action.out_ciphertext.
+///
+/// Payload (33 bytes): `0x01 || ovk(32)`.
+public struct OutgoingViewingKey: Hashable, Sendable, CustomStringConvertible {
+    public static let hrp = "erthovk"
+    public static let version: UInt8 = 1
+    public static let payloadBytes = 33
+
+    public let ovk: Data
+
+    public init(ovk: Data) throws {
+        guard ovk.count == 32 else { throw ShieldedAddress.Error.badLength }
+        self.ovk = Data(ovk)
+    }
+
+    public var payload: Data { Data([Self.version]) + ovk }
+
+    public func encode() -> String {
+        Bech32m.encode(hrp: Self.hrp, data: try! Bech32m.convertBits([UInt8](payload), from: 8, to: 5, pad: true))
+    }
+
+    public var description: String { encode() }
+
+    public static func decode(_ s: String) throws -> OutgoingViewingKey {
+        let (hrp, data) = try Bech32m.decode(s.trimmingCharacters(in: .whitespacesAndNewlines))
+        guard hrp == Self.hrp else { throw ShieldedAddress.Error.wrongHRP }
+        let payload = try Bech32m.convertBits(data, from: 5, to: 8, pad: false)
+        guard payload.count == payloadBytes else { throw ShieldedAddress.Error.badLength }
+        guard payload[0] == version else { throw ShieldedAddress.Error.unknownVersion }
+        return try OutgoingViewingKey(ovk: Data(payload[1 ..< 33]))
+    }
+}
+
+/// Per-Transaction Payment Disclosure (`erthpay1...`): proves a single shielded
+/// payment `(txHash, actionIdx)` to `recipient` by disclosing only that output's
+/// ephemeral secret `esk`, without revealing any viewing key.
+///
+/// Payload (132 bytes): `0x01 || tx_hash(32) || action_idx(u16 BE) || recipient.payload(65) || esk(32)`.
+public struct PaymentDisclosure: Hashable, Sendable, CustomStringConvertible {
+    public static let hrp = "erthpay"
+    public static let version: UInt8 = 1
+    public static let payloadBytes = 132
+
+    public let txHash: Data
+    public let actionIdx: UInt16
+    public let recipient: ShieldedAddress
+    public let esk: Data
+
+    public init(txHash: Data, actionIdx: UInt16, recipient: ShieldedAddress, esk: Data) throws {
+        guard txHash.count == 32, esk.count == 32 else { throw ShieldedAddress.Error.badLength }
+        self.txHash = Data(txHash); self.actionIdx = actionIdx; self.recipient = recipient; self.esk = Data(esk)
+    }
+
+    public var payload: Data {
+        let idx = Data([UInt8(actionIdx >> 8), UInt8(actionIdx & 0xff)])
+        return Data([Self.version]) + txHash + idx + recipient.payload + esk
+    }
+
+    public func encode() -> String {
+        Bech32m.encode(hrp: Self.hrp, data: try! Bech32m.convertBits([UInt8](payload), from: 8, to: 5, pad: true))
+    }
+
+    public var description: String { encode() }
+
+    public static func decode(_ s: String) throws -> PaymentDisclosure {
+        let (hrp, data) = try Bech32m.decode(s.trimmingCharacters(in: .whitespacesAndNewlines))
+        guard hrp == Self.hrp else { throw ShieldedAddress.Error.wrongHRP }
+        let payload = try Bech32m.convertBits(data, from: 5, to: 8, pad: false)
+        guard payload.count == payloadBytes else { throw ShieldedAddress.Error.badLength }
+        guard payload[0] == version else { throw ShieldedAddress.Error.unknownVersion }
+        guard payload[35] == ShieldedAddress.version else { throw ShieldedAddress.Error.unknownVersion }
+        let txHash = Data(payload[1 ..< 33])
+        let actionIdx = UInt16(payload[33]) << 8 | UInt16(payload[34])
+        let ownerPK = try Fr(bytes: Data(payload[36 ..< 68]))
+        let recipient = try ShieldedAddress(ownerPK: ownerPK, ekPub: Data(payload[68 ..< 100]))
+        let esk = Data(payload[100 ..< 132])
+        return try PaymentDisclosure(txHash: txHash, actionIdx: actionIdx, recipient: recipient, esk: esk)
+    }
 }
 
 /// BIP-350 bech32m, lowercase, without BIP-173's 90-character cap.

@@ -1068,16 +1068,22 @@ final class FakeChain: PrivateChain, PrivacyIndexer, ChainRoots, @unchecked Send
             try need(nullifiers[nf] == nil, "nullifier spent")
             try need(seen.insert(nf).inserted, "duplicate nullifier")
             _ = try Grumpkin.Point(bytes: a.cv)
+            _ = try Grumpkin.Point(bytes: a.rk)
+            try need(a.spendAuthSig.count == Grumpkin.spendAuthSigBytes, "spend_auth_sig size")
+            try need(a.outCiphertext.count == NoteCipher.outCiphertextBytes, "out_ciphertext size")
             try need(a.proof.count == PrivateTxEngine.proofBytes, "a proof is exactly \(PrivateTxEngine.proofBytes) bytes")
         }
         try need(b.bindingSig.count == Grumpkin.bindingSigBytes, "binding sig size")
         if simulate { return }
         try need(PrivateMsgs.checkBalance(b, sighash: sighash), "bundle \(i): binding signature")
+        try need(PrivateMsgs.checkSpendAuths(b, sighash: sighash), "bundle \(i): spend-auth signature")
         for (j, a) in b.actions.enumerated() {
             guard !prover.actions.isEmpty else { throw Refused(why: "no proof for bundle \(i) action \(j)") }
             let w = prover.actions.removeFirst()
             let cv = Data(a.cv)
-            let expect = [try f(a.anchor), try f(a.nullifier), try f(a.commitment), try f(cv.prefix(32)), try f(cv.suffix(32)), sighash]
+            let rk = Data(a.rk)
+            let expect = [try f(a.anchor), try f(a.nullifier), try f(a.commitment), try f(cv.prefix(32)), try f(cv.suffix(32)),
+                          try f(rk.prefix(32)), try f(rk.suffix(32)), sighash]
             try need(w.publicInputs() == expect, "bundle \(i) action \(j) proof is for other public inputs")
         }
     }
@@ -1148,6 +1154,8 @@ final class FakeChain: PrivateChain, PrivacyIndexer, ChainRoots, @unchecked Send
                 try need((try f(stake.debtRoot)) == debtRoot(), "debt root is not the current slash debt root (a slash reached a redelegation since: re-prove)")
             }
             if !simulate {
+                let rk = try Grumpkin.Point(bytes: stake.rk)
+                try need(Grumpkin.verifySpendAuth(rk: rk, sighash: sighash, sig: stake.spendAuthSig), "stake spend-auth signature")
                 guard !prover.stakes.isEmpty else { throw Refused(why: "no stake proof") }
                 let w = prover.stakes.removeFirst()
                 try need(w.publicInputs() == (try ChainLayout.stakePublicInputs(stake, lanes(m), sighash)), "stake proof is for other public inputs")
@@ -1159,6 +1167,8 @@ final class FakeChain: PrivateChain, PrivacyIndexer, ChainRoots, @unchecked Send
             try need(m.debtRoot.count == 32 && (try f(m.debtRoot)) == debtRoot(),
                      "debt root is not the current slash debt root (a slash reached a redelegation since: re-prove)")
             if !simulate {
+                let rk = try Grumpkin.Point(bytes: m.rk)
+                try need(Grumpkin.verifySpendAuth(rk: rk, sighash: sighash, sig: m.spendAuthSig), "vote spend-auth signature")
                 guard !prover.votes.isEmpty else { throw Refused(why: "no vote proof") }
                 let w = prover.votes.removeFirst()
                 try need(w.publicInputs() == (try ChainLayout.votePublicInputs(m, noteRoot: snap.root, nfRoot: snap.nfRoot, sighash: sighash, vintageCtx)),
@@ -1228,7 +1238,7 @@ final class FakeChain: PrivateChain, PrivacyIndexer, ChainRoots, @unchecked Send
                 nullifiers[try f(a.nullifier)] = height
                 let cm = try f(a.commitment)
                 let pos = noteTree.append(cm)
-                notes.append(NoteRow(position: pos, height: height, cm: cm, ciphertext: a.ciphertext, amount: nil))
+                notes.append(NoteRow(position: pos, height: height, cm: cm, ciphertext: a.ciphertext, amount: nil, cv: a.cv, outCiphertext: a.outCiphertext))
             }
         }
         if let stake {
@@ -1763,17 +1773,20 @@ enum ChainLayout {
 
     static func stakePublicInputs(_ p: StakeProof, _ l: Lanes, _ sighash: Fr) throws -> [Fr] {
         func f(_ b: Data) throws -> Fr { try Fr(bytes: b) }
+        let rk = Data(p.rk)
         return [try f(p.anchor), l.denom.map(PrivacyHash.assetID) ?? .zero, try f(p.nullifiers[0]), try f(p.nullifiers[1]),
                 try f(p.commitment), PrivacyHash.u64(l.vIn), PrivacyHash.u64(l.vOut), PrivacyHash.u64(p.clearBefore), try f(p.debtRoot),
                 l.crDenom.map(PrivacyHash.assetID) ?? .zero, try f(p.creditNullifier), try f(p.creditCommitment), PrivacyHash.u64(l.crVIn),
                 PrivacyHash.u64(l.crMoveTime), try f(p.groundworksTags[0]), try f(p.groundworksTags[1]), try f(p.creditGroundworksTag),
                 try f(p.voteTag), PrivacyHash.u64(p.voteWeight), try f(p.creditVoteTag), PrivacyHash.u64(p.creditVoteWeight),
-                try f(p.pendingKey), PrivacyHash.u64(p.pendingTime), PrivacyHash.u64(p.pendingExposed), sighash]
+                try f(p.pendingKey), PrivacyHash.u64(p.pendingTime), PrivacyHash.u64(p.pendingExposed),
+                try f(rk.prefix(32)), try f(rk.suffix(32)), sighash]
     }
 
     static func votePublicInputs(_ m: MsgStakeVote, noteRoot: Fr, nfRoot: Fr, sighash: Fr, _ vc: VintageCtx? = nil) throws -> [Fr] {
-        [noteRoot, nfRoot, try Fr(bytes: m.debtRoot), PrivacyHash.assetID(vc.map { $0.denom(m.validator, m.vintage) } ?? PrivacyWallet.derthDenom(m.validator)),
+        let rk = Data(m.rk)
+        return [noteRoot, nfRoot, try Fr(bytes: m.debtRoot), PrivacyHash.assetID(vc.map { $0.denom(m.validator, m.vintage) } ?? PrivacyWallet.derthDenom(m.validator)),
          PrivacyHash.u64(m.weight),
-         PrivacyHash.u64(m.proposalID)] + (try m.voteNullifiers.map { try Fr(bytes: $0) }) + [sighash]
+         PrivacyHash.u64(m.proposalID)] + (try m.voteNullifiers.map { try Fr(bytes: $0) }) + [try Fr(bytes: rk.prefix(32)), try Fr(bytes: rk.suffix(32)), sighash]
     }
 }

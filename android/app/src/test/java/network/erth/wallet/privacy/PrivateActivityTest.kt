@@ -92,6 +92,16 @@ class PrivateActivityTest {
         assertEquals(listOf(ActivityCoin("uanml", -700_000)), send.coins)
         assertEquals("@bob", send.counterparty)
         assertTrue(rows.none { it.kind == K.RECEIVED || it.kind == K.FROM_EARTH || it.kind == K.INFERRED })
+        // Per-tx erthpay1... payment disclosure is recorded and verifies against Bob's received note.
+        val (proofRec, disclosure) = a.paymentDisclosures(send.hash!!).single()
+        assertEquals("uanml", proofRec.denom)
+        assertEquals(700_000L, proofRec.value)
+        assertEquals(b.address, disclosure.recipient)
+        assertTrue(disclosure.encode().startsWith("erthpay1"))
+        val bobRow = chain.notes[b.notes.single().position.toInt()]
+        val verified = network.erth.wallet.privacy.note.NoteCipher.verifyPaymentDisclosure(disclosure, bobRow.ciphertext, bobRow.cm)
+        assertEquals(700_000L, verified?.value)
+        assertEquals("uanml", verified?.denom)
         // Newest first.
         assertEquals(K.SEND, rows.first().kind)
 
@@ -159,6 +169,13 @@ class PrivateActivityTest {
 
         val r = wallet(chain, alice)
         r.sync()
+        // Outgoing viewing key (ovk) recovers the sent payment from Action.out_ciphertext on restore.
+        val outNote = r.store.state.outgoingNotes.single()
+        assertEquals("uanml", outNote.denom)
+        assertEquals(300_000L, outNote.value)
+        assertEquals(Vectors.hex(b.address.ekPub), outNote.recipientEkPubHex)
+        // Outgoing notes survive JSON round-trip.
+        assertEquals(r.store.state.outgoingNotes, network.erth.wallet.privacy.sync.PrivacyState.fromJson(r.store.state.toJson()).outgoingNotes)
         val rows = r.activity()
         // No sent record survives a restore: none has a hash or a fee.
         assertTrue(rows.all { it.hash == null && it.fee == null })

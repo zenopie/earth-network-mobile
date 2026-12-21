@@ -76,8 +76,24 @@ func scalarHex(s gfr.Element) string {
 	return hex.EncodeToString(b[:])
 }
 
+func detRK(seed uint64) orchard.Point {
+	return orchard.RandomizeAK(orchard.SpendAuthKey(orchard.ScalarU64(seed+1)), fe(seed+700))
+}
+
+func detSpendSig(seed uint64) []byte {
+	return bytes.Repeat([]byte{byte(seed + 0x33)}, orchard.SpendAuthSigSize)
+}
+
+func detOutCT(seed uint64) []byte {
+	b := make([]byte, privacy.OutCiphertextBytes)
+	for i := range b {
+		b[i] = byte(seed) ^ byte(i)
+	}
+	return b
+}
+
 // bundle is a well-formed (unproven) bundle: two actions with real curve
-// points as cvs, and the given balances.
+// points as cvs and rks, and the given balances.
 func bundle(seed uint64, bal ...shieldedtypes.ValueBalance) shieldedtypes.Bundle {
 	b := shieldedtypes.Bundle{Balances: bal, BindingSig: bytes.Repeat([]byte{byte(seed)}, orchard.BindingSigSize)}
 	for i := uint64(0); i < 2; i++ {
@@ -86,6 +102,7 @@ func bundle(seed uint64, bal ...shieldedtypes.ValueBalance) shieldedtypes.Bundle
 		b.Actions = append(b.Actions, shieldedtypes.Action{
 			Anchor: fb(s + 1), Nullifier: fb(s + 2), Commitment: fb(s + 3), Cv: orchard.PointBytes(cv),
 			Ciphertext: []byte(fmt.Sprintf("ct-%d", s)), Proof: []byte{0xde, 0xad, byte(s)},
+			Rk: orchard.PointBytes(detRK(s)), SpendAuthSig: detSpendSig(s), OutCiphertext: detOutCT(s),
 		})
 	}
 	return b
@@ -121,7 +138,8 @@ func stakeProof(seed uint64, spends int, creates, credits, clears bool) stakingt
 	p := stakingtypes.StakeProof{Proof: []byte{0x5e, byte(seed)}, Anchor: fb(seed),
 		GroundworksTags: [][]byte{fb(seed + 8), fb(seed + 9)},
 		Commitment: zero, CreditNullifier: zero, CreditCommitment: zero, DebtRoot: zero,
-		CreditGroundworksTag: zero, VoteTag: zero, CreditVoteTag: zero, PendingKey: zero}
+		CreditGroundworksTag: zero, VoteTag: zero, CreditVoteTag: zero, PendingKey: zero,
+		Rk: orchard.PointBytes(detRK(seed)), SpendAuthSig: detSpendSig(seed)}
 	for i := 0; i < 2; i++ {
 		nf := zero
 		if i < spends {
@@ -224,6 +242,7 @@ func main() {
 		"stake": hx(privacy.TagStake), "spc": hx(privacy.TagSPC), "snf": hx(privacy.TagSNF), "otag": hx(privacy.TagOTag), "gw": hx(privacy.TagGW),
 		"snfl": hx(privacy.TagSNFL), "vnf": hx(privacy.TagVNF), "slabel": hx(privacy.TagSLabel), "debtl": hx(privacy.TagDebtL),
 		"gen": hx(orchard.TagGen), "cv_r": hx(orchard.TagCvR), "bsig": hx(orchard.TagBsig), "bundle": hx(orchard.TagBundle),
+		"spend_g": hx(orchard.TagSpendG), "sasig": hx(orchard.TagSasig),
 	}
 	val := "earthvaloper1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq"
 	denoms := []string{"uerth", "uanml", "", stakingtypes.DerthDenom(val), "dexlp/1",
@@ -246,11 +265,13 @@ func main() {
 
 	idSecret, nk := fe(1001), fe(1002)
 	rho, rcm := fe(1003), fe(1004)
-	opk := privacy.OwnerPK(nk)
+	ak := orchard.SpendAuthKey(orchard.ScalarFromField(fe(1000)))
+	akX, akY := orchard.XY(ak)
+	opk := privacy.OwnerPK(akX, akY, nk)
 	pc := privacy.PC(opk, rho, rcm)
 	spc := privacy.StakePC(opk, rho, rcm)
 	out["derive"] = map[string]string{
-		"id_secret": hx(idSecret), "nk": hx(nk), "rho": hx(rho), "rcm": hx(rcm),
+		"id_secret": hx(idSecret), "nk": hx(nk), "ak_x": hx(akX), "ak_y": hx(akY), "rho": hx(rho), "rcm": hx(rcm),
 		"idc":       hx(privacy.IDC(idSecret)),
 		"owner_pk":  hx(opk),
 		"leaf":      hx(privacy.IdentityLeaf(privacy.IDC(idSecret), fe(1005), privacy.CountryField("DE"), 1_790_000_000, 0)),
@@ -478,6 +499,7 @@ func main() {
 	out["orchard"] = map[string]any{
 		"r":          pt(orchard.R),
 		"r_ctr":      orchard.RCounter,
+		"g_spend":    pt(orchard.GSpend),
 		"n":          gfr.Modulus().String(),
 		"h2c":        h2cs,
 		"bases":      bases,
@@ -521,8 +543,10 @@ func main() {
 	for i, s := range specs {
 		ob.Actions = append(ob.Actions, orchard.Action{
 			Anchor: fe(7100), Nullifier: fe(7110 + uint64(i)), Commitment: fe(7120 + uint64(i)),
-			Cv:         orchard.ValueCommit(privacy.AssetID(s.sa), s.sv, privacy.AssetID(s.oa), s.ov, rcvs[i]),
-			Ciphertext: []byte(fmt.Sprintf("bsig-ct-%d", i)),
+			Cv:            orchard.ValueCommit(privacy.AssetID(s.sa), s.sv, privacy.AssetID(s.oa), s.ov, rcvs[i]),
+			Rk:            detRK(uint64(7130 + i)),
+			Ciphertext:    []byte(fmt.Sprintf("bsig-ct-%d", i)),
+			OutCiphertext: detOutCT(uint64(7140 + i)),
 		})
 	}
 	ob.Balances = []orchard.Balance{{Asset: privacy.AssetID("uerth"), Value: 10_000}}
@@ -546,7 +570,8 @@ func main() {
 	for i, a := range ob.Actions {
 		acts = append(acts, map[string]string{
 			"anchor": hx(a.Anchor), "nf": hx(a.Nullifier), "cm": hx(a.Commitment),
-			"cv": hex.EncodeToString(orchard.PointBytes(a.Cv)), "ct": hex.EncodeToString(a.Ciphertext),
+			"cv": hex.EncodeToString(orchard.PointBytes(a.Cv)), "rk": hex.EncodeToString(orchard.PointBytes(a.Rk)),
+			"ct": hex.EncodeToString(a.Ciphertext), "out_ct": hex.EncodeToString(a.OutCiphertext),
 			"s_denom": specs[i].sa, "s_value": fmt.Sprint(specs[i].sv), "o_denom": specs[i].oa, "o_value": fmt.Sprint(specs[i].ov), "rcv": hx(rcvs[i]),
 		})
 	}
@@ -568,6 +593,29 @@ func main() {
 			s := orchard.BindingSigningKey([]fr.Element{pm1f, pm1f, pm1f})
 			return scalarHex(s)
 		}(),
+	}
+	// Spend-auth signature golden vector.
+	{
+		ask := orchard.ScalarFromField(fe(7500))
+		akPt := orchard.SpendAuthKey(ask)
+		alpha := fe(7501)
+		rkPt := orchard.RandomizeAK(akPt, alpha)
+		rsk := orchard.RandomizeASK(ask, alpha)
+		sa0, err := orchard.SignSpendAuth(rsk, sighash, bytes.NewReader(make([]byte, 32)))
+		must(err)
+		sa1, err := orchard.SignSpendAuth(rsk, sighash, bytes.NewReader(rnd1))
+		must(err)
+		out["spend_auth"] = map[string]any{
+			"ask":      scalarHex(ask),
+			"ak":       pt(akPt),
+			"alpha":    hx(alpha),
+			"rk":       pt(rkPt),
+			"rsk":      scalarHex(rsk),
+			"sighash":  hx(sighash),
+			"sig_rnd0": hex.EncodeToString(sa0),
+			"rnd1":     hex.EncodeToString(rnd1),
+			"sig_rnd1": hex.EncodeToString(sa1),
+		}
 	}
 	_ = big.NewInt
 
@@ -596,7 +644,40 @@ func main() {
 	}
 	gekPub, err := privacy.EKPub(gek)
 	must(err)
-	zaddr := privacy.ShieldedAddress{OwnerPK: privacy.OwnerPK(u(7)), EKPub: gekPub}.Encode()
+	gAk := orchard.SpendAuthKey(orchard.ScalarU64(7))
+	gAkX, gAkY := orchard.XY(gAk)
+	zaddr := privacy.ShieldedAddress{OwnerPK: privacy.OwnerPK(gAkX, gAkY, u(7)), EKPub: gekPub}.Encode()
+	// Viewing keys + payment disclosure golden vectors.
+	{
+		var ovk, txHash, esk [32]byte
+		for i := range ovk {
+			ovk[i] = byte(0x80 + i)
+			txHash[i] = byte(0xa0 + i)
+			esk[i] = byte(0x40 + i)
+		}
+		fvk := privacy.FullViewingKey{AkX: gAkX, AkY: gAkY, NK: u(7), EK: gek, OVK: ovk}
+		ivk := fvk.Incoming()
+		ovkObj := fvk.Outgoing()
+		addrObj, err := privacy.DecodeShieldedAddress(zaddr)
+		must(err)
+		pd := privacy.PaymentDisclosure{TxHash: txHash, ActionIdx: 2, Recipient: addrObj, Esk: esk}
+		cm := privacy.CM(privacy.AssetID("uerth"), 123_456, privacy.PC(addrObj.OwnerPK, u(11), u(13)))
+		cv := orchard.PointBytes(orchard.ValueCommit(privacy.AssetID("uerth"), 123_456, privacy.AssetID("uerth"), 123_456, fe(19)))
+		epk, err := privacy.EKPub(esk)
+		must(err)
+		outCt, err := privacy.EncryptOutCiphertext(ovk, gekPub, esk, cm, cv, epk[:])
+		must(err)
+		out["viewing_keys"] = map[string]string{
+			"ak_x": hx(gAkX), "ak_y": hx(gAkY), "nk": hx(u(7)),
+			"ek": hex.EncodeToString(gek[:]), "ovk": hex.EncodeToString(ovk[:]),
+			"fvk_bech32": fvk.Encode(), "ivk_bech32": ivk.Encode(), "ovk_bech32": ovkObj.Encode(),
+			"address": zaddr,
+			"tx_hash": hex.EncodeToString(txHash[:]), "esk": hex.EncodeToString(esk[:]),
+			"pay_bech32": pd.Encode(),
+			"cm": hx(cm), "cv": hex.EncodeToString(cv), "epk": hex.EncodeToString(epk[:]),
+			"out_ct": hex.EncodeToString(outCt),
+		}
+	}
 	senderStr, _ := addr(30)
 	add("send", &shieldedtypes.MsgSend{Bundle: fee(10, 1500), Fee: 1500})
 	addTx("send_tx_fields", &shieldedtypes.MsgSend{Bundle: fee(11, 1500), Fee: 1500},
@@ -636,7 +717,8 @@ func main() {
 		leaf uint64
 	}{{fe(7001), 0}, {fe(7002), 1}, {fe(7003), 41}, {fe(7004), 1 << 32}, {fe(7005), 1 << 40}} {
 		r0, r1 := privacy.ReferralOpening(c.nf, c.leaf)
-		owner := privacy.OwnerPK(fe(uint64(7100 + i)))
+		rAkX, rAkY := orchard.XY(orchard.SpendAuthKey(orchard.ScalarU64(uint64(7100 + i))))
+		owner := privacy.OwnerPK(rAkX, rAkY, fe(uint64(7100 + i)))
 		pc := privacy.PC(owner, r0, r1)
 		refs = append(refs, refV{hx(c.nf), c.leaf, hx(r0), hx(r1), hx(owner), hx(pc), hx(privacy.CM(privacy.AssetID("uerth"), 5_000_000, pc))})
 	}
@@ -667,9 +749,11 @@ func main() {
 	opts := []*govv1.WeightedVoteOption{{Option: govv1.OptionYes, Weight: "0.700000000000000000"}, {Option: govv1.OptionNo, Weight: "0.300000000000000000"}}
 	// Two vote nullifiers, non-zero and distinct (an unused slot carries a padding nullifier); the current debt root.
 	add("stake_vote", &stakingtypes.MsgStakeVote{Bundle: fee(120, 2000), ProposalId: 5, Validator: val, Options: opts, Weight: 400000, Proof: []byte{0x70, 0x7e},
-		VoteNullifiers: [][]byte{fb(121), fb(122)}, DebtRoot: privacy.FieldBytes(debt.EmptyRoot)})
+		VoteNullifiers: [][]byte{fb(121), fb(122)}, DebtRoot: privacy.FieldBytes(debt.EmptyRoot),
+		Rk: orchard.PointBytes(detRK(120)), SpendAuthSig: detSpendSig(120)})
 	add("stake_vote_two", &stakingtypes.MsgStakeVote{Bundle: fee(127, 2000), ProposalId: 6, Validator: val, Options: opts, Weight: 999, Proof: []byte{0x70, 0x7e},
-		VoteNullifiers: [][]byte{fb(128), fb(129)}, DebtRoot: fb(130)})
+		VoteNullifiers: [][]byte{fb(128), fb(129)}, DebtRoot: fb(130),
+		Rk: orchard.PointBytes(detRK(127)), SpendAuthSig: detSpendSig(127)})
 	// RoundVoteWeight (C-L3): three significant digits, rounded down.
 	rw := map[string]string{}
 	for _, w := range []uint64{1, 999, 1000, 1009, 123_456, 399_999_999, 1_000_000_000_000, 18_446_744_073_709_551_615, 9_223_372_036_854_775_807} {
@@ -727,7 +811,8 @@ func main() {
 			}
 			pis[name] = ss
 		}
-		vm := &stakingtypes.MsgStakeVote{ProposalId: 6, Validator: val, Weight: 999, VoteNullifiers: [][]byte{fb(128), fb(129)}, DebtRoot: fb(130)}
+		vm := &stakingtypes.MsgStakeVote{ProposalId: 6, Validator: val, Weight: 999, VoteNullifiers: [][]byte{fb(128), fb(129)}, DebtRoot: fb(130),
+			Rk: orchard.PointBytes(detRK(127)), SpendAuthSig: detSpendSig(127)}
 		vin := vm.VotePublicInputs(vc, fb(131), fb(132), fe(77))
 		vs := make([]string, len(vin))
 		for i := range vin {
@@ -769,7 +854,7 @@ func main() {
 		copy(bn.Memo[:], "golden memo")
 		note, err := privacy.EncryptBlindNote(bn, ekPub, esk)
 		must(err)
-		opk := privacy.OwnerPK(u(7))
+		opk := privacy.OwnerPK(gAkX, gAkY, u(7))
 		spc := privacy.StakePC(opk, bn.Rho, bn.Rcm)
 		out["blind"] = map[string]string{
 			"ek": hex.EncodeToString(ek[:]), "esk": hex.EncodeToString(esk[:]), "ek_pub": hex.EncodeToString(ekPub[:]),
@@ -832,7 +917,8 @@ func main() {
 	// weights (F3).
 	modules := map[string]string{}
 	for _, n := range []string{"fee_collector", "distribution", "mint", "bonded_tokens_pool", "not_bonded_tokens_pool", "gov", "nft",
-		"transfer", "interchainaccounts", "shielded", "shieldedstaking", "dex", "allocation", "personhood", "earth", "wasm"} {
+		"transfer", "interchainaccounts", "shielded", "shieldedstaking", "dex", "allocation", "personhood", "earth", "wasm",
+		"wasm_vault", "wasm_private_caller"} {
 		s, err := ac.BytesToString(authtypes.NewModuleAddress(n))
 		must(err)
 		modules[n] = s

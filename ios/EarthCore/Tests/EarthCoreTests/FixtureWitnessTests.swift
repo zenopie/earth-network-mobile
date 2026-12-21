@@ -79,7 +79,8 @@ final class FixtureWitnessTests: XCTestCase {
             let t = parseToml(text)
             func f(_ k: String) -> Fr { Fr(BigUInt(t[k]!, radix: 10)!) }
             func u(_ k: String) -> UInt64 { UInt64(t[k]!)! }
-            let w = try ActionWitness(nk: f("nk"), sAsset: f("s_asset"), sValue: u("s_value"), sRho: f("s_rho"), sRcm: f("s_rcm"),
+            let ak = Grumpkin.Point(x: f("ak_x"), y: f("ak_y"))
+            let w = try ActionWitness(ak: ak, alpha: f("alpha"), nk: f("nk"), sAsset: f("s_asset"), sValue: u("s_value"), sRho: f("s_rho"), sRcm: f("s_rcm"),
                                       sPos: u("s_pos"), sPath: t["s_path"]!.split(separator: ",").map { Fr(BigUInt(String($0), radix: 10)!) },
                                       oAsset: f("o_asset"), oValue: u("o_value"), oPc: f("o_pc"), rcv: f("rcv"), anchor: f("anchor"),
                                       sighash: f("sighash"))
@@ -87,8 +88,11 @@ final class FixtureWitnessTests: XCTestCase {
             XCTAssertEqual(publicInputs("fixture_action/action_\(i)"), w.publicInputs().map(\.hex), "action \(i)")
             XCTAssertEqual(t, parseToml(w.proverToml()), "action \(i) toml")
             XCTAssertEqual(a["cv"] as? String, Vectors.hex(w.cv.bytes))
+            XCTAssertEqual(a["rk"] as? String, Vectors.hex(w.rk.bytes))
             actions.append(ShieldedAction(anchor: w.anchor.bytes, nullifier: w.nf.bytes, commitment: w.cmOut.bytes, cv: w.cv.bytes,
-                                  ciphertext: Vectors.unhex(a["ct"] as! String), proof: Data()))
+                                  ciphertext: Vectors.unhex(a["ct"] as! String), proof: Data(),
+                                  rk: w.rk.bytes, spendAuthSig: Vectors.unhex(a["spend_auth_sig"] as! String),
+                                  outCiphertext: Vectors.unhex(a["out_ct"] as! String)))
         }
         let balances = (bj["balances"] as! [[String: Any]]).map { ValueBalance(denom: $0["denom"] as! String, amount: ($0["value"] as! NSNumber).uint64Value) }
         let b = ShieldedBundle(actions: actions, balances: balances, bindingSig: Vectors.unhex(bj["binding_sig"] as! String))
@@ -96,6 +100,7 @@ final class FixtureWitnessTests: XCTestCase {
                                          fields: [PrivacyHash.u64(1), try PrivateMsgs.digest(b)] + Self.txFields(bj["tx"] as! [String: Any]))
         XCTAssertEqual(String((bj["sighash"] as! String).dropFirst(2)), sighash.hex)
         XCTAssertTrue(PrivateMsgs.checkBalance(b, sighash: sighash))
+        XCTAssertTrue(PrivateMsgs.checkSpendAuths(b, sighash: sighash))
     }
 
     func testTheBundledSrsIsTheTranscriptPrefix() throws {

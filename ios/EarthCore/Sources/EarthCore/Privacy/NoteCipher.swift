@@ -58,6 +58,10 @@ public enum NoteCipher {
     /// The chain's WalletStakeCiphertextBytes (201): every stake proof output's.
     public static let stakeCiphertextBytes = 32 + stakePlaintextBytes + 16
     private static let stakeSalt = Data("earth.stake.v2".utf8)
+    /// Outgoing viewing ciphertext ("earth.out.v1"): ChaCha20-Poly1305(recipient_ek_pub(32) || esk(32)) = 80 bytes.
+    public static let outPlaintextBytes = 64
+    public static let outCiphertextBytes = outPlaintextBytes + 16
+    private static let outSalt = Data("earth.out.v1".utf8)
 
     public enum Error: Swift.Error {
         case lowOrderPoint
@@ -66,6 +70,15 @@ public enum NoteCipher {
     }
 
     typealias SecretKey = Curve25519.KeyAgreement.PrivateKey
+
+    /// Encrypts `note` to `to` and also returns the ephemeral secret `esk` (32 bytes)
+    /// for building Action.out_ciphertext and per-tx `erthpay1...` disclosures.
+    public static func encryptReturningEsk(_ note: NotePlaintext, to: ShieldedAddress) throws -> (ciphertext: Data, esk: Data) {
+        let esk = SecretKey()
+        let cm = note.cm(ownerPK: to.ownerPK)
+        let ct = try seal(esk: esk, ekPub: to.ekPub, salt: salt, info: { $0 + cm.bytes }, pt: plaintext(note))
+        return (ct, esk.rawRepresentation)
+    }
 
     /// Encrypts `note` to `to`; cm is the note's commitment under to's owner key.
     public static func encrypt(_ note: NotePlaintext, to: ShieldedAddress) throws -> Data {
@@ -116,15 +129,76 @@ public enum NoteCipher {
     /// The note if `ct` opens with our ek for commitment `cm` and its fields
     /// recompute `cm` under our owner key; else nil. Never throws.
     public static func tryDecrypt(_ ct: Data, cm: Fr, keys: PrivacyKeys, denoms: AssetDenoms = AssetDenoms()) -> NotePlaintext? {
-        guard ct.count == ciphertextBytes, let ek = try? keys.ek() else { return nil }
+        tryDecrypt(ct, cm: cm, ivk: keys.incomingViewingKey, denoms: denoms)
+    }
+
+    /// Watch-only trial decryption using an IncomingViewingKey (no `nk` or `ask` required).
+    public static func tryDecrypt(_ ct: Data, cm: Fr, ivk: IncomingViewingKey, denoms: AssetDenoms = AssetDenoms()) -> NotePlaintext? {
+        guard ct.count == ciphertextBytes, let ek = try? SecretKey(rawRepresentation: ivk.ek) else { return nil }
         let c = Data(ct)
         let epk = c.prefix(32)
         guard let key = try? kdf(esk: ek, peer: epk, salt: salt, info: epk + cm.bytes),
               let pt = try? open(c.suffix(from: 32), key: key),
               let (asset, note) = parse(pt, denoms: denoms)
         else { return nil }
-        guard PrivacyHash.cm(asset: asset, value: note.value, pc: note.pc(ownerPK: keys.ownerPK)) == cm else { return nil }
+        guard PrivacyHash.cm(asset: asset, value: note.value, pc: note.pc(ownerPK: ivk.ownerPK)) == cm else { return nil }
         return note
+    }
+
+    // MARK: - outgoing viewing ciphertext ("earth.out.v1") & erthpay1... verification
+
+    private static func outKey(ovk: Data, cm: Fr, cv: Data, epk: Data) throws -> SymmetricKey {
+        guard ovk.count == 32, cv.count == 64, epk.count == 32 else { throw Error.badKey }
+        let info = cm.bytes + cv + epk
+        return HKDF<SHA256>.deriveKey(inputKeyMaterial: SymmetricKey(data: ovk), salt: outSalt, info: info, outputByteCount: 32)
+    }
+
+    /// Encrypts `(recipientEKPub || esk)` under `ovk` bound to `(cm, cv, epk)` (80 bytes).
+    public static func encryptOutCiphertext(ovk: Data, recipientEKPub: Data, esk: Data, cm: Fr, cv: Data, epk: Data) throws -> Data {
+        guard recipientEKPub.count == 32, esk.count == 32 else { throw Error.badKey }
+        let key = try outKey(ovk: ovk, cm: cm, cv: cv, epk: epk)
+        let box = try ChaChaPoly.seal(recipientEKPub + esk, using: key, nonce: zeroNonce, authenticating: Data())
+        return box.ciphertext + box.tag
+    }
+
+    /// 80 random bytes for a dummy action's out_ciphertext (indistinguishable).
+    public static func dummyOutCiphertext() -> Data { NotePlaintext.randomBytes(outCiphertextBytes) }
+
+    /// Opens an 80-byte out_ciphertext with `ovk`; nil if not ours.
+    public static func tryDecryptOutCiphertext(ovk: Data, outCiphertext: Data, cm: Fr, cv: Data, epk: Data) -> (recipientEKPub: Data, esk: Data)? {
+        guard outCiphertext.count == outCiphertextBytes,
+              let key = try? outKey(ovk: ovk, cm: cm, cv: cv, epk: epk),
+              let pt = try? open(outCiphertext, key: key),
+              pt.count == outPlaintextBytes
+        else { return nil }
+        return (Data(pt.prefix(32)), Data(pt.suffix(32)))
+    }
+
+    /// Opens a v1 note ciphertext using the sender's ephemeral secret `esk` and
+    /// `recipientEKPub`, verifying `X25519(esk, G) == epk` (used by OVK recovery
+    /// and `erthpay1...` per-tx payment disclosure verification).
+    public static func tryDecryptWithEsk(_ ct: Data, cm: Fr, recipientEKPub: Data, esk: Data, denoms: AssetDenoms = AssetDenoms()) -> NotePlaintext? {
+        guard ct.count == ciphertextBytes, recipientEKPub.count == 32, esk.count == 32,
+              let sk = try? SecretKey(rawRepresentation: esk)
+        else { return nil }
+        let c = Data(ct)
+        let epk = c.prefix(32)
+        guard sk.publicKey.rawRepresentation == epk else { return nil }
+        guard let key = try? kdf(esk: sk, peer: recipientEKPub, salt: salt, info: epk + cm.bytes),
+              let pt = try? open(c.suffix(from: 32), key: key),
+              let (_, note) = parse(pt, denoms: denoms)
+        else { return nil }
+        return note
+    }
+
+    /// Verifies a per-tx `erthpay1...` payment disclosure against the on-chain
+    /// action's `(ciphertext, cm)`: confirms `esk` matches `epk`, decrypts the
+    /// note, and verifies `cm == CM(asset, value, PC(recipient.ownerPK, rho, rcm))`.
+    public static func verifyPaymentDisclosure(_ disclosure: PaymentDisclosure, ciphertext: Data, cm: Fr, denoms: AssetDenoms = AssetDenoms()) -> NotePlaintext? {
+        guard let note = tryDecryptWithEsk(ciphertext, cm: cm, recipientEKPub: disclosure.recipient.ekPub, esk: disclosure.esk, denoms: denoms) else {
+            return nil
+        }
+        return note.cm(ownerPK: disclosure.recipient.ownerPK) == cm ? note : nil
     }
 
     // MARK: - v2 (value-blind)
@@ -166,8 +240,12 @@ public enum NoteCipher {
     /// with the chain-published `denom` and `value` recompute `cm` under our
     /// owner key. Nil otherwise; never throws.
     public static func tryDecryptBlind(_ ct: Data, cm: Fr, denom: String, value: UInt64, keys: PrivacyKeys) -> NotePlaintext? {
-        guard let ek = try? keys.ek() else { return nil }
-        return tryDecryptBlind(ct, cm: cm, denom: denom, value: value, ek: ek, ownerPK: keys.ownerPK)
+        tryDecryptBlind(ct, cm: cm, denom: denom, value: value, ivk: keys.incomingViewingKey)
+    }
+
+    public static func tryDecryptBlind(_ ct: Data, cm: Fr, denom: String, value: UInt64, ivk: IncomingViewingKey) -> NotePlaintext? {
+        guard let ek = try? SecretKey(rawRepresentation: ivk.ek) else { return nil }
+        return tryDecryptBlind(ct, cm: cm, denom: denom, value: value, ek: ek, ownerPK: ivk.ownerPK)
     }
 
     static func tryDecryptBlind(_ ct: Data, cm: Fr, denom: String, value: UInt64, ek: SecretKey, ownerPK: Fr) -> NotePlaintext? {

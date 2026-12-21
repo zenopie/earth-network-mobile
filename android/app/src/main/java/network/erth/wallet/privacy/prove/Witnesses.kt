@@ -15,9 +15,11 @@ import network.erth.wallet.privacy.zk.Privacy
  *     cv = s_value*G(s_asset) - o_value*G(o_asset) + rcv*R
  *
  * Public inputs, in the chain's order (zk/orchard Bundle.PublicInputs):
- * anchor, nf, cm_out, cv_x, cv_y, sighash.
+ * anchor, nf, cm_out, cv_x, cv_y, rk_x, rk_y, sighash.
  */
 data class ActionWitness(
+    val ak: Grumpkin.Point,
+    val alpha: Fr,
     val nk: Fr,
     val sAsset: Fr,
     val sValue: Long,
@@ -31,27 +33,34 @@ data class ActionWitness(
     val rcv: Fr,
     val anchor: Fr,
     val sighash: Fr,
+    val cv: Grumpkin.Point = Grumpkin.valueCommit(sAsset, sValue, oAsset, oValue, rcv),
+    val rk: Grumpkin.Point = Grumpkin.randomizeAK(ak, alpha),
 ) {
     init {
         require(sPos in 0..0xffffffffL) { "position is a u32" }
         require(sPath.size == Merkle.DEPTH)
+        require(ak.isOnCurve() && !ak.isInfinity) { "ak must be a valid non-infinity Grumpkin point" }
     }
 
     val nf: Fr by lazy { Privacy.nf(nk, sRho, sPos) }
     val cmOut: Fr by lazy { Privacy.cm(oAsset, oValue, oPc) }
-    val cv: Grumpkin.Point by lazy { Grumpkin.valueCommit(sAsset, sValue, oAsset, oValue, rcv) }
 
     /** What the circuit will assert of the spend, checked before spending a second on a proof that cannot verify. */
     fun check() {
+        require(Grumpkin.randomizeAK(ak, alpha) == rk && !rk.isInfinity) { "bad randomized spend key" }
         if (sValue != 0L) {
-            val cm = Privacy.cm(sAsset, sValue, Privacy.pc(Privacy.ownerPk(nk), sRho, sRcm))
+            val opk = Privacy.ownerPk(ak, nk)
+            val cm = Privacy.cm(sAsset, sValue, Privacy.pc(opk, sRho, sRcm))
             require(Merkle.rootFromPath(cm, sPos, sPath) == anchor) { "spend not in the note tree at its anchor" }
         }
     }
 
-    fun publicInputs(): List<Fr> = listOf(anchor, nf, cmOut, cv.x, cv.y, sighash)
+    fun publicInputs(): List<Fr> = listOf(anchor, nf, cmOut, cv.x, cv.y, rk.x, rk.y, sighash)
 
     fun noirInputs(): Map<String, Any> = mapOf(
+        "ak_x" to ak.x.toNoir(),
+        "ak_y" to ak.y.toNoir(),
+        "alpha" to alpha.toNoir(),
         "nk" to nk.toNoir(),
         "s_asset" to sAsset.toNoir(),
         "s_value" to hex(sValue),
@@ -68,6 +77,8 @@ data class ActionWitness(
         "cm_out" to cmOut.toNoir(),
         "cv_x" to cv.x.toNoir(),
         "cv_y" to cv.y.toNoir(),
+        "rk_x" to rk.x.toNoir(),
+        "rk_y" to rk.y.toNoir(),
         "sighash" to sighash.toNoir(),
     )
 
@@ -133,6 +144,8 @@ data class StakeIn(
  * cr_gw_out, cr_w_out, p_key, p_time, p_ex, sighash.
  */
 data class StakeWitness(
+    val ak: Grumpkin.Point,
+    val alpha: Fr,
     val nk: Fr,
     val ins: List<StakeIn>,
     val outAmount: Long,
@@ -156,8 +169,10 @@ data class StakeWitness(
     val crVIn: Long,
     val crMoveTime: Long,
     val sighash: Fr,
+    val rk: Grumpkin.Point = Grumpkin.randomizeAK(ak, alpha),
 ) {
     init {
+        require(ak.isOnCurve() && !ak.isInfinity) { "ak must be a valid non-infinity Grumpkin point" }
         require(ins.size == 2)
         require(crIn.label == null) { "the credit lane merges only into an unlabelled note" }
         require(debt.lowPath.size == Merkle.DEPTH)
@@ -167,7 +182,7 @@ data class StakeWitness(
         require(!crVote || crIn.amount != 0L || crVIn != 0L) { "a padding output cannot vote" }
     }
 
-    private val opk: Fr by lazy { Privacy.ownerPk(nk) }
+    private val opk: Fr by lazy { Privacy.ownerPk(ak, nk) }
 
     private fun nfOf(i: StakeIn): Fr = if (i.amount != 0L || i.pad) Privacy.stakeNf(nk, i.rho, i.pos) else Fr.ZERO
 
@@ -219,6 +234,7 @@ data class StakeWitness(
 
     /** What the circuit asserts, checked before spending a second on a proof that cannot verify. */
     fun check() {
+        require(Grumpkin.randomizeAK(ak, alpha) == rk && !rk.isInfinity) { "bad randomized spend key" }
         require(ins.count { it.label != null } <= 1) { "two labelled inputs" }
         for ((i, s) in ins.withIndex()) if (s.amount != 0L) {
             val cm = Privacy.stakeCm(asset, s.amount, Privacy.stakePc(opk, s.rho, s.rcm), StakeLabel.hash(s.label))
@@ -249,10 +265,13 @@ data class StakeWitness(
         anchor, asset, nullifiers[0], nullifiers[1], commitment, Privacy.u64(vIn), Privacy.u64(vOut),
         Privacy.u64(clearBefore), debtRoot, crAsset, crNf, crCm, Privacy.u64(crVIn), Privacy.u64(crMoveTime),
         gw[0], gw[1], crGw, gwOut, Privacy.u64(wOut), crGwOut, Privacy.u64(crWOut),
-        pKey, Privacy.u64(pTime), Privacy.u64(pEx), sighash,
+        pKey, Privacy.u64(pTime), Privacy.u64(pEx), rk.x, rk.y, sighash,
     )
 
     fun noirInputs(): Map<String, Any> = mapOf(
+        "ak_x" to ak.x.toNoir(),
+        "ak_y" to ak.y.toNoir(),
+        "alpha" to alpha.toNoir(),
         "nk" to nk.toNoir(),
         "in_amount" to ins.map { hex(it.amount) },
         "in_rho" to ins.map { it.rho.toNoir() },
@@ -304,6 +323,8 @@ data class StakeWitness(
         "p_key" to pKey.toNoir(),
         "p_time" to hex(pTime),
         "p_ex" to hex(pEx),
+        "rk_x" to rk.x.toNoir(),
+        "rk_y" to rk.y.toNoir(),
         "sighash" to sighash.toNoir(),
     )
 
@@ -550,9 +571,11 @@ data class VoteSlot(
  * its vnf the padding nullifier).
  * Public inputs in the chain's order (MsgStakeVote.VotePublicInputs):
  * note_root, nf_root, debt_root, asset, weight, proposal_id, vnf[0..1],
- * sighash.
+ * rk_x, rk_y, sighash.
  */
 data class VoteWitness(
+    val ak: Grumpkin.Point,
+    val alpha: Fr,
     val nk: Fr,
     val slots: List<VoteSlot>,
     val layout: VoteLayout,
@@ -563,8 +586,10 @@ data class VoteWitness(
     val weight: Long,
     val proposalId: Long,
     val sighash: Fr,
+    val rk: Grumpkin.Point = Grumpkin.randomizeAK(ak, alpha),
 ) {
     init {
+        require(ak.isOnCurve() && !ak.isInfinity) { "ak must be a valid non-infinity Grumpkin point" }
         require(slots.size in 1..MAX_NOTES) { "a vote carries 1..$MAX_NOTES notes" }
         require(layout.used == slots.size) { "the layout places ${layout.used} notes, the vote has ${slots.size}" }
     }
@@ -577,7 +602,8 @@ data class VoteWitness(
 
     /** What the circuit asserts, checked before spending seconds on a proof that cannot verify. */
     fun check() {
-        val opk = Privacy.ownerPk(nk)
+        require(Grumpkin.randomizeAK(ak, alpha) == rk && !rk.isInfinity) { "bad randomized spend key" }
+        val opk = Privacy.ownerPk(ak, nk)
         var sum = java.math.BigInteger.ZERO
         for ((i, sl) in slots.withIndex()) {
             val cm = Privacy.stakeCm(asset, sl.amount, Privacy.stakePc(opk, sl.rho, sl.rcm), StakeLabel.hash(sl.label))
@@ -592,7 +618,7 @@ data class VoteWitness(
     }
 
     fun publicInputs(): List<Fr> =
-        listOf(noteRoot, nfRoot, debtRoot, asset, Privacy.u64(weight), Privacy.u64(proposalId)) + vnfs + listOf(sighash)
+        listOf(noteRoot, nfRoot, debtRoot, asset, Privacy.u64(weight), Privacy.u64(proposalId)) + vnfs + listOf(rk.x, rk.y, sighash)
 
     fun noirInputs(): Map<String, Any> {
         val zero = Fr.ZERO.toNoir()
@@ -600,6 +626,9 @@ data class VoteWitness(
         fun <T> slot(i: Int, used: (VoteSlot) -> T, unused: T): T = layout.order[i]?.let { used(slots[it]) } ?: unused
         val idx = 0 until MAX_NOTES
         return mapOf(
+            "ak_x" to ak.x.toNoir(),
+            "ak_y" to ak.y.toNoir(),
+            "alpha" to alpha.toNoir(),
             "nk" to nk.toNoir(),
             "amount" to idx.map { i -> slot(i, { hex(it.amount) }, "0x0") },
             "rho" to idx.map { i -> slot(i, { it.rho.toNoir() }, layout.padR(i).toNoir()) },
@@ -627,6 +656,8 @@ data class VoteWitness(
             "weight" to hex(weight),
             "proposal_id" to hex(proposalId),
             "vnf" to vnfs.map { it.toNoir() },
+            "rk_x" to rk.x.toNoir(),
+            "rk_y" to rk.y.toNoir(),
             "sighash" to sighash.toNoir(),
         )
     }

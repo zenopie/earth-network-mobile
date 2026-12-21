@@ -16,6 +16,7 @@ use std::embedded_curve_ops::{EmbeddedCurvePoint, EmbeddedCurveScalar, multi_sca
 
 pub global TAG_GEN: Field = 0x65617274682e67656e; // "earth.gen"
 pub global TAG_CV_R: Field = 0x65617274682e63762e72; // "earth.cv.r"
+pub global TAG_SPEND_G: Field = 0x65617274682e7370656e642e67; // "earth.spend.g"
 
 /// (p-1)/2: y is canonical iff y <= HALF.
 global HALF: Field = 10944121435919637611123202872628637544274182200208017171849102093287904247808;
@@ -24,6 +25,13 @@ global HALF: Field = 10944121435919637611123202872628637544274182200208017171849
 pub global R: EmbeddedCurvePoint = EmbeddedCurvePoint {
     x: 0x07fc551d28471de4eb62cf956996e963f8a0877bb97afd963ad5f296973401ce,
     y: 0x17bbea25d2f097a980174168aaffe0d61e97da2edeb3eec90c3a5e8a3b9328a4,
+};
+
+/// G_SPEND = hash_to_point(TAG_SPEND_G, 0) (ctr 0), pinned; test_g_spend_derivation re-derives it.
+/// Spend-authorization base on Grumpkin: ak = ask * G_SPEND, rk = ak + alpha * G_SPEND.
+pub global G_SPEND: EmbeddedCurvePoint = EmbeddedCurvePoint {
+    x: 0x2b484d8b090a9daa84cd3ef668487e4da10a2c9554796636bf5a80e59436d031,
+    y: 0x0b11f4a0cb6acc0a44e19fc9bf178291011a67ac375bf1f6aae67a35d5fa90d0,
 };
 
 /// The canonical point for (tag, input), constrained: x is the hash at the
@@ -65,6 +73,15 @@ pub fn value_commit(
             EmbeddedCurveScalar::from_field(rcv),
         ],
     )
+}
+
+/// Constrain ak = (ak_x, ak_y) to be a valid non-infinity Grumpkin point
+/// (y^2 = x^3 - 17; infinity (0, 0) fails 0 == -17) and compute the
+/// re-randomized spend-authorization key rk = ak + alpha * G_SPEND.
+pub fn randomize_ak(ak_x: Field, ak_y: Field, alpha: Field) -> EmbeddedCurvePoint {
+    assert(ak_y * ak_y == ak_x * ak_x * ak_x - 17, "ak off the curve");
+    let ak = EmbeddedCurvePoint { x: ak_x, y: ak_y };
+    ak + multi_scalar_mul([G_SPEND], [EmbeddedCurveScalar::from_field(alpha)])
 }
 
 // ---------------------------------------------------------------- hints
@@ -171,6 +188,25 @@ pub unconstrained fn hash_to_point_hint(tag: Field, input: Field) -> (u32, Field
 #[test]
 fn test_r_derivation() {
     assert(hash_to_point(TAG_CV_R, 0) == R);
+}
+
+#[test]
+fn test_g_spend_derivation() {
+    assert(hash_to_point(TAG_SPEND_G, 0) == G_SPEND);
+    assert(G_SPEND != R);
+    assert(G_SPEND != value_base(crate::ASSET_ERTH));
+}
+
+#[test]
+fn test_randomize_ak() {
+    let ask: Field = 42;
+    let alpha: Field = 1337;
+    let ak = multi_scalar_mul([G_SPEND], [EmbeddedCurveScalar::from_field(ask)]);
+    let rk = randomize_ak(ak.x, ak.y, alpha);
+    let expect = multi_scalar_mul([G_SPEND], [EmbeddedCurveScalar::from_field(ask + alpha)]);
+    assert((rk.x == expect.x) & (rk.y == expect.y));
+    let rk0 = randomize_ak(ak.x, ak.y, 0);
+    assert((rk0.x == ak.x) & (rk0.y == ak.y));
 }
 
 #[test]

@@ -25,6 +25,10 @@ import network.erth.earth.proto.shieldedstaking.MsgRestake
 import network.erth.earth.proto.shieldedstaking.MsgStakeVote
 import network.erth.earth.proto.shieldedstaking.MsgUndelegate
 import network.erth.wallet.chain.math.StakingApr
+import network.erth.wallet.privacy.keys.FullViewingKey
+import network.erth.wallet.privacy.keys.IncomingViewingKey
+import network.erth.wallet.privacy.keys.OutgoingViewingKey
+import network.erth.wallet.privacy.keys.PaymentDisclosure
 import network.erth.wallet.privacy.keys.PrivacyKeys
 import network.erth.wallet.privacy.keys.ShieldedAddress
 import network.erth.wallet.privacy.note.OwnedNote
@@ -104,6 +108,19 @@ class PrivacyWallet(
     internal val engine = PrivateTxEngine(chainId, chain, prover, verifiedHeight = { store.state.verifiedHeight })
 
     val address: ShieldedAddress get() = keys.address
+    val fullViewingKey: FullViewingKey get() = keys.fullViewingKey
+    val incomingViewingKey: IncomingViewingKey get() = keys.incomingViewingKey
+    val outgoingViewingKey: OutgoingViewingKey get() = keys.outgoingViewingKey
+
+    /** Per-transaction `erthpay1...` payment disclosures recorded for a sent tx hash. */
+    fun paymentDisclosures(txHash: String): List<Pair<PaymentProofRecord, PaymentDisclosure>> {
+        val sent = synchronized(store) {
+            store.state.activity.sent.firstOrNull { it.hash.equals(txHash, ignoreCase = true) }
+        } ?: return emptyList()
+        return sent.paymentProofs.mapNotNull { rec ->
+            runCatching { rec to rec.disclosure(sent.hash) }.getOrNull()
+        }
+    }
 
     /**
      * The identity generation this wallet acts as (PrivacyKeys): its
@@ -273,10 +290,34 @@ class PrivacyWallet(
         )
         val change = back.map { it.note!!.rho.toHex() } +
             listOfNotNull(a.stake?.out?.rho?.toHex(), a.stake?.credit?.out?.rho?.toHex())
+        val proofs = ArrayList<PaymentProofRecord>()
+        a.bundles.firstOrNull()?.let { firstBundle ->
+            firstBundle.actions.forEachIndexed { idx, actAction ->
+                if (idx <= 0xffff) {
+                    val out = actAction.out
+                    val recipient = out.recipient
+                    val esk = out.esk
+                    if (recipient != null && esk != null && out.value > 0 && recipient.ownerPk != own) {
+                        val memoStr = out.note?.memo?.let { String(it, Charsets.UTF_8) } ?: ""
+                        proofs.add(
+                            PaymentProofRecord(
+                                actionIndex = idx,
+                                recipient = recipient.encode(),
+                                eskHex = esk.joinToString("") { "%02x".format(it.toInt() and 0xff) },
+                                denom = out.denom,
+                                value = out.value,
+                                memo = memoStr,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
         val tx = SentPrivateTx(
             hash = hash, kind = act.kind, generation = generation, counterparty = act.counterparty, fee = a.fee, submittedAt = now(),
             outs = o, ins = i, change = change, receives = act.receives.mapNotNull { it.note?.rho?.toHex() },
             spent = (a.spends.map { it.nf } + a.stakeSpends.map { it.nf }).map { it.toHex() },
+            paymentProofs = proofs,
         )
         synchronized(store) { store.state.activity.record(tx); store.save() }
     }
@@ -493,6 +534,14 @@ class PrivacyWallet(
     fun mergeable(): Map<String, Int> = mergeableImpl()
 
     fun shieldOutput(denom: String, amount: Long): NoteOut = shieldOutputImpl(denom, amount)
+
+    fun executeContractPrivate(
+        contract: String,
+        msg: ByteArray,
+        funds: Map<String, Long> = emptyMap(),
+        wasmGasLimit: Long = 1_000_000L,
+        counterparty: String = "",
+    ): TxResult = executeContractPrivateImpl(contract, msg, funds, wasmGasLimit, counterparty)
 
     /**
      * The notes a registration pays and the binding its passport proof

@@ -175,7 +175,7 @@ final class ScriptedProtocol: URLProtocol {
             client?.urlProtocol(self, didReceive: resp, cacheStoragePolicy: .notAllowed)
             client?.urlProtocolDidFinishLoading(self)
         } else {
-            send(200, ["Content-Type": "application/json"], Data(#"{"format":2,"fields":["position","height","cm","ciphertext","amount","owner_pk","rho","rcm"],"notes":[],"next_pos":0,"complete":false,"synced_height":1}"#.utf8))
+            send(200, ["Content-Type": "application/json"], Data(#"{"format":3,"fields":["position","height","cm","ciphertext","amount","owner_pk","rho","rcm","cv","out_ciphertext"],"notes":[],"next_pos":0,"complete":false,"synced_height":1}"#.utf8))
         }
     }
 
@@ -196,7 +196,7 @@ final class StatusProtocol: URLProtocol {
         Self.paths.append(path)
         let body: [String: Any] = url.path == "/privacy/status"
             ? ["chain_id": "earth-1", "genesis": "0123456789abcdef", "base": Self.base, "synced_height": 1]
-            : ["format": 2, "fields": ["position", "height", "cm", "ciphertext", "amount", "owner_pk", "rho", "rcm"],
+            : ["format": 3, "fields": ["position", "height", "cm", "ciphertext", "amount", "owner_pk", "rho", "rcm", "cv", "out_ciphertext"],
                "notes": [], "next_pos": 0, "complete": true, "synced_height": 1]
         let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json"])!
         client?.urlProtocol(self, didReceive: resp, cacheStoragePolicy: .notAllowed)

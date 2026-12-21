@@ -285,7 +285,7 @@ final class SyncVerificationTests: PrivacyTestCase {
 
     /// synced_height = 2^64-1 is Inconsistent, never a trap on `ceiling + 1`.
     func testASyncedHeightOfUInt64MaxIsInconsistentNotATrap() async throws {
-        let body = #"{"format":2,"fields":["position","height","cm","ciphertext","amount","owner_pk","rho","rcm"],"notes":[],"next_pos":0,"complete":false,"synced_height":"18446744073709551615"}"#
+        let body = #"{"format":3,"fields":["position","height","cm","ciphertext","amount","owner_pk","rho","rcm","cv","out_ciphertext"],"notes":[],"next_pos":0,"complete":false,"synced_height":"18446744073709551615"}"#
         let j = JSON(try JSONSerialization.jsonObject(with: Data(body.utf8)))
         XCTAssertEqual(UInt64.max, try HTTPPrivacyIndexer.parseNotes(j).syncedHeight)
         let chain = FakeChain()

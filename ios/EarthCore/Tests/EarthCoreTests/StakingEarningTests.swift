@@ -3,10 +3,10 @@ import XCTest
 @testable import EarthCore
 
 /// What stake earns a day is paid on its book's x/staking delegation, not on
-/// its value: earth-2's first stake (39 ERTH of a 139 ERTH bonded pool) was
-/// worth 5,420 ERTH after six hours of unbonded rewards, and the value times
-/// the network rate showed +3 million ERTH a day, more than the 86,400 ERTH
-/// the whole pool is paid.
+/// its value: a 39 ERTH first stake in a 139 ERTH bonded pool that grows to
+/// 5,420 ERTH of backing after six hours of unbonded rewards would otherwise
+/// display +3 million ERTH a day when multiplied by the network rate, exceeding
+/// the 86,400 ERTH the whole pool is paid.
 final class StakingEarningTests: XCTestCase {
     private let bonded: Int64 = 139_000_000
     private let supply: BigUInt = 39_000_000

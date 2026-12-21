@@ -52,41 +52,26 @@ Trust reduces to: **the trust store contains only genuine government CSCAs**
 chain pins `current_date` to ~today (see finding #7).
 
 ## Findings
-1. **Nullifier stability — REOPENED 2026-08-27, deliberately; widened 2026-09-25.**
-   Since v0.9.2 the preimage also carries the issuing state (DG1[7..10]), the
-   document number's check digit (DG1[58]) and the optional data field
-   (DG1[77..91]). Document numbers are unique only within a state, so two
-   people from different states with the same number and birth date used to
-   share a nullifier, and the second to register took over the first's
-   registration as a wallet switch. A number longer than nine characters puts
-   `<` in the check digit and continues in the optional data (ICAO 9303), and
-   used to be cut to its first nine. All of it is covered by the SOD hash. The
-   rest of this entry describes the document-number choice, which is unchanged.
-
+1. **Nullifier derivation.**
    The nullifier is
-   now `Poseidon2(document number ‖ DOB)` over DG1[49..58] (MRZ line 2, chars
-   0..8) and date of birth (DG1[62..68], YYMMDD). It was `Poseidon2(name ‖ DOB)`,
-   which excluded the passport number precisely so that a renewed passport kept
-   the same nullifier.
+   `Poseidon2(issuing state ‖ document number ‖ check digit ‖ DOB ‖ optional data)`
+   over DG1[7..10], DG1[49..58], DG1[58], DG1[62..68], and DG1[77..91] (all
+   covered by the SOD hash). Document numbers are unique only within a state,
+   and numbers longer than nine characters continue in the optional data field
+   (ICAO 9303).
 
    **What this costs.** A document number changes on renewal, so one human can
    hold two live registrations across a ten-year cycle — two ANML streams and
-   two votes. Uniqueness is no longer absolute; it is rate-limited by the cost
-   and cadence of renewing a passport. An auditor should treat this as a known,
+   two votes. Uniqueness is rate-limited by the cost and cadence of renewing a
+   passport rather than absolute. An auditor should treat this as a known,
    accepted sybil bound rather than an oversight.
 
-   **Why it was taken anyway.** A nullifier is public and permanently linked to
-   an address on chain. A name and a date of birth are not secrets, so under the
-   old derivation anyone holding a candidate pair could recompute the nullifier,
-   find the address, and read that person's balance and voting history. That is
-   a confirmation attack requiring no privileged access and scaling to anyone
-   with a phone book — a permanent harm to every user. A document number is high
-   entropy and published nowhere. The judgement was that unlinkability of wallet
-   from person is the property worth protecting, and that a duplicate
-   registration behind a renewal fee is the cheaper failure.
-
-   Note that name ‖ DOB was never fully stable either: marriage, transition and
-   legal name changes break it the same way, just more rarely.
+   **Why it was chosen.** A nullifier is public on chain. A name and a date of
+   birth are not secrets, so deriving from them would let anyone holding a
+   candidate pair confirm that person's registration. A document number is high
+   entropy and published nowhere. Unlinkability of wallet from person is the
+   property worth protecting, and a duplicate registration behind a renewal fee
+   is the cheaper failure.
 
    The intended end state is that the nullifier is not guessable by anyone,
    including a state actor holding the document number — via FHE or an
@@ -97,27 +82,19 @@ chain pins `current_date` to ~today (see finding #7).
    Expired passports fail to prove (validated: a future `current_date` is
    rejected). See finding #7 for how the chain must constrain `current_date`.
 7. **`current_date` must be chain-pinned — IMPLEMENTED (chain side).** The prover
-   supplies `current_date`; nothing in-circuit forces it to be today. The caretaker
-   verifier (`verifyRegistrationProof`) now rejects a proof whose public
-   `current_date` isn't within `params.current_date_max_skew_seconds` of the block
-   time (default 2 days; `current_date_index=0` for this circuit). Without it a
-   holder backdates `current_date` to pass an expired passport.
-9. **Proof replay across addresses — RESOLVED.** `main` takes the registrant's
-   account as `address: pub Field` (the twenty address bytes big-endian, one
-   field element; 160 bits into a ~254-bit field, so the encoding is injective).
+   supplies `current_date`; nothing in-circuit forces it to be today. The chain
+   verifier (`verifyRegistrationProof`) rejects a proof whose public
+   `current_date` (index 0) isn't within `params.current_date_max_skew_seconds`
+   of the block time (default 2 days). Without it a holder could backdate
+   `current_date` to pass an expired passport.
+9. **Proof replay across registrations — RESOLVED.** `main` takes
+   `address: pub Field` which carries
+   `zk/privacy.RegistrationBinding(chain_id, idc, pc_anml, ct_anml, pc_erth, ct_erth, affiliate)`.
    `poa_core::finalize` asserts it non-zero so it cannot be optimised out of the
-   circuit for being otherwise unread.
-
-   Proof bytes travel in the clear inside `MsgRegister`, so anyone who reads a
-   block holds them. Previously the only thing making a replay pointless was the
-   chain refusing a nullifier that was already live — which also meant losing the
-   wallet you registered from stranded your personhood until the registration
-   lapsed. Allowing a re-registration to **move** a registration is what unstrands
-   that, and it is safe only because a proof now verifies solely against the
-   `address` it was made for. On the privacy chain `address` carries
-   `zk/privacy.RegistrationBinding(idc, pc_anml, pc_erth, affiliate)`, which
-   the chain recomputes from the (unsigned) `MsgRegister`, so a proof read out
-   of a block cannot register another identity or pay another wallet's notes.
+   circuit. The chain recomputes this binding from the unsigned `MsgRegister`
+   and `chain_id`, so a proof read out of a block cannot be replayed onto
+   another network, register another identity, swap ciphertexts, or pay another
+   wallet's notes.
 
    Demonstrated, not argued: `zk/ultrahonk` `TestProofDoesNotVerifyForAnotherAddress`
    verifies one fixture proof twice, changing only the address in the public
@@ -135,17 +112,11 @@ chain pins `current_date` to ~today (see finding #7).
    at registration. The store must be kept current: CSCAs are added and
    revoked, and DSCs revoked, by governance (`MsgAddCsca`, `MsgRevokeCsca`,
    `MsgRevokeDsc`), or a compromised signer stays valid.
-4. **eContent structure.** ~~The circuit checks `dg1_hash` sits *at an offset*
-   in `e_content` but doesn't fully validate the LDS ASN.1 structure.~~
-   **Found exploitable, fixed 2026-09-23 (chain v0.9.1).** The offset was bounded
-   only by the fixed array size, not by the hashed length, and `sha256_var`
-   ignores bytes past its length — so a genuine SOD's signed prefix could be kept
-   and the hash of an invented DG1 parked in the unhashed tail, giving unlimited
-   nullifiers from one passport. A short `dg1_len` likewise left the MRZ fields
-   unhashed. `poa_core` now requires `offset + 32 <= len`, the DER prefix directly
-   ahead of each hash (DG1's DataGroupHash entry; the messageDigest attribute),
-   and a whole 93-byte TD3 DG1 with its header. It still does not parse the full
-   LDS structure; the prefixes are what pin each hash to its role.
+4. **eContent structure.** `poa_core` requires `offset + hash_len <= len`, the
+   DER prefix directly ahead of each hash (DG1's DataGroupHash entry; the
+   messageDigest attribute), and a whole 93-byte TD3 DG1 with its header. It
+   does not parse the full LDS structure; the length bounds and DER prefixes
+   pin each hash to its role.
 5. **Under-constrained checks.** Standard ZK audit: confirm every `assert` and the
    hash-at-offset logic is fully constrained (no free witness values).
 6. **Algorithms — RESOLVED 2026-10-04.** 33 variants cover every scheme
@@ -164,10 +135,9 @@ The witness each variant takes, and how the wallets select a variant from
 EF.SOD, are specified in `PRIVACY_FORMATS.md` (passport) and implemented by
 `tools/passportgen/reference.py`, which both apps match byte for byte.
 
-Public inputs then outputs, in order: `current_date`, `address`, then the
-returned `nullifier` and `dsc_key`. bb appends return values after declared
-inputs, which is why the chain's index params are `current_date_index=0`,
-`address_index=1`, `nullifier_index=2`, `dsc_key_index=3`.
+Public inputs then outputs, in order: `current_date` (0), `address` (1), then
+the returned `nullifier` (2), `dsc_key` (3), and `idc` (4). These five fixed
+positions are enforced in chain code (`x/personhood/types`).
 
 MRZ offsets in DG1 (TD3, 5-byte header): name = `[10..49]`, DOB = `[62..68]`,
 expiry = `[70..76]`.
