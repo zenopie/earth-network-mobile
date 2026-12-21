@@ -150,8 +150,8 @@ struct ConnectionsScreen: View {
         syncingID = app.id
         Task {
             await model.refresh()
+            bridge.publishSharedSnapshot(model: model)
             syncingID = nil
-            bridge.pushBalances(to: app, model: model)
         }
     }
 

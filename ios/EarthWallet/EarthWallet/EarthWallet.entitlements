@@ -26,5 +26,10 @@
 	<array>
 		<string>TAG</string>
 	</array>
+	<key>keychain-access-groups</key>
+	<array>
+		<string>$(AppIdentifierPrefix)network.erth.EarthWallet</string>
+		<string>$(AppIdentifierPrefix)network.erth.shared</string>
+	</array>
 </dict>
 </plist>

@@ -172,6 +172,11 @@ struct TabsView: View {
             model.tab = tab
             EarthNotifications.Router.shared.tab = nil
         }
+        .onChange(of: model.dataVersion) { _, _ in
+            if !WalletLinkBridge.shared.connections.isEmpty {
+                WalletLinkBridge.shared.publishSharedSnapshot(model: model)
+            }
+        }
         .sheet(isPresented: $settingsOpen) { SettingsSheet().earthThemed() }
         .sheet(isPresented: $handleOpen) { HandleScreen().earthThemed() }
         .sheet(item: Binding<WalletLinkBridge.Request?>(
@@ -201,11 +206,13 @@ struct TabsView: View {
                 }
                 await model.refresh()
                 bridge.recordSync(for: req.callbackBase)
+                bridge.publishSharedSnapshot(model: model)
                 bridge.pending = nil
                 bridge.respond(to: req, query: bridge.balanceQuery(model: model, action: "sync"))
             case .connect:
                 await model.refresh()
                 bridge.recordSync(for: req.callbackBase)
+                bridge.publishSharedSnapshot(model: model)
                 bridge.pending = nil
                 bridge.respond(to: req, query: bridge.balanceQuery(model: model, action: "connect"))
             default:
@@ -233,6 +240,7 @@ struct TabsView: View {
                 Task {
                     await model.refresh()
                     WalletLinkBridge.shared.recordSync(for: active.request.callbackBase)
+                    WalletLinkBridge.shared.publishSharedSnapshot(model: model)
                     let query = WalletLinkBridge.shared.balanceQuery(model: model, action: actionName, extra: extra)
                     WalletLinkBridge.shared.respond(to: active.request, query: query)
                 }

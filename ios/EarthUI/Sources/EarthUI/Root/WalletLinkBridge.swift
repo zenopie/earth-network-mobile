@@ -1,6 +1,7 @@
 import BigInt
 import EarthCore
 import Observation
+import Security
 import SwiftUI
 import UIKit
 
@@ -40,6 +41,21 @@ public final class WalletLinkBridge {
 
         public var callbackURL: URL? { URL(string: callbackBase) }
     }
+
+    public struct SharedWalletSnapshot: Codable, Equatable {
+        public let handle: String
+        public let registered: Bool
+        public let address: String
+        public let shieldedAddress: String
+        public let shieldedErthUerth: UInt64
+        public let shieldedAnmlUanml: UInt64
+        public var approvedSchemes: [String]
+        public let updatedAt: Date
+    }
+
+    public static let sharedKeychainGroup = "XD8VH8WKVX.network.erth.shared"
+    public static let sharedKeychainService = "network.erth.shared.snapshot"
+    public static let sharedKeychainAccount = "v1"
 
     public struct LotteryEntry: Equatable {
         public let contract: String
@@ -125,11 +141,113 @@ public final class WalletLinkBridge {
     public func disconnect(id: String) {
         connections.removeAll(where: { $0.id == id })
         saveConnections()
+        updateSharedApprovedSchemes()
     }
 
     public func disconnectAll() {
         connections.removeAll()
         saveConnections()
+        updateSharedApprovedSchemes()
+    }
+
+    /// Publishes read-only shielded balances into the shared Keychain access group
+    /// so approved companion apps (e.g. Zoo Casino) refresh balances silently without
+    /// popping open Earth Wallet.
+    public func publishSharedSnapshot(model: AppModel) {
+        let schemes = Array(Set(connections.map { $0.scheme.lowercased() })).sorted()
+        guard !schemes.isEmpty else {
+            let empty = SharedWalletSnapshot(
+                handle: "",
+                registered: false,
+                address: "",
+                shieldedAddress: "",
+                shieldedErthUerth: 0,
+                shieldedAnmlUanml: 0,
+                approvedSchemes: [],
+                updatedAt: Date()
+            )
+            if let data = try? JSONEncoder().encode(empty) {
+                Self.writeSharedKeychain(data)
+            }
+            return
+        }
+        let snap = SharedWalletSnapshot(
+            handle: model.handle,
+            registered: model.isRegistered,
+            address: model.address,
+            shieldedAddress: model.shieldedAddress,
+            shieldedErthUerth: model.shieldedErth,
+            shieldedAnmlUanml: model.shielded["uanml"] ?? 0,
+            approvedSchemes: schemes,
+            updatedAt: Date()
+        )
+        if let data = try? JSONEncoder().encode(snap) {
+            Self.writeSharedKeychain(data)
+        }
+        let now = Date()
+        for i in connections.indices {
+            connections[i].lastSyncedAt = now
+        }
+        saveConnections()
+    }
+
+    private func updateSharedApprovedSchemes() {
+        let schemes = Array(Set(connections.map { $0.scheme.lowercased() })).sorted()
+        if let data = Self.readSharedKeychain(),
+           var snap = try? JSONDecoder().decode(SharedWalletSnapshot.self, from: data) {
+            snap.approvedSchemes = schemes
+            if schemes.isEmpty {
+                let cleared = SharedWalletSnapshot(
+                    handle: "",
+                    registered: false,
+                    address: "",
+                    shieldedAddress: "",
+                    shieldedErthUerth: 0,
+                    shieldedAnmlUanml: 0,
+                    approvedSchemes: [],
+                    updatedAt: Date()
+                )
+                if let encoded = try? JSONEncoder().encode(cleared) {
+                    Self.writeSharedKeychain(encoded)
+                }
+            } else if let encoded = try? JSONEncoder().encode(snap) {
+                Self.writeSharedKeychain(encoded)
+            }
+        }
+    }
+
+    private static func writeSharedKeychain(_ data: Data) {
+        let baseQuery: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: sharedKeychainService,
+            kSecAttrAccount as String: sharedKeychainAccount,
+            kSecAttrAccessGroup as String: sharedKeychainGroup,
+        ]
+        let attrs: [String: Any] = [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+        ]
+        let status = SecItemUpdate(baseQuery as CFDictionary, attrs as CFDictionary)
+        if status == errSecItemNotFound {
+            var addQuery = baseQuery
+            addQuery[kSecValueData as String] = data
+            addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            _ = SecItemAdd(addQuery as CFDictionary, nil)
+        }
+    }
+
+    private static func readSharedKeychain() -> Data? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: sharedKeychainService,
+            kSecAttrAccount as String: sharedKeychainAccount,
+            kSecAttrAccessGroup as String: sharedKeychainGroup,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var result: AnyObject?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        return status == errSecSuccess ? result as? Data : nil
     }
 
     func balanceQuery(model: AppModel, action: String, extra: [String: String] = [:]) -> [String: String] {
@@ -405,6 +523,7 @@ struct WalletLinkSheet: View {
                 Task {
                     await model.refresh()
                     WalletLinkBridge.shared.recordApproval(for: request)
+                    WalletLinkBridge.shared.publishSharedSnapshot(model: model)
                     WalletLinkBridge.shared.respond(
                         to: request,
                         query: WalletLinkBridge.shared.balanceQuery(model: model, action: "connect")
