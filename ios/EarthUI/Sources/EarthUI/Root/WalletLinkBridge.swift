@@ -18,8 +18,27 @@ public final class WalletLinkBridge {
 
     public enum Action: Equatable {
         case connect
+        case sync
         case enterLottery(LotteryEntry)
+        case executeContract(ContractCall)
         case voteCaretaker(optionID: UInt64?)
+    }
+
+    public struct ContractCall: Equatable {
+        public let contract: String
+        public let title: String
+        public let msgJSON: String
+    }
+
+    public struct ConnectedApp: Identifiable, Codable, Equatable {
+        public let id: String
+        public var appName: String
+        public let callbackBase: String
+        public let scheme: String
+        public let connectedAt: Date
+        public var lastSyncedAt: Date?
+
+        public var callbackURL: URL? { URL(string: callbackBase) }
     }
 
     public struct LotteryEntry: Equatable {
@@ -48,10 +67,115 @@ public final class WalletLinkBridge {
 
     /// Pending request waiting for the wallet to unlock and the user to respond.
     public var pending: Request?
-    /// Active lottery tx request waiting for `TxController.outcome` to bounce back to caller.
+    /// Approved external apps persisted across launches (managed in Settings -> Connections).
+    public private(set) var connections: [ConnectedApp] = []
+    /// Active contract tx request waiting for `TxController.outcome` to bounce back to caller.
     var activeTxCallback: (request: Request, actionTitle: String)?
 
-    private init() {}
+    private static let connectionsStorageKey = "earth.wallet.approvedConnections.v1"
+
+    private init() {
+        loadConnections()
+    }
+
+    public func isApproved(callbackBase: URL) -> Bool {
+        let key = Self.connectionKey(for: callbackBase)
+        return connections.contains(where: { $0.id == key })
+    }
+
+    public func requiresSheet(_ request: Request) -> Bool {
+        switch request.action {
+        case .sync:
+            return false
+        case .connect:
+            return !isApproved(callbackBase: request.callbackBase)
+        case .enterLottery, .executeContract, .voteCaretaker:
+            return true
+        }
+    }
+
+    public func recordApproval(for request: Request) {
+        let key = Self.connectionKey(for: request.callbackBase)
+        let now = Date()
+        if let idx = connections.firstIndex(where: { $0.id == key }) {
+            connections[idx].appName = request.appName
+            connections[idx].lastSyncedAt = now
+        } else {
+            let entry = ConnectedApp(
+                id: key,
+                appName: request.appName,
+                callbackBase: request.callbackBase.absoluteString,
+                scheme: request.callbackBase.scheme?.lowercased() ?? "app",
+                connectedAt: now,
+                lastSyncedAt: now
+            )
+            connections.insert(entry, at: 0)
+        }
+        saveConnections()
+    }
+
+    public func recordSync(for callbackBase: URL) {
+        let key = Self.connectionKey(for: callbackBase)
+        if let idx = connections.firstIndex(where: { $0.id == key }) {
+            connections[idx].lastSyncedAt = Date()
+            saveConnections()
+        }
+    }
+
+    public func disconnect(id: String) {
+        connections.removeAll(where: { $0.id == id })
+        saveConnections()
+    }
+
+    public func disconnectAll() {
+        connections.removeAll()
+        saveConnections()
+    }
+
+    func balanceQuery(model: AppModel, action: String, extra: [String: String] = [:]) -> [String: String] {
+        var query: [String: String] = [
+            "status": "ok",
+            "action": action,
+            "handle": model.handle,
+            "registered": model.isRegistered ? "1" : "0",
+            "address": model.address,
+            "shielded_address": model.shieldedAddress,
+            "shielded_erth_uerth": String(model.shieldedErth),
+            "shielded_anml_uanml": String(model.shielded["uanml"] ?? 0),
+        ]
+        for (k, v) in extra {
+            query[k] = v
+        }
+        return query
+    }
+
+    func pushBalances(to app: ConnectedApp, model: AppModel) {
+        guard let url = app.callbackURL else { return }
+        recordSync(for: url)
+        let req = Request(appName: app.appName, callbackBase: url, state: "", action: .sync)
+        respond(to: req, query: balanceQuery(model: model, action: "sync"))
+    }
+
+    private static func connectionKey(for callbackBase: URL) -> String {
+        let scheme = (callbackBase.scheme ?? "").lowercased()
+        let host = (callbackBase.host ?? "").lowercased()
+        let path = callbackBase.path
+        return "\(scheme)://\(host)\(path)"
+    }
+
+    private func loadConnections() {
+        guard let data = UserDefaults.standard.data(forKey: Self.connectionsStorageKey),
+              let decoded = try? JSONDecoder().decode([ConnectedApp].self, from: data) else {
+            return
+        }
+        connections = decoded
+    }
+
+    private func saveConnections() {
+        if let data = try? JSONEncoder().encode(connections) {
+            UserDefaults.standard.set(data, forKey: Self.connectionsStorageKey)
+        }
+    }
 
     /// Parses and queues an `earthwallet://v1/...` deep link. Returns true if recognized.
     @discardableResult
@@ -90,6 +214,28 @@ public final class WalletLinkBridge {
         switch actionName {
         case "connect":
             pending = Request(appName: appName, callbackBase: callbackURL, state: state, action: .connect)
+            return true
+
+        case "sync":
+            pending = Request(appName: appName, callbackBase: callbackURL, state: state, action: .sync)
+            return true
+
+        case "execute_contract":
+            guard let contract = params["contract"],
+                  let msgJSON = params["msg"],
+                  !contract.isEmpty,
+                  !msgJSON.isEmpty else {
+                return false
+            }
+            let title = (params["title"]?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap {
+                $0.isEmpty ? nil : String($0.prefix(64))
+            } ?? "Execute Contract"
+            pending = Request(
+                appName: appName,
+                callbackBase: callbackURL,
+                state: state,
+                action: .executeContract(ContractCall(contract: contract, title: title, msgJSON: msgJSON))
+            )
             return true
 
         case "enter_lottery":
@@ -164,16 +310,19 @@ struct WalletLinkSheet: View {
     let onDismiss: () -> Void
 
     @State private var localError: String?
+    @State private var approvingConnection = false
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: theme.space.x16) {
                     switch request.action {
-                    case .connect:
+                    case .connect, .sync:
                         connectContent
                     case let .enterLottery(entry):
                         lotteryContent(entry)
+                    case let .executeContract(call):
+                        contractCallContent(call)
                     case let .voteCaretaker(optionID):
                         caretakerContent(optionID: optionID)
                     }
@@ -210,7 +359,9 @@ struct WalletLinkSheet: View {
     private var actionTag: String {
         switch request.action {
         case .connect: "connect"
+        case .sync: "sync"
         case .enterLottery: "enter_lottery"
+        case .executeContract: "execute_contract"
         case .voteCaretaker: "vote_caretaker"
         }
     }
@@ -223,7 +374,7 @@ struct WalletLinkSheet: View {
                 .font(EarthType.headline)
                 .foregroundStyle(theme.colors.textPrimary)
 
-            Text("\(request.appName) is asking for your public handle and wallet addresses. Your recovery phrase and private keys stay in Earth Wallet.")
+            Text("\(request.appName) is asking to view your handle and shielded balances. Once approved, it can refresh your balances automatically. You can disconnect anytime in Settings → Connections.")
                 .font(EarthType.body)
                 .foregroundStyle(theme.colors.textSecondary)
 
@@ -233,16 +384,12 @@ struct WalletLinkSheet: View {
                     value: model.handle.isEmpty ? "None claimed yet" : "@\(model.handle)"
                 )
                 EarthDetailRow(
-                    label: "Public ERTH",
-                    value: "\(Token.erth.format(model.balance(.erth))) ERTH"
+                    label: "Shielded ANML",
+                    value: "\(Token.anml.format(BigInt(model.shielded["uanml"] ?? 0))) ANML"
                 )
                 EarthDetailRow(
                     label: "Shielded ERTH",
                     value: "\(Token.erth.format(BigInt(model.shieldedErth))) ERTH"
-                )
-                EarthDetailRow(
-                    label: "Shielded ANML",
-                    value: "\(Token.anml.format(BigInt(model.shielded["uanml"] ?? 0))) ANML"
                 )
             }
 
@@ -252,20 +399,81 @@ struct WalletLinkSheet: View {
                     .foregroundStyle(theme.colors.textSecondary)
             }
 
-            EarthButton(title: "Approve Connection") {
-                WalletLinkBridge.shared.respond(to: request, query: [
-                    "status": "ok",
-                    "action": "connect",
-                    "handle": model.handle,
-                    "registered": model.isRegistered ? "1" : "0",
-                    "address": model.address,
-                    "shielded_address": model.shieldedAddress,
-                    "public_erth_uerth": model.balance(.erth).description,
-                    "shielded_erth_uerth": String(model.shieldedErth),
-                    "shielded_anml_uanml": String(model.shielded["uanml"] ?? 0),
-                ])
-                onDismiss()
+            EarthButton(title: approvingConnection ? "Syncing Balances…" : "Approve Connection") {
+                guard !approvingConnection else { return }
+                approvingConnection = true
+                Task {
+                    await model.refresh()
+                    WalletLinkBridge.shared.recordApproval(for: request)
+                    WalletLinkBridge.shared.respond(
+                        to: request,
+                        query: WalletLinkBridge.shared.balanceQuery(model: model, action: "connect")
+                    )
+                    approvingConnection = false
+                    onDismiss()
+                }
             }
+            .disabled(approvingConnection)
+        }
+    }
+
+    // MARK: - Generic Contract Execution (e.g. Claim Caretaker Rewards, Settle Round)
+
+    private func contractCallContent(_ call: WalletLinkBridge.ContractCall) -> some View {
+        VStack(alignment: .leading, spacing: theme.space.x16) {
+            Text(call.title)
+                .font(EarthType.headline)
+                .foregroundStyle(theme.colors.textPrimary)
+
+            Text("Review this contract call requested by \(request.appName). Only gas is spent from your wallet.")
+                .font(EarthType.body)
+                .foregroundStyle(theme.colors.textSecondary)
+
+            EarthCard {
+                EarthDetailRow(label: "App", value: request.appName)
+                EarthDetailRow(label: "Action", value: call.title)
+                EarthDetailRow(label: "Contract", value: "\(call.contract.prefix(12))…\(call.contract.suffix(6))")
+            }
+
+            EarthButton(title: "Review & Sign") {
+                submitContractCall(call)
+            }
+        }
+    }
+
+    private func submitContractCall(_ call: WalletLinkBridge.ContractCall) {
+        guard EarthKey.isValidAddress(call.contract) else {
+            localError = "Invalid contract address from \(request.appName)."
+            return
+        }
+        guard let payloadData = call.msgJSON.data(using: .utf8),
+              (try? JSONSerialization.jsonObject(with: payloadData)) != nil else {
+            localError = "Invalid contract payload from \(request.appName)."
+            return
+        }
+
+        let actionTitle = "\(request.appName) · \(call.title)"
+        let details = TxController.Details(
+            action: actionTitle,
+            rows: [
+                ("App", request.appName),
+                ("Action", call.title),
+                ("Contract", "\(call.contract.prefix(12))…\(call.contract.suffix(6))"),
+            ],
+            gasLimit: 500_000
+        )
+
+        WalletLinkBridge.shared.activeTxCallback = (request, actionTitle)
+        onDismiss()
+
+        tx.request(details) { key in
+            let exec = Msg.ExecuteContract(
+                sender: key.address,
+                contract: call.contract,
+                msg: payloadData,
+                funds: []
+            )
+            return [ProtoAny(typeURL: Msg.ExecuteContract.typeURL, value: exec.encoded())]
         }
     }
 

@@ -14,7 +14,7 @@ struct SettingsSheet: View {
     @State private var route: Route?
 
     enum Route: String, Identifiable {
-        case identity, notes, wallets, security, notifications, network, explorer, about
+        case identity, notes, wallets, connections, security, notifications, network, explorer, about
         var id: String { rawValue }
     }
 
@@ -34,6 +34,8 @@ struct SettingsSheet: View {
                         row("Merge notes", "square.stack.3d.down.right", subtitle: "Combine small private notes", route: .notes)
                         divider
                         row("Wallets", "wallet.bifold", subtitle: model.walletName, route: .wallets)
+                        divider
+                        row("Connections", "link", subtitle: connectionsLine, route: .connections)
                         divider
                         row("Unlocking", "lock", subtitle: methodName, route: .security)
                         divider
@@ -70,6 +72,7 @@ struct SettingsSheet: View {
                 case .identity: IdentityScreen().earthThemed()
                 case .notes: NotesScreen().earthThemed()
                 case .wallets: WalletsScreen().earthThemed()
+                case .connections: ConnectionsScreen().earthThemed()
                 case .security: SecurityScreen().earthThemed()
                 case .notifications: NotificationsScreen().earthThemed()
                 case .network: NetworkScreen().earthThemed()
@@ -85,6 +88,12 @@ struct SettingsSheet: View {
     private var identityLine: String {
         guard model.isRegistered else { return "Not registered" }
         return model.handle.isEmpty ? "Verified human" : "Verified human · @\(model.handle)"
+    }
+
+    private var connectionsLine: String {
+        let count = WalletLinkBridge.shared.connections.count
+        if count == 0 { return "No connected apps" }
+        return count == 1 ? "1 app connected" : "\(count) apps connected"
     }
 
     private var methodName: String {

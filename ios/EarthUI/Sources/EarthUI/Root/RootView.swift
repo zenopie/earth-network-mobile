@@ -174,32 +174,73 @@ struct TabsView: View {
         }
         .sheet(isPresented: $settingsOpen) { SettingsSheet().earthThemed() }
         .sheet(isPresented: $handleOpen) { HandleScreen().earthThemed() }
-        .sheet(item: Binding(
-            get: { WalletLinkBridge.shared.pending },
-            set: { WalletLinkBridge.shared.pending = $0 }
+        .sheet(item: Binding<WalletLinkBridge.Request?>(
+            get: {
+                guard let req = WalletLinkBridge.shared.pending,
+                      WalletLinkBridge.shared.requiresSheet(req) else { return nil }
+                return req
+            },
+            set: { newValue in if newValue == nil { WalletLinkBridge.shared.pending = nil } }
         )) { req in
             WalletLinkSheet(request: req) {
                 WalletLinkBridge.shared.pending = nil
             }
             .earthThemed()
         }
+        // Auto-refresh & respond silently for already-approved apps (`sync` or re-`connect`).
+        .task(id: WalletLinkBridge.shared.pending?.id) {
+            guard let req = WalletLinkBridge.shared.pending,
+                  !WalletLinkBridge.shared.requiresSheet(req) else { return }
+            let bridge = WalletLinkBridge.shared
+            switch req.action {
+            case .sync:
+                guard bridge.isApproved(callbackBase: req.callbackBase) else {
+                    bridge.pending = nil
+                    bridge.respond(to: req, query: ["status": "revoked", "action": "sync"])
+                    return
+                }
+                await model.refresh()
+                bridge.recordSync(for: req.callbackBase)
+                bridge.pending = nil
+                bridge.respond(to: req, query: bridge.balanceQuery(model: model, action: "sync"))
+            case .connect:
+                await model.refresh()
+                bridge.recordSync(for: req.callbackBase)
+                bridge.pending = nil
+                bridge.respond(to: req, query: bridge.balanceQuery(model: model, action: "connect"))
+            default:
+                break
+            }
+        }
         .onChange(of: tx.outcome?.id) { _, _ in
             guard let active = WalletLinkBridge.shared.activeTxCallback,
                   let outcome = tx.outcome else { return }
+            let actionName: String = switch active.request.action {
+            case .enterLottery: "enter_lottery"
+            case .executeContract: "execute_contract"
+            case .voteCaretaker: "vote_caretaker"
+            case .connect: "connect"
+            case .sync: "sync"
+            }
             switch outcome {
             case let .succeeded(action, hash) where action == active.actionTitle:
                 WalletLinkBridge.shared.activeTxCallback = nil
-                var query: [String: String] = ["status": "ok", "action": "enter_lottery", "txhash": hash]
+                var extra: [String: String] = ["txhash": hash]
                 if case let .enterLottery(entry) = active.request.action {
-                    query["round_id"] = String(entry.roundID)
-                    query["ticket_index"] = String(entry.ticketIndex)
+                    extra["round_id"] = String(entry.roundID)
+                    extra["ticket_index"] = String(entry.ticketIndex)
                 }
-                WalletLinkBridge.shared.respond(to: active.request, query: query)
+                Task {
+                    await model.refresh()
+                    WalletLinkBridge.shared.recordSync(for: active.request.callbackBase)
+                    let query = WalletLinkBridge.shared.balanceQuery(model: model, action: actionName, extra: extra)
+                    WalletLinkBridge.shared.respond(to: active.request, query: query)
+                }
             case let .failed(action, reason) where action == active.actionTitle:
                 WalletLinkBridge.shared.activeTxCallback = nil
                 WalletLinkBridge.shared.respond(to: active.request, query: [
                     "status": "error",
-                    "action": "enter_lottery",
+                    "action": actionName,
                     "error": reason,
                 ])
             default:
