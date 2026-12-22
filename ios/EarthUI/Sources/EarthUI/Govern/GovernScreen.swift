@@ -35,24 +35,25 @@ struct GovernScreen: View {
     }
 
     var body: some View {
-        ScrollView {
+        ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 0) {
-                Spacer().frame(height: theme.space.x16)
-                GovernRow(
-                    title: "Caretaker Fund",
-                    detail: "One person, one vote",
+                Spacer().frame(height: theme.space.x12)
+
+                // Flagship Chamber 1: Caretaker Fund (Obsidian Hero Card)
+                CaretakerHeroCard(
+                    slices: streams.caretaker.actualSlices,
                     status: streams.caretaker.status(
                         eligible: model.isRegistered,
                         blocked: "Register to vote"
                     ),
-                    // Eligibility is the registration, which the sync reads.
                     loading: !streams.caretaker.loaded || !model.has(.privacy)
                 ) { route = .stream(caretaker: true) }
 
-                Spacer().frame(height: theme.space.x8)
-                GovernRow(
-                    title: "Groundworks Fund",
-                    detail: "Directed by stake",
+                Spacer().frame(height: theme.space.x12)
+
+                // Chamber 2: Groundworks Fund (Crisp Light Card with Live Mini Donut)
+                GroundworksCard(
+                    slices: streams.groundworks.actualSlices,
                     status: streams.groundworks.status(
                         eligible: model.privateStakeTotal > 0,
                         blocked: "Stake ERTH to vote"
@@ -60,13 +61,14 @@ struct GovernScreen: View {
                     loading: !streams.groundworks.loaded || !model.has(.privacy)
                 ) { route = .stream(caretaker: false) }
 
-
                 Spacer().frame(height: theme.space.x24)
-                EarthLabel("Chain")
+                Text("CHAIN GOVERNANCE")
+                    .font(.system(size: 11, weight: .semibold))
+                    .tracking(1.1)
+                    .foregroundStyle(theme.colors.textTertiary)
                 Spacer().frame(height: theme.space.x8)
-                GovernRow(
-                    title: "Proposals",
-                    detail: "Chain upgrades and changes",
+
+                ProposalsRowCard(
                     status: proposalStatus,
                     loading: !streams.proposalsLoaded
                 ) { route = .proposals }
@@ -251,43 +253,271 @@ final class StreamsModel {
     }
 }
 
-struct GovernRow: View {
+// MARK: - Govern B: Dual-Chamber Hero Cards
+
+private struct MiniDonutChart: View {
+    let slices: [AllocationSlice]
+    let diameter: CGFloat
+    let stroke: CGFloat
+    let trackColor: Color
+    var centerText: String? = nil
+    var centerColor: Color = .white
+
+    var body: some View {
+        ZStack {
+            Canvas { context, size in
+                let inset = stroke / 2
+                let rect = CGRect(
+                    x: inset,
+                    y: inset,
+                    width: size.width - stroke,
+                    height: size.height - stroke
+                )
+                let center = CGPoint(x: rect.midX, y: rect.midY)
+                let radius = rect.width / 2
+
+                if slices.isEmpty {
+                    var ring = Path()
+                    ring.addArc(
+                        center: center,
+                        radius: radius,
+                        startAngle: .degrees(0),
+                        endAngle: .degrees(360),
+                        clockwise: false
+                    )
+                    context.stroke(ring, with: .color(trackColor), style: StrokeStyle(lineWidth: stroke))
+                    return
+                }
+
+                let total = max(slices.reduce(0) { $0 + $1.percent }, 1)
+                let gapDeg: Double = slices.count > 1 ? 4.0 : 0.0
+                var start = -90.0
+
+                for (index, slice) in slices.enumerated() {
+                    let sweep = 360.0 * Double(slice.percent) / Double(total)
+                    let drawn = sweep > gapDeg ? sweep - gapDeg : sweep
+                    var arc = Path()
+                    arc.addArc(
+                        center: center,
+                        radius: radius,
+                        startAngle: .degrees(start),
+                        endAngle: .degrees(start + drawn),
+                        clockwise: false
+                    )
+                    context.stroke(
+                        arc,
+                        with: .color(Palette.Series.slot(index)),
+                        style: StrokeStyle(lineWidth: stroke, lineCap: .butt)
+                    )
+                    start += sweep
+                }
+            }
+            .frame(width: diameter, height: diameter)
+
+            if let centerText {
+                Text(centerText)
+                    .font(.system(size: 13, weight: .bold).monospacedDigit())
+                    .foregroundStyle(centerColor)
+            }
+        }
+        .frame(width: diameter, height: diameter)
+    }
+}
+
+private struct CaretakerHeroCard: View {
+    let slices: [AllocationSlice]
+    let status: String?
+    let loading: Bool
+    let action: () -> Void
+
+    private var topPercent: String? {
+        guard let top = slices.first else { return nil }
+        return "\(top.percent)%"
+    }
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .center, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text("1 PERSON · 1 VOTE")
+                            .font(.system(size: 9.5, weight: .bold))
+                            .tracking(1.1)
+                            .foregroundStyle(Palette.Brand.b500)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(Color(red: 0.10, green: 0.23, blue: 0.14), in: Capsule())
+
+                        Spacer().frame(height: 12)
+
+                        Text("Caretaker Fund")
+                            .font(.system(size: 22, weight: .bold))
+                            .foregroundStyle(.white)
+
+                        Spacer().frame(height: 5)
+
+                        Text("Equal human voice steering daily protocol emissions")
+                            .font(.system(size: 13))
+                            .foregroundStyle(Color.white.opacity(0.66))
+                            .fixedSize(horizontal: false, vertical: true)
+                            .multilineTextAlignment(.leading)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    MiniDonutChart(
+                        slices: slices,
+                        diameter: 76,
+                        stroke: 14,
+                        trackColor: Color.white.opacity(0.12),
+                        centerText: topPercent,
+                        centerColor: .white
+                    )
+                }
+
+                Spacer().frame(height: 16)
+
+                Rectangle()
+                    .fill(Color.white.opacity(0.12))
+                    .frame(height: 0.8)
+
+                Spacer().frame(height: 12)
+
+                HStack(alignment: .center) {
+                    if loading {
+                        RoundedRectangle(cornerRadius: 4)
+                            .fill(Color.white.opacity(0.14))
+                            .frame(width: 150, height: 13)
+                    } else if let status {
+                        FigureText(status)
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(Palette.Brand.b500)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 8)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(Color.white.opacity(0.45))
+                }
+            }
+            .padding(20)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(red: 0.067, green: 0.075, blue: 0.082), in: .rect(cornerRadius: 24))
+        }
+        .buttonStyle(EarthPressStyle())
+    }
+}
+
+private struct GroundworksCard: View {
     @Environment(\.earth) private var theme
-    let title: String
-    let detail: String
+    let slices: [AllocationSlice]
     let status: String?
     let loading: Bool
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            HStack(alignment: .center) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(title)
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(theme.colors.textPrimary)
-                    FigureText(detail)
-                        .font(.system(size: 14))
-                        .foregroundStyle(theme.colors.textTertiary)
-                        .multilineTextAlignment(.leading)
-                    Spacer().frame(height: 3)
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .center, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text("DIRECTED BY STAKE")
+                            .font(.system(size: 9.5, weight: .bold))
+                            .tracking(1.1)
+                            .foregroundStyle(theme.colors.textTertiary)
+
+                        Spacer().frame(height: 6)
+
+                        Text("Groundworks Fund")
+                            .font(.system(size: 20, weight: .bold))
+                            .foregroundStyle(theme.colors.textPrimary)
+
+                        Spacer().frame(height: 4)
+
+                        Text("Weighted by your private ERTH stake")
+                            .font(.system(size: 13))
+                            .foregroundStyle(theme.colors.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .multilineTextAlignment(.leading)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    MiniDonutChart(
+                        slices: slices,
+                        diameter: 66,
+                        stroke: 12,
+                        trackColor: theme.colors.bgTertiary
+                    )
+                }
+
+                Spacer().frame(height: 15)
+
+                Rectangle()
+                    .fill(theme.colors.strokeSecondary)
+                    .frame(height: 0.8)
+
+                Spacer().frame(height: 12)
+
+                HStack(alignment: .center) {
                     if loading {
                         RoundedRectangle(cornerRadius: 4)
                             .fill(theme.colors.bgTertiary)
-                            .frame(width: 140, height: 12)
+                            .frame(width: 145, height: 13)
                     } else if let status {
                         FigureText(status)
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(theme.colors.accentInk)
-                            .multilineTextAlignment(.leading)
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(theme.colors.textPrimary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 8)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(theme.colors.textDisabled)
+                }
+            }
+            .padding(20)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(theme.colors.bgSecondary, in: .rect(cornerRadius: 24))
+        }
+        .buttonStyle(EarthPressStyle())
+    }
+}
+
+private struct ProposalsRowCard: View {
+    @Environment(\.earth) private var theme
+    let status: String?
+    let loading: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 14) {
+                Image(systemName: "scroll.fill")
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(theme.colors.textPrimary)
+                    .frame(width: 42, height: 42)
+                    .background(theme.colors.bgPrimary, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Proposals")
+                        .font(.system(size: 16.5, weight: .semibold))
+                        .foregroundStyle(theme.colors.textPrimary)
+
+                    if loading {
+                        RoundedRectangle(cornerRadius: 4)
+                            .fill(theme.colors.bgTertiary)
+                            .frame(width: 120, height: 12)
+                    } else {
+                        FigureText("Upgrades & parameters" + (status.map { " · \($0)" } ?? ""))
+                            .font(.system(size: 13))
+                            .foregroundStyle(theme.colors.textTertiary)
+                            .lineLimit(1)
                     }
                 }
-                Spacer(minLength: theme.space.x8)
+                Spacer(minLength: 8)
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(theme.colors.textDisabled)
             }
-            .padding(18)
+            .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(theme.colors.bgSecondary, in: .rect(cornerRadius: 20))
         }

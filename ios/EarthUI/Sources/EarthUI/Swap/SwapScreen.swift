@@ -1,22 +1,17 @@
 import BigInt
 import EarthCore
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
 
-/// Swap, against the chain's pools.
+/// Swap A — Cash App-inspired full-stage numpad swap against Earth's shielded ERTH/ANML pool.
 ///
-/// Two stacked panels for what goes in and what comes out, with a circular
-/// flip button straddling the seam. The button is the reason the panels are
-/// stacked rather than side by side — it has to sit on the boundary to read as
-/// reversing it.
-///
-/// Only ERTH/ANML. It is the one pool, and pairing arbitrary spokes would need
-/// a two-hop quote through the hub that this screen has no way to let you
-/// choose yet.
-///
-/// A note swap: ANML exists only as notes and the dex refuses it on every
-/// transparent leg, so both sides are shielded balances (MsgNoteSwap, proven
-/// on the phone). The quote is the chain's own (SimulateSwapExactIn, which
-/// settles pending LP rewards first), the pool maths the fallback.
+/// Zero stacked gray boxes, zero empty bottom void, zero keyboard popup lag:
+/// - Single direction pill (`ERTH ⇄ ANML`) + always-visible live exchange rate
+/// - Giant centered amount with live converted output and available balance beneath
+/// - Quick percentage + slippage cycle pills (`25% · 50% · Max · 1% slip`)
+/// - Built-in tactile keypad right above a full-width vibrant Earth green CTA
 struct SwapScreen: View {
     @Environment(\.earth) private var theme
     @Environment(AppModel.self) private var model
@@ -25,197 +20,309 @@ struct SwapScreen: View {
     @State private var erthIn = true
     @State private var amount = ""
     @State private var slippageBps = SwapScreen.defaultSlippageBps
-    /// The chain's figure for the current amount and direction, when it has one.
     @State private var simulated: (key: String, value: Dex.Simulated)?
 
-    /// The reverse button's diameter, needed to centre it on the seam.
-    private static let reverseSize: CGFloat = 48
-    /// What a swap costs at the node's minimum gas price. Derived from the gas
-    /// the swap actually broadcasts with rather than a copy of the number: this
-    /// is subtracted from the spendable balance, so a stale value lets the user
-    /// spend past what the fee needs.
     private static var feeUerth: BigInt {
         BigInt(Fees.forGas(PrivacyWallet.privateGasEstimate)) ?? 0
     }
-    /// Tolerances offered, in basis points.
-    ///
-    /// A short list rather than a free-text field. The useful range is narrow,
-    /// the failure modes at each end are opposite — too tight and it never
-    /// fills, too loose and a reordering takes the difference — and neither is
-    /// obvious from a number typed into a box.
     private static let slippageChoices = [50, 100, 300]
     private static let defaultSlippageBps = 100
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                Spacer().frame(height: theme.space.x16)
-                panels
-                details
-                if quote != nil && !erthIn {
-                    // The fee is paid from private ERTH whichever way the swap
-                    // goes.
-                    Spacer().frame(height: theme.space.x8)
-                    Text(noErthForFee
-                         ? "The network fee is paid in ERTH, and you hold too little private ERTH to pay it."
-                         : "The network fee is paid from your private ERTH.")
-                        .font(EarthType.caption)
-                        .foregroundStyle(noErthForFee ? theme.colors.textError : theme.colors.textTertiary)
+        VStack(spacing: 0) {
+            // Top direction toggle pill + always-visible live pool rate
+            VStack(spacing: 8) {
+                directionPill
+                if let rateLine = liveRateLine {
+                    FigureText(rateLine)
+                        .font(.system(size: 12.5, weight: .medium).monospacedDigit())
+                        .foregroundStyle(theme.colors.textTertiary)
                 }
-                Spacer().frame(height: theme.space.x24)
-                EarthButton(title: "Review swap") { review() }
-                    .disabled(quote == nil || (quote?.amountOut ?? 0) <= 0 || noErthForFee)
-                // No pool list here. Reserves and LP shares are what a
-                // liquidity provider needs; someone swapping needs the rate,
-                // the fee and what they get, all of which are above. Pools are
-                // one tap away in the bar.
-                Spacer().frame(height: theme.space.x32)
+            }
+            .padding(.top, 10)
+
+            Spacer(minLength: 10)
+
+            // Hero centered amount + live converted preview + available balance
+            VStack(spacing: 8) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(formattedDisplayAmount)
+                        .font(.system(size: 56, weight: .bold).monospacedDigit())
+                        .foregroundStyle(amount.isEmpty ? theme.colors.textDisabled : theme.colors.textPrimary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.42)
+                    Text(fromToken.symbol)
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(theme.colors.textTertiary)
+                }
+                .padding(.horizontal, 24)
+
+                // Live converted output
+                Group {
+                    if let quote, quote.amountOut > 0 {
+                        FigureText("≈ \(Amounts.fromBaseUnits(quote.amountOut)) \(toToken.symbol)")
+                            .font(.system(size: 17, weight: .bold).monospacedDigit())
+                            .foregroundStyle(theme.colors.accentInk)
+                    } else {
+                        FigureText("≈ 0 \(toToken.symbol)")
+                            .font(.system(size: 16, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(theme.colors.textDisabled)
+                    }
+                }
+
+                FigureText("Available: \(balanceText) \(fromToken.symbol)")
+                    .font(.system(size: 12.5, weight: .medium).monospacedDigit())
+                    .foregroundStyle(theme.colors.textTertiary)
+                    .padding(.top, 2)
+
+                if let warning = warningMessage {
+                    Text(warning)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(theme.colors.textError)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 24)
+                        .padding(.top, 2)
+                }
+            }
+
+            Spacer(minLength: 10)
+
+            // Quick fraction + slippage cycle pills
+            HStack(spacing: 8) {
+                quickChip("25%", disabled: spendable <= 0) { fillFraction(1, 4) }
+                quickChip("50%", disabled: spendable <= 0) { fillFraction(1, 2) }
+                quickChip("Max", disabled: spendable <= 0) { fillFraction(1, 1) }
+                quickChip("\(slippageLabel) slip") { cycleSlippage() }
             }
             .padding(.horizontal, theme.space.gutter)
+
+            Spacer().frame(height: 14)
+
+            // Built-in Cash App tactile numpad
+            SwapKeypad(
+                onDigit: appendKey,
+                onBackspace: backspaceKey,
+                onClear: { amount = "" }
+            )
+            .padding(.horizontal, 12)
+
+            Spacer().frame(height: 14)
+
+            // Full-width vibrant green CTA pinned cleanly at bottom
+            Button {
+                review()
+            } label: {
+                Text("Review Swap")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(canSubmit ? .white : theme.colors.textDisabled)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 54)
+                    .background(
+                        canSubmit ? Palette.Brand.b500 : theme.colors.bgSecondary,
+                        in: Capsule()
+                    )
+            }
+            .buttonStyle(EarthPressStyle())
+            .disabled(!canSubmit)
+            .padding(.horizontal, theme.space.gutter)
+            .padding(.bottom, 16)
         }
-        .refreshable { await model.refresh() }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(theme.colors.bgPrimary)
         .task(id: simulationKey) {
-            // Debounced: the chain is asked once the typing stops.
             guard let input = Token.erth.parse(amount), input > 0 else { return }
-            try? await Task.sleep(for: .milliseconds(400))
+            try? await Task.sleep(for: .milliseconds(350))
             if Task.isCancelled { return }
             let key = simulationKey
-            if let sim = await model.client.simulateSwapExactIn(offerDenom: fromToken.denom, offerAmount: input, askDenom: toToken.denom) {
+            if let sim = await model.client.simulateSwapExactIn(
+                offerDenom: fromToken.denom,
+                offerAmount: input,
+                askDenom: toToken.denom
+            ) {
                 simulated = (key, sim)
             }
         }
-        .background(theme.colors.bgPrimary)
-        .scrollContentBackground(.hidden)
-        .scrollDismissesKeyboard(.interactively)
     }
 
-    private var panels: some View {
-        VStack(spacing: theme.space.x8) {
-            payPanel
-                // Hung off the paying panel's bottom edge rather than placed
-                // by measuring it. The seam is that edge plus half the gap
-                // whatever the panel's height, and the amount chips change
-                // that height — so measuring is both unnecessary and the part
-                // that breaks.
-                .overlay(alignment: .bottom) { reverseButton }
-                // Over the panel below, so the ring covers the seam rather
-                // than being painted under it.
-                .zIndex(1)
-            receivePanel
-        }
-    }
+    // MARK: - Direction Pill
 
-    private var payPanel: some View {
-        SwapPanel(
-            label: "You pay",
-            symbol: fromToken.symbol,
-            icon: fromToken == .erth ? EarthAsset.erthLogo : EarthAsset.anml,
-            balance: model.balancesVisible ? Figures.when(model.has(.privacy), Figures.plain(fromUnits)) : "---",
-            value: $amount,
-            spendable: spendable,
-            onFraction: { numerator, denominator in
-                let units = spendable * BigInt(numerator) / BigInt(denominator)
-                amount = units > 0 ? Amounts.fromBaseUnits(units) : ""
-            }
-        )
-    }
-
-    private var receivePanel: some View {
-        SwapPanel(
-            label: "You receive",
-            symbol: toToken.symbol,
-            icon: toToken == .erth ? EarthAsset.erthLogo : EarthAsset.anml,
-            balance: model.balancesVisible ? Figures.when(model.has(.privacy), Figures.plain(toUnits)) : "---",
-            readOnlyValue: quote.map { Amounts.fromBaseUnits($0.amountOut) } ?? ""
-        )
-    }
-
-    /// Straddles the seam: half its height in each panel, which is what makes
-    /// it read as reversing them rather than as an action on the panel above.
-    /// The ring is the page colour, so it punches a hole through the seam
-    /// instead of sitting on top of it.
-    private var reverseButton: some View {
+    private var directionPill: some View {
         Button {
-            erthIn.toggle()
+            #if os(iOS)
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            #endif
+            withAnimation(.easeInOut(duration: 0.16)) {
+                erthIn.toggle()
+                amount = ""
+                simulated = nil
+            }
         } label: {
-            VectorGlyph(pathData: TabGlyphPaths.swapVertical)
-                .foregroundStyle(theme.colors.textPrimary)
-                .frame(width: 18, height: 18)
-                .frame(width: Self.reverseSize - 6, height: Self.reverseSize - 6)
-                .background(theme.colors.bgSecondary, in: .circle)
-                .padding(3)
-                .background(theme.colors.bgPrimary, in: .circle)
+            HStack(spacing: 12) {
+                HStack(spacing: 6) {
+                    tokenIcon(fromToken)
+                    Text(fromToken.symbol)
+                        .font(.system(size: 14.5, weight: .bold))
+                        .foregroundStyle(theme.colors.textPrimary)
+                }
+
+                Image(systemName: "arrow.left.arrow.right")
+                    .font(.system(size: 12.5, weight: .bold))
+                    .foregroundStyle(theme.colors.accentInk)
+
+                HStack(spacing: 6) {
+                    tokenIcon(toToken)
+                    Text(toToken.symbol)
+                        .font(.system(size: 14.5, weight: .bold))
+                        .foregroundStyle(theme.colors.textPrimary)
+                }
+            }
+            .padding(.horizontal, 18)
+            .frame(height: 42)
+            .background(theme.colors.bgSecondary, in: Capsule())
         }
         .buttonStyle(EarthPressStyle())
-        // Aligned bottom-to-bottom, so this moves its centre down to the
-        // panel's edge and then half the gap further.
-        .offset(y: Self.reverseSize / 2 + theme.space.x8 / 2)
     }
 
     @ViewBuilder
-    private var details: some View {
-        if let quote {
-            Spacer().frame(height: theme.space.x16)
-            EarthDetailRow(label: "Fee", value: "\(Amounts.fromBaseUnits(quote.feeErth)) ERTH")
-            EarthDetailRow(label: "Price impact",
-                           value: String(format: "%.2f%%", quote.priceImpact * 100))
-            // The number that actually goes on chain. The quote above is what
-            // the pool would pay right now; this is the floor the transaction
-            // refuses to go below, and it is the only one of the two that is
-            // enforced — so it is worth showing rather than leaving implied by
-            // a tolerance setting.
-            EarthDetailRow(
-                label: "Minimum received",
-                value: "\(Amounts.fromBaseUnits(minimumOut)) \(toToken.symbol)"
-            )
+    private func tokenIcon(_ token: Token) -> some View {
+        (token == .erth ? EarthAsset.erthLogo : EarthAsset.anml)?
+            .resizable()
+            .scaledToFit()
+            .frame(width: 21, height: 21)
+    }
 
-            Spacer().frame(height: theme.space.x12)
-            HStack(spacing: theme.space.x8) {
-                Text("Max slippage")
-                    .font(EarthType.bodySmall)
-                    .foregroundStyle(theme.colors.textTertiary)
-                Spacer()
-                ForEach(Self.slippageChoices, id: \.self) { bps in
-                    SlippageChip(bps: bps, selected: bps == slippageBps) { slippageBps = bps }
-                }
-            }
+    private func quickChip(_ label: String, disabled: Bool = false, action: @escaping () -> Void) -> some View {
+        Button {
+            #if os(iOS)
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            #endif
+            action()
+        } label: {
+            Text(label)
+                .font(.system(size: 12.5, weight: .semibold).monospacedDigit())
+                .foregroundStyle(disabled ? theme.colors.textDisabled : theme.colors.textPrimary)
+                .frame(maxWidth: .infinity)
+                .frame(height: 34)
+                .background(theme.colors.bgSecondary, in: Capsule())
+        }
+        .buttonStyle(EarthPressStyle())
+        .disabled(disabled)
+    }
 
-            // Small pools move a long way on an ordinary trade, so a tolerance
-            // under the impact the quote already shows will simply fail. Said
-            // here rather than left to the chain, which reports it as a
-            // rejected transaction after the fee is spent.
-            if quote.priceImpact * 10_000 > Double(slippageBps) {
-                Spacer().frame(height: theme.space.x8)
-                Text("This trade moves the price more than your tolerance allows, so it will be rejected. Raise the tolerance or trade a smaller amount.")
-                    .font(EarthType.caption)
-                    .foregroundStyle(theme.colors.textError)
-            }
+    // MARK: - Keypad Editing
+
+    private func appendKey(_ key: String) {
+        if key == "." {
+            if amount.contains(".") { return }
+            amount = amount.isEmpty ? "0." : amount + "."
+            return
+        }
+        if amount == "0" {
+            amount = key
+            return
+        }
+        if let dotIdx = amount.firstIndex(of: ".") {
+            let decimals = amount.distance(from: amount.index(after: dotIdx), to: amount.endIndex)
+            if decimals >= 6 { return }
+        }
+        if amount.count >= 14 { return }
+        amount = Amounts.filterAmountInput(amount + key, previous: amount)
+    }
+
+    private func backspaceKey() {
+        guard !amount.isEmpty else { return }
+        amount.removeLast()
+    }
+
+    private func fillFraction(_ numerator: Int, _ denominator: Int) {
+        let units = spendable * BigInt(numerator) / BigInt(denominator)
+        amount = units > 0 ? Amounts.fromBaseUnits(units) : ""
+    }
+
+    private func cycleSlippage() {
+        if let idx = Self.slippageChoices.firstIndex(of: slippageBps) {
+            slippageBps = Self.slippageChoices[(idx + 1) % Self.slippageChoices.count]
+        } else {
+            slippageBps = Self.defaultSlippageBps
         }
     }
 
-    // MARK: - the trade
+    // MARK: - Formatting & Quote
+
+    private var formattedDisplayAmount: String {
+        guard !amount.isEmpty else { return "0" }
+        let parts = amount.split(separator: ".", omittingEmptySubsequences: false)
+        let wholeRaw = String(parts.first ?? "0")
+        let wholeFormatted: String
+        if let n = Int64(wholeRaw) {
+            wholeFormatted = Figures.grouped(n)
+        } else {
+            wholeFormatted = wholeRaw
+        }
+        if parts.count > 1 {
+            return "\(wholeFormatted).\(parts[1])"
+        }
+        return wholeFormatted
+    }
+
+    private var balanceText: String {
+        model.balancesVisible ? Figures.when(model.has(.privacy), Figures.plain(fromUnits)) : "---"
+    }
+
+    private var slippageLabel: String {
+        slippageBps % 100 == 0 ? "\(slippageBps / 100)%" : String(format: "%.1f%%", Double(slippageBps) / 100)
+    }
+
+    private var liveRateLine: String? {
+        guard let pool,
+              let erth = BigInt(pool.erthReserve), erth > 0,
+              let token = BigInt(pool.tokenReserve), token > 0
+        else { return nil }
+        let wholeErth = (erth + token / 2) / token
+        let rateStr = wholeErth > 0
+            ? Figures.grouped(Int64(clamping: wholeErth))
+            : Figures.plain(erth * 1_000_000 / token)
+        let feePct = NSDecimalNumber(decimal: model.swapFeePercent).doubleValue
+        let feeStr = String(format: "%.1f%%", feePct)
+        return "1 ANML ≈ \(rateStr) ERTH · \(feeStr) fee"
+    }
+
+    private var warningMessage: String? {
+        if noErthForFee, quote != nil {
+            return "Network fee is paid in private ERTH — insufficient ERTH balance."
+        }
+        if let input = Token.erth.parse(amount), input > spendable, model.has(.privacy) {
+            return "Exceeds spendable \(fromToken.symbol) balance."
+        }
+        if let quote, quote.priceImpact * 10_000 > Double(slippageBps) {
+            return String(
+                format: "Price impact (%.1f%%) exceeds %@ slippage. Tap slip to raise.",
+                quote.priceImpact * 100,
+                slippageLabel
+            )
+        }
+        return nil
+    }
+
+    private var canSubmit: Bool {
+        guard let input = Token.erth.parse(amount), input > 0,
+              let quote, quote.amountOut > 0,
+              !noErthForFee
+        else { return false }
+        if model.has(.privacy), input > spendable { return false }
+        return true
+    }
 
     private var fromToken: Token { erthIn ? .erth : .anml }
     private var toToken: Token { erthIn ? .anml : .erth }
-    // Shielded balances: both legs of a note swap are notes.
     private var fromUnits: BigInt { BigInt(model.displayShielded(fromToken.denom)) }
-    private var toUnits: BigInt { BigInt(model.displayShielded(toToken.denom)) }
-
     private var simulationKey: String { "\(erthIn)/\(amount)" }
 
-    /// What can actually be swapped.
-    ///
-    /// The fee is always paid in ERTH, so selling ERTH has to leave it behind —
-    /// a "max" that spends the fee too produces a transaction the ante handler
-    /// rejects, which costs a round trip to discover. Selling ANML, the whole
-    /// balance is available and the ERTH for the fee has to already be there.
     private var spendable: BigInt {
         erthIn ? max(0, fromUnits - Self.feeUerth) : fromUnits
     }
 
-    /// Selling ANML, the fee still needs an ERTH note.
     private var noErthForFee: Bool { !erthIn && BigInt(model.shieldedErth) < Self.feeUerth }
-
     private var pool: Dex.Pool? { model.pool(for: .anml) }
 
     private var quote: SwapQuote? {
@@ -234,15 +341,6 @@ struct SwapScreen: View {
         return SwapMath.withChain(local, chainOut: chain?.amountOut, chainFee: chain?.feeErth)
     }
 
-    /// The floor the swap will accept, given a tolerance in basis points.
-    ///
-    /// The quote is computed against reserves read a moment ago, and anything
-    /// landing in a block before this one moves them. Without a floor the chain
-    /// fills at whatever price results; with the floor set at the quote itself,
-    /// an unrelated transaction in the same block fails the swap.
-    ///
-    /// Truncating division, so rounding always moves the floor down. Rounding
-    /// up would quote a minimum the chain might refuse by a single unit.
     private var minimumOut: BigInt {
         guard let quote else { return 0 }
         return quote.amountOut * BigInt(10_000 - slippageBps) / BigInt(10_000)
@@ -269,20 +367,18 @@ struct SwapScreen: View {
             isPrivate: true
         )
 
-        // The network fee is paid from an ERTH note either way (for ERTH in,
-        // the same notes being spent; for ANML in, an ERTH note beside them).
         tx.requestPrivate(.private(
             action: "Swap",
             rows: [
                 ("You pay", paying),
                 ("You receive", "\(Amounts.fromBaseUnits(quote.amountOut)) \(toToken.symbol)"),
-                ("Minimum", "\(Amounts.fromBaseUnits(floor)) \(toToken.symbol)"),
+                ("Minimum (\(slippageLabel) slip)", "\(Amounts.fromBaseUnits(floor)) \(toToken.symbol)"),
+                ("Price impact", String(format: "%.2f%%", quote.priceImpact * 100)),
                 ("Pool fee", "\(Amounts.fromBaseUnits(quote.feeErth)) ERTH"),
                 ("Network fee (estimate)", "\(Token.erth.format(Fees.forGas(PrivacyWallet.privateGasEstimate))) ERTH, shielded"),
             ],
             optimistic: opt
         ), onSuccess: { amount = "" }) { w in
-            // An amount past a note's range is refused, never trapped on.
             guard let amountIn = UInt64(input.description), amountIn <= UInt64(Int64.max),
                   let minOut = UInt64(floor.description), minOut <= UInt64(Int64.max) else {
                 throw PrivacyError("that amount is more than one note can hold")
@@ -292,72 +388,70 @@ struct SwapScreen: View {
     }
 }
 
-/// One side of the trade.
-struct SwapPanel: View {
+// MARK: - Cash App-Style Tactile Numpad
+
+private struct SwapKeypad: View {
     @Environment(\.earth) private var theme
+    let onDigit: (String) -> Void
+    let onBackspace: () -> Void
+    let onClear: () -> Void
 
-    let label: String
-    let symbol: String
-    /// The token's own mark, in its own colours — never tinted.
-    let icon: Image?
-    let balance: String
-
-    var value: Binding<String>?
-    /// Non-nil on the paying side, with the fee already set aside.
-    var spendable: BigInt?
-    var onFraction: ((Int, Int) -> Void)?
-    var readOnlyValue: String?
+    private let rows: [[String]] = [
+        ["1", "2", "3"],
+        ["4", "5", "6"],
+        ["7", "8", "9"],
+        [".", "0", "⌫"],
+    ]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                EarthLabel(label)
-                Spacer()
-                FigureText("Balance \(balance)")
-                    .font(EarthType.caption)
-                    .foregroundStyle(theme.colors.textTertiary)
-            }
-
-            Spacer().frame(height: theme.space.x8)
-
-            HStack(spacing: 0) {
-                if let value {
-                    TextField("0", text: value)
-                        .font(.system(size: 32, weight: .bold).monospacedDigit())
-                        .foregroundStyle(theme.colors.textPrimary)
-                        .keyboardType(.decimalPad)
-                        .onChange(of: value.wrappedValue) { previous, new in
-                            value.wrappedValue = Amounts.filterAmountInput(new, previous: previous)
+        VStack(spacing: 4) {
+            ForEach(rows, id: \.self) { row in
+                HStack(spacing: 4) {
+                    ForEach(row, id: \.self) { key in
+                        if key == "⌫" {
+                            Button {
+                                tapHaptic()
+                                onBackspace()
+                            } label: {
+                                Image(systemName: "delete.left")
+                                    .font(.system(size: 20, weight: .semibold))
+                                    .foregroundStyle(theme.colors.textPrimary)
+                                    .frame(maxWidth: .infinity)
+                                    .frame(height: 54)
+                                    .contentShape(.rect)
+                            }
+                            .buttonStyle(EarthPressStyle())
+                            .simultaneousGesture(
+                                LongPressGesture(minimumDuration: 0.45).onEnded { _ in
+                                    tapHaptic()
+                                    onClear()
+                                }
+                            )
+                            .accessibilityLabel("Delete")
+                        } else {
+                            Button {
+                                tapHaptic()
+                                onDigit(key)
+                            } label: {
+                                Text(key)
+                                    .font(.system(size: 26, weight: .semibold).monospacedDigit())
+                                    .foregroundStyle(theme.colors.textPrimary)
+                                    .frame(maxWidth: .infinity)
+                                    .frame(height: 54)
+                                    .contentShape(.rect)
+                            }
+                            .buttonStyle(EarthPressStyle())
                         }
-                } else {
-                    Text(readOnlyValue?.isEmpty == false ? readOnlyValue! : "0")
-                        .font(.system(size: 32, weight: .bold).monospacedDigit())
-                        .foregroundStyle(readOnlyValue?.isEmpty == false ? theme.colors.textPrimary : theme.colors.textDisabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                Spacer().frame(width: theme.space.x12)
-                icon?.resizable().scaledToFit().frame(width: 24, height: 24)
-                Spacer().frame(width: theme.space.x8)
-                Text(symbol)
-                    .font(EarthType.body).fontWeight(.semibold)
-                    .foregroundStyle(theme.colors.textPrimary)
-            }
-
-            // Only on the side being spent, and only when there is something
-            // to spend. Shortcuts over a zero balance are two controls that do
-            // nothing, on the screen where a new wallet spends most of its
-            // time.
-            if let spendable, spendable > 0 {
-                Spacer().frame(height: theme.space.x12)
-                HStack(spacing: theme.space.x8) {
-                    AmountChip(label: "50%") { onFraction?(1, 2) }
-                    AmountChip(label: "Max") { onFraction?(1, 1) }
+                    }
                 }
             }
         }
-        .padding(theme.space.x16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(theme.colors.bgSecondary, in: .rect(cornerRadius: 20))
+    }
+
+    private func tapHaptic() {
+        #if os(iOS)
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        #endif
     }
 }
 
@@ -374,29 +468,6 @@ struct AmountChip: View {
                 .padding(.horizontal, theme.space.x12)
                 .padding(.vertical, theme.space.x4)
                 .background(theme.colors.secondaryButtonBg, in: .capsule)
-        }
-        .buttonStyle(.plain)
-    }
-}
-
-struct SlippageChip: View {
-    @Environment(\.earth) private var theme
-    let bps: Int
-    let selected: Bool
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Text(bps % 100 == 0 ? "\(bps / 100)%" : String(format: "%.1f%%", Double(bps) / 100))
-                .font(EarthType.caption)
-                .fontWeight(selected ? .semibold : .regular)
-                .foregroundStyle(selected ? theme.colors.secondaryButtonFg : theme.colors.textTertiary)
-                .padding(.horizontal, theme.space.x12)
-                .padding(.vertical, theme.space.x4)
-                .background(
-                    selected ? theme.colors.secondaryButtonBg : theme.colors.bgSecondary,
-                    in: .capsule
-                )
         }
         .buttonStyle(.plain)
     }

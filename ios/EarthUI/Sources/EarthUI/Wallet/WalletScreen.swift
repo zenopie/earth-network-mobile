@@ -278,27 +278,85 @@ struct HomeActions: View {
                 )
             }
             HStack(spacing: 10) {
-                ActionPillButton(
-                    label: "Receive",
-                    style: .neutral,
-                    height: 50,
-                    action: onReceive
-                )
-                ActionPillButton(
+                WalletActionTile(
                     label: "Send",
-                    style: .primaryDark,
-                    height: 50,
+                    systemImage: "arrow.up",
+                    style: .obsidian,
                     action: onSend
                 )
-                ActionPillButton(
+                WalletActionTile(
+                    label: "Receive",
+                    systemImage: "arrow.down",
+                    style: .whiteHairline,
+                    action: onReceive
+                )
+                WalletActionTile(
                     label: "Swap",
-                    style: .neutral,
-                    height: 50,
+                    systemImage: "arrow.left.arrow.right",
+                    style: .mistEmerald,
                     action: onSwap
                 )
             }
         }
         .animation(.easeOut(duration: 0.2), value: showHero)
+    }
+}
+
+/// Tactile squircle action tile for the Wallet home screen (Option D).
+private struct WalletActionTile: View {
+    @Environment(\.earth) private var theme
+
+    enum Style { case obsidian, whiteHairline, mistEmerald }
+
+    let label: String
+    let systemImage: String
+    let style: Style
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 7) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundStyle(iconColor)
+                Text(label)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(labelColor)
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 74)
+            .background(backgroundColor, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .overlay {
+                if style == .whiteHairline {
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .stroke(theme.colors.strokeSecondary, lineWidth: 1)
+                }
+            }
+        }
+        .buttonStyle(EarthPressStyle())
+    }
+
+    private var backgroundColor: Color {
+        switch style {
+        case .obsidian: return Color(red: 0.067, green: 0.075, blue: 0.082)
+        case .whiteHairline: return theme.colors.bgPrimary
+        case .mistEmerald: return theme.colors.bgSecondary
+        }
+    }
+
+    private var iconColor: Color {
+        switch style {
+        case .obsidian: return .white
+        case .whiteHairline: return theme.colors.textPrimary
+        case .mistEmerald: return theme.colors.accentInk
+        }
+    }
+
+    private var labelColor: Color {
+        switch style {
+        case .obsidian: return .white
+        case .whiteHairline, .mistEmerald: return theme.colors.textPrimary
+        }
     }
 }
 
