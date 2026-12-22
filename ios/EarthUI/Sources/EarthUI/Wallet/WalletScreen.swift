@@ -16,6 +16,7 @@ struct WalletScreen: View {
 
     @State private var sending = WalletScreen.initialDemoSheet == "send"
     @State private var receiving = WalletScreen.initialDemoSheet == "receive"
+    @State private var swapping = WalletScreen.initialDemoSheet == "swap"
     @State private var registering = false
     /// The coin whose sheet is open.
     @State private var coin: CoinPick?
@@ -68,6 +69,7 @@ struct WalletScreen: View {
             HomeActions(
                 onReceive: { receiving = true },
                 onSend: { sending = true },
+                onSwap: { swapping = true },
                 onRegister: { registering = true }
             )
             .padding(.horizontal, 20)
@@ -82,6 +84,7 @@ struct WalletScreen: View {
         #endif
         .sheet(isPresented: $sending) { SendSheet().earthThemed() }
         .sheet(isPresented: $receiving) { ReceiveSheet().earthThemed() }
+        .sheet(isPresented: $swapping) { SwapSheet().earthThemed() }
         .sheet(isPresented: $registering) { RegistrationSheet().earthThemed() }
         .sheet(item: $coin) { CoinSheet(denom: $0.denom).earthThemed() }
         .sheet(isPresented: $handleOpen) { HandleScreen().earthThemed() }
@@ -251,6 +254,7 @@ struct HomeActions: View {
 
     let onReceive: () -> Void
     let onSend: () -> Void
+    let onSwap: () -> Void
     let onRegister: () -> Void
 
     private var notRegistered: Bool { !model.isRegistered }
@@ -273,7 +277,7 @@ struct HomeActions: View {
                     action: notRegistered ? onRegister : { requestAnmlClaim(model, tx) }
                 )
             }
-            HStack(spacing: 12) {
+            HStack(spacing: 10) {
                 ActionPillButton(
                     label: "Receive",
                     style: .neutral,
@@ -286,9 +290,39 @@ struct HomeActions: View {
                     height: 50,
                     action: onSend
                 )
+                ActionPillButton(
+                    label: "Swap",
+                    style: .neutral,
+                    height: 50,
+                    action: onSwap
+                )
             }
         }
         .animation(.easeOut(duration: 0.2), value: showHero)
+    }
+}
+
+/// Modal presentation of `SwapScreen` launched from the Wallet home actions.
+private struct SwapSheet: View {
+    @Environment(\.earth) private var theme
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            SwapScreen()
+                .navigationTitle("Swap")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button { dismiss() } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundStyle(theme.colors.textPrimary)
+                        }
+                        .accessibilityLabel("Close")
+                    }
+                }
+        }
     }
 }
 
