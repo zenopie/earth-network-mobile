@@ -60,6 +60,13 @@ struct AppsScreen: View {
                 activeURL = nil
             }
         }
+        #if targetEnvironment(simulator)
+        .task {
+            if let raw = UserDefaults.standard.string(forKey: "demoAppURL"), !raw.isEmpty {
+                open(raw)
+            }
+        }
+        #endif
     }
 
     // MARK: - Compact Safari-Style URL Pill

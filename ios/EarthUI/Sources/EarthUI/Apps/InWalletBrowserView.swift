@@ -527,14 +527,14 @@ private struct EarthWebViewRepresentable: UIViewRepresentable {
         bridge.webView = webView
         context.coordinator.bridge = bridge
         context.coordinator.observe(webView)
-        webView.load(URLRequest(url: initialURL))
+        webView.load(URLRequest(url: initialURL, cachePolicy: .reloadRevalidatingCacheData))
         return webView
     }
 
     func updateUIView(_ webView: WKWebView, context: Context) {
         if context.coordinator.lastReloadTrigger != reloadTrigger {
             context.coordinator.lastReloadTrigger = reloadTrigger
-            webView.reload()
+            webView.reloadFromOrigin()
         }
         if context.coordinator.lastBackTrigger != navigateBackTrigger {
             context.coordinator.lastBackTrigger = navigateBackTrigger
@@ -542,7 +542,7 @@ private struct EarthWebViewRepresentable: UIViewRepresentable {
         }
         if let target = navigateToURL {
             DispatchQueue.main.async { self.navigateToURL = nil }
-            webView.load(URLRequest(url: target))
+            webView.load(URLRequest(url: target, cachePolicy: .reloadRevalidatingCacheData))
         }
     }
 
@@ -630,6 +630,12 @@ private struct EarthWebViewRepresentable: UIViewRepresentable {
             let ns = error as NSError
             if ns.domain == NSURLErrorDomain && ns.code == NSURLErrorCancelled { return }
             Task { @MainActor in parent.onErrorChange(error.localizedDescription) }
+        }
+
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            // iOS jetsams backgrounded WKWebView renderers, which leaves a blank screen
+            // until reloaded. Recover automatically.
+            webView.reload()
         }
 
         func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
