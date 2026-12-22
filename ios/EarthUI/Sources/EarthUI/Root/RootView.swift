@@ -57,7 +57,7 @@ public struct RootView: View {
 }
 
 public enum Tab: String, CaseIterable, Hashable {
-    case wallet, earn, swap, govern
+    case wallet, earn, swap, govern, apps
 
     public var label: String { rawValue.capitalized }
 
@@ -90,6 +90,7 @@ public enum Tab: String, CaseIterable, Hashable {
         case .earn: "chart.line.uptrend.xyaxis"
         case .swap: "arrow.left.arrow.right"
         case .govern: "person.3"
+        case .apps: "safari"
         }
     }
 }
@@ -150,6 +151,7 @@ struct TabsView: View {
                 case .earn: EarnScreen()
                 case .swap: SwapScreen()
                 case .govern: GovernScreen()
+                case .apps: AppsScreen()
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

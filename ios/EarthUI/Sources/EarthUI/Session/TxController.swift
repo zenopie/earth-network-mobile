@@ -150,6 +150,7 @@ public final class TxController {
     private var build: ((EarthKey) async throws -> [ProtoAny])?
     private var runPrivate: ((PrivacyWallet) async throws -> TxResult)?
     private var onSuccess: (() async -> Void)?
+    private var onCompletion: ((Result<String, Error>) -> Void)?
 
     public init() {}
 
@@ -186,7 +187,31 @@ public final class TxController {
         self.build = nil
         self.runPrivate = run
         self.onSuccess = onSuccess
+        self.onCompletion = nil
         pending = d
+    }
+
+    /// Presents the native confirmation sheet for a private transaction and awaits
+    /// the outcome (`txHash`), throwing on user cancel or chain/proving failure.
+    public func requestPrivateAwait(
+        _ details: Details,
+        run: @escaping (PrivacyWallet) async throws -> TxResult
+    ) async throws -> String {
+        guard gate.present(details.id) else {
+            throw PrivacyError("Another transaction is already in progress.")
+        }
+        endGasWait()
+        var d = details
+        d.shielded = true
+        return try await withCheckedThrowingContinuation { cont in
+            self.build = nil
+            self.runPrivate = run
+            self.onSuccess = nil
+            self.onCompletion = { result in
+                cont.resume(with: result)
+            }
+            self.pending = d
+        }
     }
 
     /// Reports a failure that happened before any sheet (a read the action needed, a quote): nothing was sent.
@@ -199,11 +224,14 @@ public final class TxController {
         guard !gate.sending else { return }
         gate.cancel()
         endGasWait()
+        let completion = onCompletion
         pending = nil
         build = nil
         runPrivate = nil
         onSuccess = nil
+        onCompletion = nil
         gasError = nil
+        completion?(.failure(PrivacyError("Transaction declined.")))
     }
 
     /// Stops showing a gas wait; the wait itself stops at its next poll
@@ -325,6 +353,8 @@ public final class TxController {
         // and refreshes. Which block, when known, and the hash otherwise.
         var sent = true
         var landed: (hash: String?, height: UInt64?) = (nil, nil)
+        let completion = onCompletion
+        onCompletion = nil
         do {
             let hash: String
             if let runPrivate {
@@ -344,13 +374,14 @@ public final class TxController {
                 model.applyOptimistic(opt)
             }
             outcome = .succeeded(action: details.action, hash: hash)
+            completion?(.success(hash))
         } catch let e as PrivateTxEngine.FeeAboveQuote {
             // Nothing was proven or sent: show the sheet again at the chain's
             // fee, saying so. The same request, so the gate allows it.
             var again = details
             again.feeOverride = e.fee
             again.reask = TxGate.reaskNote(fee: e.fee, shown: e.shown)
-            self.build = build; self.runPrivate = runPrivate; self.onSuccess = onSuccess
+            self.build = build; self.runPrivate = runPrivate; self.onSuccess = onSuccess; self.onCompletion = completion
             _ = gate.reask(details.id)
             pending = again
             return
@@ -366,23 +397,29 @@ public final class TxController {
                 model.applyOptimistic(opt)
             }
             outcome = .unconfirmed(action: details.action, hash: hash)
+            completion?(.success(hash))
         } catch let error where details.registration != nil && TxGate.duplicateRegistration(error) {
             // Refused at CheckTx as already registered. If this wallet's
             // registration is live, it is a duplicate of one that landed.
             await model.syncPrivacy()
             if model.identityStatus == .live {
                 outcome = .alreadyDone(action: details.action, note: "This wallet is already registered. The chain refused a second copy of the registration, so nothing more was sent or paid.")
+                completion?(.failure(PrivacyError("Already registered.")))
             } else {
                 settled = false
                 sent = false
-                outcome = .failed(action: details.action, reason: model.describe(error))
+                let reason = model.describe(error)
+                outcome = .failed(action: details.action, reason: reason)
+                completion?(.failure(PrivacyError(reason)))
             }
         } catch {
             settled = false
             // Failed in its block: its fee was paid all the same.
             if case EarthClient.Error.executionFailed = error {} else { sent = false }
             if runPrivate != nil { model.publishPrivacy() }
-            outcome = .failed(action: details.action, reason: model.describe(error))
+            let reason = model.describe(error)
+            outcome = .failed(action: details.action, reason: reason)
+            completion?(.failure(PrivacyError(reason)))
         }
         // The outcome shows now. The refresh after it waits for the tx's
         // block to reach the wallet, then does a full sync and the public
