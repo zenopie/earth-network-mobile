@@ -58,10 +58,14 @@ struct InWalletBrowserView: View {
         (currentURL.host ?? currentURL.absoluteString).replacingOccurrences(of: "^www\\.", with: "", options: .regularExpression)
     }
 
-    /// Subtle dark chrome for dark-mode apps like `zoo.casino`, light chrome matching Earth Wallet otherwise.
+    /// Subtle dark chrome for dark-mode apps like `zoo.erth.network` / `zoo.casino`, light chrome matching Earth Wallet otherwise.
     private var prefersDarkChrome: Bool {
         let host = (currentURL.host ?? "").lowercased()
-        return host == "zoo.casino" || host.hasSuffix(".zoo.casino")
+        return host == "zoo.casino"
+            || host.hasSuffix(".zoo.casino")
+            || host == "zoo.erth.network"
+            || host == "zoo-casino.pages.dev"
+            || host.hasSuffix(".zoo-casino.pages.dev")
     }
 
     private var chromeBg: Color {

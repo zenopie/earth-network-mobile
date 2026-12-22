@@ -70,7 +70,7 @@ struct AppsScreen: View {
                 .font(.system(size: 15, weight: .medium))
                 .foregroundStyle(theme.colors.textTertiary)
 
-            TextField("Enter app URL (e.g. zoo.casino)", text: $urlInput)
+            TextField("Enter app URL (e.g. zoo.erth.network)", text: $urlInput)
                 .focused($searchFocused)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
@@ -104,7 +104,7 @@ struct AppsScreen: View {
 
     private var featuredZooCasinoCard: some View {
         Button {
-            open("https://zoo.casino")
+            open("https://zoo.erth.network")
         } label: {
             ZStack(alignment: .topLeading) {
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
@@ -134,7 +134,7 @@ struct AppsScreen: View {
 
                         Spacer()
 
-                        Text("zoo.casino")
+                        Text("zoo.erth.network")
                             .font(.system(size: 11, weight: .medium, design: .monospaced))
                             .foregroundStyle(Color.white.opacity(0.65))
                             .padding(.horizontal, 9)
