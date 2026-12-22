@@ -2,7 +2,7 @@ import EarthCore
 import SwiftUI
 
 /// The Apps tab inside Earth Wallet — a refined, zero-clutter launcher and `window.earth`
-/// browser for Earth Network apps (starting with `zoo.casino` and `erth.network`).
+/// browser for Earth Network web apps.
 struct AppsScreen: View {
     @Environment(\.earth) private var theme
     @State private var urlInput: String = ""
@@ -40,7 +40,6 @@ struct AppsScreen: View {
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: theme.space.x20) {
                 urlSearchBar
-                featuredZooCasinoCard
                 ecosystemSection
                 if !perms.recents.isEmpty {
                     recentsSection(perms.recents)
@@ -77,7 +76,7 @@ struct AppsScreen: View {
                 .font(.system(size: 15, weight: .medium))
                 .foregroundStyle(theme.colors.textTertiary)
 
-            TextField("Enter app URL (e.g. zoo.erth.network)", text: $urlInput)
+            TextField("Enter app URL (e.g. erth.network)", text: $urlInput)
                 .focused($searchFocused)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
@@ -105,100 +104,6 @@ struct AppsScreen: View {
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .stroke(searchFocused ? theme.colors.accentBorder : theme.colors.strokeSecondary, lineWidth: 1)
         )
-    }
-
-    // MARK: - Featured App Hero Card: Zoo Casino
-
-    private var featuredZooCasinoCard: some View {
-        Button {
-            open("https://zoo.erth.network")
-        } label: {
-            ZStack(alignment: .topLeading) {
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [
-                                Color(red: 0.05, green: 0.14, blue: 0.11),
-                                Color(red: 0.08, green: 0.22, blue: 0.17),
-                                Color(red: 0.04, green: 0.10, blue: 0.08),
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-
-                VStack(alignment: .leading, spacing: 14) {
-                    HStack(alignment: .center) {
-                        HStack(spacing: 8) {
-                            Image(systemName: "crown.fill")
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(Color(red: 0.87, green: 0.72, blue: 0.36))
-                            Text("FEATURED APP")
-                                .font(.system(size: 10, weight: .bold))
-                                .tracking(1.6)
-                                .foregroundStyle(Color(red: 0.87, green: 0.72, blue: 0.36))
-                        }
-
-                        Spacer()
-
-                        Text("zoo.erth.network")
-                            .font(.system(size: 11, weight: .medium, design: .monospaced))
-                            .foregroundStyle(Color.white.opacity(0.65))
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 4)
-                            .background(Color.white.opacity(0.10), in: Capsule())
-                    }
-
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Zoo Casino")
-                            .font(.system(size: 26, weight: .semibold, design: .serif))
-                            .foregroundStyle(Color(red: 0.96, green: 0.94, blue: 0.89))
-
-                        Text("Private weekly ANML lottery powered by Earth zero-knowledge personhood proofs.")
-                            .font(.system(size: 13.5))
-                            .foregroundStyle(Color.white.opacity(0.74))
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-
-                    HStack(spacing: 8) {
-                        Text("Open App")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(Color(red: 0.05, green: 0.12, blue: 0.09))
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 8)
-                            .background(
-                                LinearGradient(
-                                    colors: [
-                                        Color(red: 0.91, green: 0.78, blue: 0.45),
-                                        Color(red: 0.78, green: 0.61, blue: 0.25),
-                                    ],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                ),
-                                in: Capsule()
-                            )
-
-                        Spacer()
-
-                        HStack(spacing: 5) {
-                            Image(systemName: "checkmark.shield.fill")
-                                .font(.system(size: 11))
-                            Text("Anonymous")
-                                .font(.system(size: 11.5, weight: .medium))
-                        }
-                        .foregroundStyle(Color(red: 0.44, green: 0.85, blue: 0.64))
-                    }
-                    .padding(.top, 2)
-                }
-                .padding(20)
-            }
-            .overlay(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .stroke(Color(red: 0.83, green: 0.65, blue: 0.28).opacity(0.35), lineWidth: 0.8)
-            )
-            .shadow(color: Color.black.opacity(0.12), radius: 14, y: 6)
-        }
-        .buttonStyle(.plain)
     }
 
     // MARK: - Ecosystem Directory

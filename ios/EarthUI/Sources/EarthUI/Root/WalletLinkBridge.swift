@@ -6,7 +6,7 @@ import UIKit
 
 /// External app deep-link bridge (`earthwallet://v1/...`).
 ///
-/// Allows third-party apps on the same device (such as Zoo Casino) to request:
+/// Allows third-party apps on the same device to request:
 /// - `connect?scope=fvk|ivk|identity` — grants read-only identity plus an optional
 ///   Orchard-grade viewing key (`erthfvk1...` or `erthivk1...`) so the app can
 ///   scan live shielded balances directly against the privacy indexer with zero

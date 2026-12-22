@@ -6,7 +6,7 @@ import UIKit
 import WebKit
 #endif
 
-/// Full-canvas, zero-clutter in-wallet browser for Earth Network web apps (`zoo.erth.network`, `zoo.casino`, `erth.network`).
+/// Full-canvas, zero-clutter in-wallet browser for Earth Network web apps.
 ///
 /// Mini-App Capsule chrome (zero permanent URL bar, zero bottom browser bar):
 /// - Web app renders edge-to-edge right below the status bar, flush to the home indicator
@@ -34,6 +34,7 @@ struct InWalletBrowserView: View {
     @State private var reloadTrigger: Int = 0
     @State private var navigateBackTrigger: Int = 0
     @State private var navigateToURL: URL? = nil
+    @State private var pagePrefersDarkChrome: Bool = false
 
     init(initialURL: URL, onClose: @escaping () -> Void) {
         self.initialURL = initialURL
@@ -59,14 +60,9 @@ struct InWalletBrowserView: View {
             .replacingOccurrences(of: "^www\\.", with: "", options: .regularExpression)
     }
 
-    /// Subtle dark chrome for dark-mode apps like `zoo.erth.network` / `zoo.casino`, light chrome otherwise.
+    /// Automatically adapts capsule & status-bar chrome to dark pages via `<meta name="theme-color">`.
     private var prefersDarkChrome: Bool {
-        let host = (currentURL.host ?? "").lowercased()
-        return host == "zoo.casino"
-            || host.hasSuffix(".zoo.casino")
-            || host == "zoo.erth.network"
-            || host == "zoo-casino.pages.dev"
-            || host.hasSuffix(".zoo-casino.pages.dev")
+        pagePrefersDarkChrome
     }
 
     private var chromeBg: Color {
@@ -111,6 +107,7 @@ struct InWalletBrowserView: View {
                 onLoadingChange: { loading in isLoading = loading },
                 onProgressChange: { p in progress = p },
                 onErrorChange: { err in loadError = err },
+                onThemeDarkChange: { isDark in pagePrefersDarkChrome = isDark },
                 onConnectPrompt: { prompt in connectPrompt = prompt },
                 onVoteCaretaker: {
                     onClose()
@@ -222,7 +219,7 @@ struct InWalletBrowserView: View {
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(isConnected ? theme.colors.accentLive : theme.colors.textTertiary)
 
-                TextField("zoo.erth.network", text: $draftURLText)
+                TextField("erth.network", text: $draftURLText)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .keyboardType(.URL)
@@ -486,6 +483,7 @@ private struct EarthWebViewRepresentable: UIViewRepresentable {
     let onLoadingChange: (Bool) -> Void
     let onProgressChange: (Double) -> Void
     let onErrorChange: (String?) -> Void
+    let onThemeDarkChange: (Bool) -> Void
     let onConnectPrompt: (WebConnectPrompt) -> Void
     let onVoteCaretaker: () -> Void
 
@@ -584,7 +582,19 @@ private struct EarthWebViewRepresentable: UIViewRepresentable {
                     let p = wv.estimatedProgress
                     Task { @MainActor in self?.parent.onProgressChange(p) }
                 },
+                webView.observe(\.themeColor, options: [.initial, .new]) { [weak self] wv, _ in
+                    let isDark = Self.isDarkColor(wv.themeColor)
+                    Task { @MainActor in self?.parent.onThemeDarkChange(isDark) }
+                },
             ]
+        }
+
+        private static func isDarkColor(_ color: UIColor?) -> Bool {
+            guard let color else { return false }
+            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+            guard color.getRed(&r, green: &g, blue: &b, alpha: &a), a > 0.5 else { return false }
+            let luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
+            return luminance < 0.28
         }
 
         func invalidateObservers() {

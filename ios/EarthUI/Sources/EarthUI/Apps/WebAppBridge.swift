@@ -115,7 +115,7 @@ final class WebAppPermissions {
 /// Native `window.earth` provider injected into Earth Wallet's in-wallet `WKWebView`.
 ///
 /// Mirrors `earth-wallet-extension`'s `window.earth` API bit-for-bit so any web app
-/// (starting with `https://zoo.casino` and `https://erth.network`) works identically
+/// so any Earth Network web app works identically
 /// across Desktop Extension, Earth Wallet iOS, and Earth Wallet Android.
 enum EarthWebProviderScript {
     static let handlerName = "earthWallet"
