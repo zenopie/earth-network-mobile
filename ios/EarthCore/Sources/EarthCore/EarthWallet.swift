@@ -38,11 +38,19 @@ public struct EarthKey {
         return try Bech32.encode(hrp: Constants.bech32Prefix, data: words)
     }
 
-    /// Whether a string is an address this chain would accept — right prefix,
-    /// valid checksum, and a 20-byte payload.
+    /// Whether a string is an account address this chain would accept — right
+    /// prefix, valid checksum, and a 20-byte payload.
     public static func isValidAddress(_ address: String) -> Bool {
         guard let decoded = try? Bech32.decode(address) else { return false }
         return decoded.hrp == Constants.bech32Prefix && decoded.data.count == 20
+    }
+
+    /// Whether a string is a canonical lowercase Cosmos account (20B) or CosmWasm
+    /// contract (32B) address on this chain.
+    public static func isValidContractAddress(_ address: String) -> Bool {
+        guard address == address.lowercased(),
+              let decoded = try? Bech32.decode(address) else { return false }
+        return decoded.hrp == Constants.bech32Prefix && (decoded.data.count == 20 || decoded.data.count == 32)
     }
 
     /// Sign a message, hashing it with SHA-256 first — which is what Cosmos

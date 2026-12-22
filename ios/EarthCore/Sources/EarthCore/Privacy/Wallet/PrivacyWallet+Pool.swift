@@ -92,6 +92,94 @@ extension PrivacyWallet {
         return n
     }
 
+    /// A generalized, caller-isolated CosmWasm app membership proof request
+    /// (matches `earth-network-chain/app/wasm_membership.go`).
+    public struct AppMembershipRequest: Equatable, Sendable {
+        public let appScope: Data
+        public let signal: Data
+        public let maxActivation: UInt64
+        public let maxPredecessor: UInt64
+
+        public init(appScope: Data, signal: Data, maxActivation: UInt64 = 0, maxPredecessor: UInt64 = 0) {
+            self.appScope = appScope
+            self.signal = signal
+            self.maxActivation = maxActivation
+            self.maxPredecessor = maxPredecessor
+        }
+    }
+
+    /// Output of `proveAppMembership(...)`: 32-byte identity tree root, 32-byte
+    /// contract-scoped nullifier, and 14,656-byte UltraHonk membership proof.
+    public struct AppMembershipProof: Equatable, Sendable {
+        public let root: Data
+        public let nullifier: Data
+        public let proof: Data
+    }
+
+    /// Generates a generalized caller-isolated CosmWasm membership proof
+    /// (`AppScope(contract, appScope)` + `AppSignal(chainID, contract, signal)`).
+    public func proveAppMembership(
+        contract: String,
+        request req: AppMembershipRequest
+    ) async throws -> AppMembershipProof {
+        try require(EarthKey.isValidContractAddress(contract), "invalid contract address")
+        try require((1 ... 256).contains(req.appScope.count), "app_scope must be 1..256 bytes")
+        try require(req.signal.count <= 4096, "signal exceeds 4096 bytes")
+        let scope = PrivacyHash.appScope(contract: contract, appScope: req.appScope)
+        let sig = PrivacyHash.appSignal(chainID: chainID, contract: contract, payload: req.signal)
+        let maxAct = req.maxActivation == 0 ? PrivacyHash.noBound : req.maxActivation
+        let maxPred = req.maxPredecessor == 0 ? PrivacyHash.noBound : req.maxPredecessor
+        let witness: MembershipWitness = try await locked {
+            let spec = try self.membership(
+                scope: scope,
+                excludedDsc: .zero,
+                excludedCountry: .zero,
+                maxActivation: maxAct,
+                maxPredecessor: maxPred
+            )
+            return try spec.witness(signal: sig)
+        }
+        let proof = try await engine.proveMembership(witness)
+        return AppMembershipProof(root: witness.root.bytes, nullifier: witness.nullifier.bytes, proof: proof)
+    }
+
+    /// Executes a CosmWasm contract anonymously via `MsgExecuteContractPrivate`,
+    /// optionally generating one or more generalized app-scoped membership proofs
+    /// and substituting `{{PROOF_<i>_ROOT}}`, `{{PROOF_<i>_NULLIFIER}}`, and
+    /// `{{PROOF_<i>_PROOF}}` (base64) into `msgTemplate` before proving the bundle.
+    public func executeContractPrivate(
+        contract: String,
+        msgTemplate: String,
+        membershipRequests: [AppMembershipRequest],
+        funds: [String: UInt64] = [:],
+        wasmGasLimit: UInt64 = 1_000_000,
+        counterparty: String = ""
+    ) async throws -> TxResult {
+        if !membershipRequests.isEmpty {
+            _ = try await sync()
+        }
+        var resolved = msgTemplate
+        for (idx, req) in membershipRequests.enumerated() {
+            let proof = try await proveAppMembership(contract: contract, request: req)
+            resolved = resolved
+                .replacingOccurrences(of: "{{PROOF_\(idx)_ROOT}}", with: proof.root.base64EncodedString())
+                .replacingOccurrences(of: "{{PROOF_\(idx)_NULLIFIER}}", with: proof.nullifier.base64EncodedString())
+                .replacingOccurrences(of: "{{PROOF_\(idx)_PROOF}}", with: proof.proof.base64EncodedString())
+        }
+        guard let payload = resolved.data(using: .utf8),
+              payload.count <= 64 * 1024,
+              (try? JSONSerialization.jsonObject(with: payload)) is [String: Any] else {
+            throw PrivacyError("resolved contract payload is invalid or exceeds 64 KB")
+        }
+        return try await executeContractPrivate(
+            contract: contract,
+            msg: payload,
+            funds: funds,
+            wasmGasLimit: wasmGasLimit,
+            counterparty: counterparty
+        )
+    }
+
     /// Executes a CosmWasm contract anonymously via `MsgExecuteContractPrivate`,
     /// optionally depositing shielded funds (`denom`, `amount`) into the contract's
     /// shielded vault (`wasm_vault`) with automatic shielded refund on revert.
@@ -102,6 +190,7 @@ extension PrivacyWallet {
         wasmGasLimit: UInt64 = 1_000_000,
         counterparty: String = ""
     ) async throws -> TxResult {
+        try require(EarthKey.isValidContractAddress(contract), "invalid contract address")
         for (d, _) in funds { try Self.requireTransferable(d) }
         let m = await maxActions()
         let hasFunds = funds.values.contains { $0 > 0 }

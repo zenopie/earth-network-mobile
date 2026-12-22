@@ -294,6 +294,13 @@ public struct PrivateTxEngine: Sendable {
         self.chainID = chainID; self.chain = chain; self.prover = prover; self.maxFee = maxFee
     }
 
+    /// Generates and size-checks an UltraHonk membership proof (used for
+    /// generalized CosmWasm app-scoped membership queries).
+    public func proveMembership(_ w: MembershipWitness) async throws -> Data {
+        try w.check()
+        return try Self.proofSized(try await prover.proveMembership(w))
+    }
+
     /// The wallet's estimate of `msg`'s gas from its shape alone.
     public static func estimateGas(_ msg: any PrivateMsg, _ a: Assembled, txBytes: Int) -> UInt64 {
         var g = baseGas &+ txByteGas &* UInt64(txBytes)

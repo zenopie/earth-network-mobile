@@ -179,6 +179,18 @@ public enum PrivacyHash {
     public static func removalScope(ballotID: UInt64) -> Fr { scope("removal", u64(ballotID)) }
     public static func proposeRemovalScope(optionID: UInt64, day: UInt64) -> Fr { scope("propose_removal", u64(optionID), u64(day)) }
 
+    /// Caller-isolated CosmWasm contract membership scope (chain `zk/privacy.AppScope`):
+    /// `Scope("app", Bytes(contractAddr), Bytes(appScope))`.
+    public static func appScope(contract: String, appScope: Data) -> Fr {
+        scope("app", bytes(contract), bytes(appScope))
+    }
+
+    /// Caller- and chain-bound CosmWasm contract membership signal (chain `zk/privacy.AppSignal`):
+    /// `H(TAG_SIGNAL, Bytes("earth.app"), Bytes(chainID), Bytes(contractAddr), Bytes(payload))`.
+    public static func appSignal(chainID: String, contract: String, payload: Data) -> Fr {
+        h(tagSignal, bytes("earth.app"), bytes(chainID), bytes(contract), bytes(payload))
+    }
+
     /// The passport proof's `address` input:
     /// H(TAG_REG, Bytes(chain_id), idc, pc_anml, Bytes(ct_anml), pc_erth, Bytes(ct_erth), affiliate).
     /// The chain id keeps a registration seen on one network

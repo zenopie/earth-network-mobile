@@ -59,6 +59,7 @@ public final class WalletLinkBridge {
         public let denom: String
         public let amount: UInt64
         public let wasmGasLimit: UInt64
+        public let membershipRequests: [PrivacyWallet.AppMembershipRequest]
     }
 
     public struct ConnectedApp: Identifiable, Codable, Equatable {
@@ -280,7 +281,7 @@ public final class WalletLinkBridge {
         case "execute_contract_private":
             guard let contract = params["contract"]?.trimmingCharacters(in: .whitespacesAndNewlines),
                   let msgJSON = params["msg"]?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  EarthKey.isValidAddress(contract),
+                  EarthKey.isValidContractAddress(contract),
                   Self.isValidContractJSON(msgJSON) else {
                 return false
             }
@@ -303,6 +304,13 @@ public final class WalletLinkBridge {
             } else {
                 wasmGas = 1_000_000
             }
+            let membershipRequests: [PrivacyWallet.AppMembershipRequest]
+            if let rawProofs = params["membership_proofs"]?.trimmingCharacters(in: .whitespacesAndNewlines), !rawProofs.isEmpty {
+                guard let parsed = Self.parseMembershipRequests(rawProofs) else { return false }
+                membershipRequests = parsed
+            } else {
+                membershipRequests = []
+            }
             pending = Request(
                 appName: appName,
                 callbackBase: callbackURL,
@@ -313,7 +321,8 @@ public final class WalletLinkBridge {
                     msgJSON: msgJSON,
                     denom: denom,
                     amount: amount,
-                    wasmGasLimit: wasmGas
+                    wasmGasLimit: wasmGas,
+                    membershipRequests: membershipRequests
                 ))
             )
             return true
@@ -321,7 +330,7 @@ public final class WalletLinkBridge {
         case "execute_contract":
             guard let contract = params["contract"]?.trimmingCharacters(in: .whitespacesAndNewlines),
                   let msgJSON = params["msg"]?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  EarthKey.isValidAddress(contract),
+                  EarthKey.isValidContractAddress(contract),
                   Self.isValidContractJSON(msgJSON) else {
                 return false
             }
@@ -347,7 +356,41 @@ public final class WalletLinkBridge {
     }
 
     static let maxContractMsgBytes = 64 * 1024
-    static let maxWasmGasLimit: UInt64 = 5_000_000
+    static let maxWasmGasLimit: UInt64 = 10_000_000
+    static let maxMembershipRequests = 16
+
+    private struct WireMembershipRequest: Decodable {
+        let app_scope_b64: String
+        let signal_b64: String
+        let max_activation: UInt64?
+        let max_predecessor: UInt64?
+    }
+
+    static func parseMembershipRequests(_ json: String) -> [PrivacyWallet.AppMembershipRequest]? {
+        guard json.utf8.count <= maxContractMsgBytes,
+              let data = json.data(using: .utf8),
+              let wire = try? JSONDecoder().decode([WireMembershipRequest].self, from: data),
+              wire.count <= maxMembershipRequests else {
+            return nil
+        }
+        var out: [PrivacyWallet.AppMembershipRequest] = []
+        out.reserveCapacity(wire.count)
+        for item in wire {
+            guard let scope = Data(base64Encoded: item.app_scope_b64),
+                  (1 ... 256).contains(scope.count),
+                  let signal = Data(base64Encoded: item.signal_b64),
+                  signal.count <= 4096 else {
+                return nil
+            }
+            out.append(PrivacyWallet.AppMembershipRequest(
+                appScope: scope,
+                signal: signal,
+                maxActivation: item.max_activation ?? 0,
+                maxPredecessor: item.max_predecessor ?? 0
+            ))
+        }
+        return out
+    }
 
     /// CosmWasm execute messages must be a bounded JSON object (`{ ... }`).
     static func isValidContractJSON(_ msgJSON: String) -> Bool {
@@ -558,6 +601,10 @@ struct WalletLinkSheet: View {
                 EarthDetailRow(label: "Action", value: call.title)
                 EarthDetailRow(label: "Method", value: WalletLinkBridge.contractMethodSummary(call.msgJSON))
                 EarthDetailRow(label: "Shielded Funds", value: amountText)
+                if !call.membershipRequests.isEmpty {
+                    let n = call.membershipRequests.count
+                    EarthDetailRow(label: "Identity Proof", value: "\(n) Anonymous ZK Proof\(n == 1 ? "" : "s")")
+                }
                 EarthDetailRow(label: "Contract", value: "\(call.contract.prefix(12))…\(call.contract.suffix(6))")
                 EarthDetailRow(label: "Privacy", value: "Anonymous (Zero-Knowledge)")
             }
@@ -576,7 +623,7 @@ struct WalletLinkSheet: View {
     }
 
     private func submitPrivateContractCall(_ call: WalletLinkBridge.PrivateContractCall) {
-        guard EarthKey.isValidAddress(call.contract) else {
+        guard EarthKey.isValidContractAddress(call.contract) else {
             localError = "Invalid contract address from \(request.appName)."
             return
         }
@@ -604,20 +651,37 @@ struct WalletLinkSheet: View {
         if call.amount > 0 {
             rows.append(("Shielded Deposit", "\(token?.format(BigInt(call.amount)) ?? String(call.amount)) \(PrivateActivity.symbol(call.denom))"))
         }
+        if !call.membershipRequests.isEmpty {
+            let n = call.membershipRequests.count
+            rows.append(("Identity Proof", "\(n) Anonymous ZK Proof\(n == 1 ? "" : "s")"))
+        }
         let details = TxController.Details.private(action: actionTitle, rows: rows)
 
         WalletLinkBridge.shared.activeTxCallback = (request, actionTitle)
         onDismiss()
 
         let funds: [String: UInt64] = call.amount > 0 ? [call.denom: call.amount] : [:]
-        tx.requestPrivate(details) { privacy in
-            try await privacy.executeContractPrivate(
-                contract: call.contract,
-                msg: payloadData,
-                funds: funds,
-                wasmGasLimit: call.wasmGasLimit,
-                counterparty: request.appName
-            )
+        if call.membershipRequests.isEmpty {
+            tx.requestPrivate(details) { privacy in
+                try await privacy.executeContractPrivate(
+                    contract: call.contract,
+                    msg: payloadData,
+                    funds: funds,
+                    wasmGasLimit: call.wasmGasLimit,
+                    counterparty: request.appName
+                )
+            }
+        } else {
+            tx.requestPrivate(details) { privacy in
+                try await privacy.executeContractPrivate(
+                    contract: call.contract,
+                    msgTemplate: call.msgJSON,
+                    membershipRequests: call.membershipRequests,
+                    funds: funds,
+                    wasmGasLimit: call.wasmGasLimit,
+                    counterparty: request.appName
+                )
+            }
         }
     }
 
@@ -654,7 +718,7 @@ struct WalletLinkSheet: View {
     }
 
     private func submitContractCall(_ call: WalletLinkBridge.ContractCall) {
-        guard EarthKey.isValidAddress(call.contract) else {
+        guard EarthKey.isValidContractAddress(call.contract) else {
             localError = "Invalid contract address from \(request.appName)."
             return
         }
