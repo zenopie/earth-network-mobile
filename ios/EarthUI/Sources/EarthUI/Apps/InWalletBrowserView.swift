@@ -6,14 +6,14 @@ import UIKit
 import WebKit
 #endif
 
-/// Full-canvas, zero-clutter in-wallet browser for Earth Network web apps (`zoo.casino`, `erth.network`, etc.).
+/// Full-canvas, zero-clutter in-wallet browser for Earth Network web apps (`zoo.erth.network`, `zoo.casino`, `erth.network`).
 ///
-/// Designed to feel native rather than like a cramped embedded browser:
-/// - One ultra-slim 44pt header bar (`Back/Close` · `🔒 domain.tld` pill · `Menu`)
-/// - Hairline 2pt progress indicator that vanishes completely once loaded
-/// - Zero bottom browser toolbar — the web app's own bottom navigation sits flush above the home indicator
-/// - Native `window.earth` provider injected at `document_start`, with native bottom-sheet prompts
-///   for site connection and Earth Wallet's `TxWindow` confirmation sheets floating directly over the app.
+/// Mini-App Capsule chrome (zero permanent URL bar, zero bottom browser bar):
+/// - Web app renders edge-to-edge right below the status bar, flush to the home indicator
+/// - Floating frosted `[ ••• | ✕ ]` capsule sits cleanly in the top-right corner
+/// - Tap `•••` to open the frosted Browser Control Sheet (editable URL, Back, Reload, Safari, Unlink, Exit)
+/// - Tap `✕` for instant 1-tap exit back to Earth Wallet
+/// - Hairline 2pt emerald progress indicator appears only while loading
 struct InWalletBrowserView: View {
     @Environment(\.earth) private var theme
     @Environment(AppModel.self) private var model
@@ -29,7 +29,7 @@ struct InWalletBrowserView: View {
     @State private var progress: Double = 0.08
     @State private var loadError: String? = nil
     @State private var connectPrompt: WebConnectPrompt? = nil
-    @State private var showURLInput: Bool = false
+    @State private var showBrowserSheet: Bool = false
     @State private var draftURLText: String = ""
     @State private var reloadTrigger: Int = 0
     @State private var navigateBackTrigger: Int = 0
@@ -55,10 +55,11 @@ struct InWalletBrowserView: View {
     }
 
     private var displayHost: String {
-        (currentURL.host ?? currentURL.absoluteString).replacingOccurrences(of: "^www\\.", with: "", options: .regularExpression)
+        (currentURL.host ?? currentURL.absoluteString)
+            .replacingOccurrences(of: "^www\\.", with: "", options: .regularExpression)
     }
 
-    /// Subtle dark chrome for dark-mode apps like `zoo.erth.network` / `zoo.casino`, light chrome matching Earth Wallet otherwise.
+    /// Subtle dark chrome for dark-mode apps like `zoo.erth.network` / `zoo.casino`, light chrome otherwise.
     private var prefersDarkChrome: Bool {
         let host = (currentURL.host ?? "").lowercased()
         return host == "zoo.casino"
@@ -69,11 +70,19 @@ struct InWalletBrowserView: View {
     }
 
     private var chromeBg: Color {
-        prefersDarkChrome ? Color(red: 0.04, green: 0.05, blue: 0.05) : theme.colors.bgPrimary
+        prefersDarkChrome ? Color(red: 0.035, green: 0.04, blue: 0.047) : theme.colors.bgPrimary
     }
 
-    private var chromePillBg: Color {
-        prefersDarkChrome ? Color.white.opacity(0.08) : theme.colors.bgSecondary
+    private var capsuleBg: Color {
+        prefersDarkChrome ? Color(red: 0.08, green: 0.095, blue: 0.11).opacity(0.78) : Color.white.opacity(0.84)
+    }
+
+    private var capsuleBorder: Color {
+        prefersDarkChrome ? Color.white.opacity(0.16) : Color.black.opacity(0.10)
+    }
+
+    private var capsuleFg: Color {
+        prefersDarkChrome ? Color.white.opacity(0.92) : theme.colors.textPrimary
     }
 
     private var chromeFg: Color {
@@ -84,45 +93,57 @@ struct InWalletBrowserView: View {
         prefersDarkChrome ? Color.white.opacity(0.55) : theme.colors.textSecondary
     }
 
-    private var chromeRule: Color {
-        prefersDarkChrome ? Color.white.opacity(0.08) : theme.colors.strokeSecondary
-    }
-
     var body: some View {
-        VStack(spacing: 0) {
-            slimTopBar
+        ZStack(alignment: .top) {
+            chromeBg.ignoresSafeArea()
 
-            ZStack {
-                chromeBg.ignoresSafeArea(edges: .bottom)
-
-                #if os(iOS)
-                EarthWebViewRepresentable(
-                    initialURL: initialURL,
-                    model: model,
-                    tx: tx,
-                    reloadTrigger: reloadTrigger,
-                    navigateBackTrigger: navigateBackTrigger,
-                    navigateToURL: $navigateToURL,
-                    onURLChange: { url in currentURL = url },
-                    onTitleChange: { title in pageTitle = title },
-                    onCanGoBackChange: { back in canGoBack = back },
-                    onLoadingChange: { loading in isLoading = loading },
-                    onProgressChange: { p in progress = p },
-                    onErrorChange: { err in loadError = err },
-                    onConnectPrompt: { prompt in connectPrompt = prompt },
-                    onVoteCaretaker: {
-                        onClose()
-                        model.tab = .govern
-                        model.governLink = .caretaker
-                    }
-                )
-                .ignoresSafeArea(edges: .bottom)
-                #endif
-
-                if let loadError {
-                    offlineErrorCard(loadError)
+            #if os(iOS)
+            EarthWebViewRepresentable(
+                initialURL: initialURL,
+                model: model,
+                tx: tx,
+                reloadTrigger: reloadTrigger,
+                navigateBackTrigger: navigateBackTrigger,
+                navigateToURL: $navigateToURL,
+                onURLChange: { url in currentURL = url },
+                onTitleChange: { title in pageTitle = title },
+                onCanGoBackChange: { back in canGoBack = back },
+                onLoadingChange: { loading in isLoading = loading },
+                onProgressChange: { p in progress = p },
+                onErrorChange: { err in loadError = err },
+                onConnectPrompt: { prompt in connectPrompt = prompt },
+                onVoteCaretaker: {
+                    onClose()
+                    model.tab = .govern
+                    model.governLink = .caretaker
                 }
+            )
+            .ignoresSafeArea(edges: .bottom)
+            #endif
+
+            if let loadError {
+                offlineErrorCard(loadError)
             }
+
+            // Hairline 2pt progress bar at very top edge — vanishes once loaded.
+            if isLoading && progress < 1.0 {
+                GeometryReader { geo in
+                    Rectangle()
+                        .fill(theme.colors.accentLive)
+                        .frame(width: max(20, geo.size.width * progress), height: 2)
+                        .animation(.easeOut(duration: 0.2), value: progress)
+                }
+                .frame(height: 2)
+                .allowsHitTesting(false)
+            }
+
+            // Floating Mini-App Capsule [ ••• | ✕ ] in top-right corner
+            HStack {
+                Spacer()
+                miniAppCapsule
+            }
+            .padding(.trailing, 12)
+            .padding(.top, 7)
         }
         .background(chromeBg.ignoresSafeArea())
         .preferredColorScheme(prefersDarkChrome ? .dark : .light)
@@ -132,130 +153,181 @@ struct InWalletBrowserView: View {
                 .presentationDragIndicator(.visible)
                 .earthThemed()
         }
-        .sheet(isPresented: $showURLInput) {
-            urlBarSheet
-                .presentationDetents([.height(210)])
+        .sheet(isPresented: $showBrowserSheet) {
+            browserControlSheet
+                .presentationDetents([.height(310)])
                 .presentationDragIndicator(.visible)
                 .earthThemed()
         }
     }
 
-    // MARK: - Ultra-Slim 44pt Safari-Style Header
+    // MARK: - Floating Mini-App Capsule [ ••• | ✕ ]
 
-    private var slimTopBar: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                Button {
-                    if canGoBack {
-                        navigateBackTrigger += 1
-                    } else {
-                        onClose()
-                    }
-                } label: {
-                    Image(systemName: canGoBack ? "chevron.left" : "xmark")
-                        .font(.system(size: canGoBack ? 17 : 15, weight: .semibold))
-                        .foregroundStyle(chromeFg)
-                        .frame(width: 34, height: 34)
-                        .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(canGoBack ? "Back" : "Close")
-
-                Spacer(minLength: 4)
-
-                // Compact domain pill — tap to change URL
-                Button {
-                    draftURLText = currentURL.absoluteString
-                    showURLInput = true
-                } label: {
-                    HStack(spacing: 6) {
-                        if isConnected {
-                            Circle()
-                                .fill(Color(red: 0.16, green: 0.78, blue: 0.48))
-                                .frame(width: 6, height: 6)
-                        } else {
-                            Image(systemName: currentURL.scheme?.lowercased() == "https" ? "lock.fill" : "globe")
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(chromeMuted)
-                        }
-                        Text(displayHost)
-                            .font(.system(size: 13.5, weight: .medium))
-                            .foregroundStyle(chromeFg)
-                            .lineLimit(1)
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 7)
-                    .background(chromePillBg, in: Capsule())
-                }
-                .buttonStyle(.plain)
-
-                Spacer(minLength: 4)
-
-                Menu {
-                    Button {
-                        loadError = nil
-                        reloadTrigger += 1
-                    } label: {
-                        Label("Reload", systemImage: "arrow.clockwise")
-                    }
-
-                    Button {
-                        UIPasteboard.general.string = currentURL.absoluteString
-                    } label: {
-                        Label("Copy Link", systemImage: "doc.on.doc")
-                    }
-
-                    Button {
-                        UIApplication.shared.open(currentURL)
-                    } label: {
-                        Label("Open in Safari", systemImage: "safari")
-                    }
-
-                    if let origin = currentOrigin, isConnected {
-                        Divider()
-                        Button(role: .destructive) {
-                            WebAppPermissions.shared.revoke(origin: origin)
-                        } label: {
-                            Label("Disconnect \(displayHost)", systemImage: "link.badge.plus")
-                        }
-                    }
-
-                    Divider()
-
-                    Button {
-                        onClose()
-                    } label: {
-                        Label("Exit to Apps", systemImage: "xmark.circle")
-                    }
-                } label: {
+    private var miniAppCapsule: some View {
+        HStack(spacing: 0) {
+            Button {
+                draftURLText = currentURL.absoluteString
+                showBrowserSheet = true
+            } label: {
+                ZStack(alignment: .topTrailing) {
                     Image(systemName: "ellipsis")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(chromeFg)
-                        .frame(width: 34, height: 34)
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(capsuleFg)
+                        .frame(width: 38, height: 32)
                         .contentShape(.rect)
-                }
-                .accessibilityLabel("Browser options")
-            }
-            .padding(.horizontal, 10)
-            .frame(height: 44)
-            .background(chromeBg)
 
-            ZStack(alignment: .leading) {
-                Rectangle()
-                    .fill(chromeRule)
-                    .frame(height: 0.5)
-
-                if isLoading && progress < 1.0 {
-                    GeometryReader { geo in
-                        Rectangle()
-                            .fill(theme.colors.accentLive)
-                            .frame(width: max(18, geo.size.width * progress), height: 2)
-                            .animation(.easeOut(duration: 0.2), value: progress)
+                    if isConnected {
+                        Circle()
+                            .fill(Color(red: 0.24, green: 0.80, blue: 0.56))
+                            .frame(width: 6, height: 6)
+                            .offset(x: -7, y: 7)
                     }
-                    .frame(height: 2)
                 }
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Browser menu")
+
+            Rectangle()
+                .fill(capsuleBorder)
+                .frame(width: 0.8, height: 15)
+
+            Button {
+                onClose()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 12.5, weight: .bold))
+                    .foregroundStyle(capsuleFg)
+                    .frame(width: 36, height: 32)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Close app")
         }
+        .background(.ultraThinMaterial, in: Capsule())
+        .background(capsuleBg, in: Capsule())
+        .overlay(
+            Capsule()
+                .stroke(capsuleBorder, lineWidth: 0.8)
+        )
+        .shadow(color: Color.black.opacity(prefersDarkChrome ? 0.42 : 0.12), radius: 10, y: 4)
+    }
+
+    // MARK: - Browser Control Sheet (on tapping •••)
+
+    private var browserControlSheet: some View {
+        VStack(alignment: .leading, spacing: theme.space.x16) {
+            // Editable URL bar + Connected indicator
+            HStack(spacing: 10) {
+                Image(systemName: currentURL.scheme?.lowercased() == "https" ? "lock.fill" : "globe")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(isConnected ? theme.colors.accentLive : theme.colors.textTertiary)
+
+                TextField("zoo.erth.network", text: $draftURLText)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .keyboardType(.URL)
+                    .submitLabel(.go)
+                    .font(EarthType.body)
+                    .foregroundStyle(theme.colors.textPrimary)
+                    .onSubmit { openDraftURL() }
+
+                if isConnected {
+                    Text("Connected")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(theme.colors.accentLive)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(theme.colors.accentTint, in: Capsule())
+                }
+            }
+            .padding(.horizontal, 13)
+            .padding(.vertical, 12)
+            .background(theme.colors.bgSecondary, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                    .stroke(theme.colors.strokeSecondary, lineWidth: 0.8)
+            )
+
+            // 4-Action Grid: Back · Reload · Safari · Disconnect / Copy
+            HStack(spacing: 10) {
+                sheetActionTile(
+                    icon: "chevron.left",
+                    label: "Back",
+                    disabled: !canGoBack
+                ) {
+                    showBrowserSheet = false
+                    navigateBackTrigger += 1
+                }
+
+                sheetActionTile(icon: "arrow.clockwise", label: "Reload") {
+                    loadError = nil
+                    showBrowserSheet = false
+                    reloadTrigger += 1
+                }
+
+                sheetActionTile(icon: "safari", label: "Safari") {
+                    showBrowserSheet = false
+                    UIApplication.shared.open(currentURL)
+                }
+
+                if let origin = currentOrigin, isConnected {
+                    sheetActionTile(icon: "link.badge.plus", label: "Unlink", destructive: true) {
+                        WebAppPermissions.shared.revoke(origin: origin)
+                        showBrowserSheet = false
+                    }
+                } else {
+                    sheetActionTile(icon: "doc.on.doc", label: "Copy URL") {
+                        UIPasteboard.general.string = currentURL.absoluteString
+                        showBrowserSheet = false
+                    }
+                }
+            }
+
+            // Full-width Exit button
+            Button {
+                showBrowserSheet = false
+                onClose()
+            } label: {
+                Text("Exit to Earth Wallet")
+                    .font(EarthType.label)
+                    .foregroundStyle(theme.colors.textPrimary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 14)
+                    .background(theme.colors.bgSecondary, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, theme.space.gutter)
+        .padding(.top, 20)
+        .padding(.bottom, 12)
+        .background(theme.colors.bgPrimary)
+    }
+
+    private func sheetActionTile(
+        icon: String,
+        label: String,
+        disabled: Bool = false,
+        destructive: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            VStack(spacing: 6) {
+                Image(systemName: icon)
+                    .font(.system(size: 16, weight: .medium))
+                Text(label)
+                    .font(.system(size: 11.5, weight: .medium))
+            }
+            .foregroundStyle(
+                destructive
+                    ? theme.colors.textError
+                    : (disabled ? theme.colors.textTertiary.opacity(0.45) : theme.colors.textPrimary)
+            )
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 13)
+            .background(theme.colors.bgSecondary, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
     }
 
     private func offlineErrorCard(_ message: String) -> some View {
@@ -289,7 +361,7 @@ struct InWalletBrowserView: View {
                 .foregroundStyle(chromeFg)
                 .padding(.horizontal, 18)
                 .padding(.vertical, 10)
-                .background(chromePillBg, in: Capsule())
+                .background(capsuleBg, in: Capsule())
             }
             .padding(.top, 4)
         }
@@ -298,50 +370,11 @@ struct InWalletBrowserView: View {
         .background(chromeBg)
     }
 
-    private var urlBarSheet: some View {
-        VStack(alignment: .leading, spacing: theme.space.x16) {
-            Text("Go to Website")
-                .font(EarthType.headline)
-                .foregroundStyle(theme.colors.textPrimary)
-
-            HStack(spacing: 10) {
-                Image(systemName: "globe")
-                    .foregroundStyle(theme.colors.textTertiary)
-                TextField("zoo.casino", text: $draftURLText)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .keyboardType(.URL)
-                    .submitLabel(.go)
-                    .font(EarthType.body)
-                    .onSubmit { openDraftURL() }
-                if !draftURLText.isEmpty {
-                    Button { draftURLText = "" } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(theme.colors.textTertiary)
-                    }
-                }
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
-            .background(theme.colors.bgSecondary, in: RoundedRectangle(cornerRadius: 12))
-            .overlay(
-                RoundedRectangle(cornerRadius: 12)
-                    .stroke(theme.colors.strokePrimary, lineWidth: 0.8)
-            )
-
-            EarthButton(title: "Open") {
-                openDraftURL()
-            }
-        }
-        .padding(theme.space.gutter)
-        .background(theme.colors.bgPrimary)
-    }
-
     private func openDraftURL() {
         if let url = AppsScreen.normalizeURL(draftURLText) {
             loadError = nil
             navigateToURL = url
-            showURLInput = false
+            showBrowserSheet = false
         }
     }
 }
@@ -397,7 +430,7 @@ private struct WebConnectSheet: View {
                 )
             }
 
-            Text("Read-only viewing access. \(host) can never spend your funds or prove your identity without showing an Earth Wallet confirmation sheet.")
+            Text("Read-only viewing access. \(host) cannot spend funds or generate proofs without your confirmation.")
                 .font(EarthType.bodySmall)
                 .foregroundStyle(theme.colors.textTertiary)
 
