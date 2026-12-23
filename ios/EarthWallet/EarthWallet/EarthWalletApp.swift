@@ -62,16 +62,6 @@ struct EarthWalletApp: App {
                 // Screenshots are a separate matter and are not preventable on
                 // iOS at all; Android blocks both with one flag (SecureScreen).
                 .privacyCovered()
-                // Light only, deliberately. The palette has a full dark ramp
-                // and `EarthTheme.resolve` still honours it, so this is one
-                // line to remove — but the app is designed and checked in
-                // light, and a half-checked dark mode is worse than none.
-                //
-                // Set on the window rather than on a view, so sheets presented
-                // over it follow. A view-level modifier leaves anything
-                // presented above it on the system appearance, which is how an
-                // app ends up with a light screen and a dark confirmation.
-                .preferredColorScheme(.light)
         }
     }
 }

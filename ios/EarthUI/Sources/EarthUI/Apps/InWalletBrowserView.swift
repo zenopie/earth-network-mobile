@@ -188,6 +188,15 @@ struct InWalletBrowserView: View {
         }
         .background(chromeBg.ignoresSafeArea())
         .preferredColorScheme(model.isWebAppPresented ? (prefersDarkChrome ? .dark : .light) : nil)
+        #if targetEnvironment(simulator)
+        .task {
+            if UserDefaults.standard.bool(forKey: "demoBrowserMenu") {
+                try? await Task.sleep(for: .seconds(2.2))
+                draftURLText = currentURL.absoluteString
+                showBrowserSheet = true
+            }
+        }
+        #endif
         .onDisappear { autoHideTask?.cancel() }
         .sheet(item: $connectPrompt) { prompt in
             WebConnectSheet(prompt: prompt)

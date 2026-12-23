@@ -60,7 +60,7 @@ public struct RootView: View {
         .environment(model)
         .environment(tx)
         .earthThemed()
-        .preferredColorScheme(model.phase == .ready && model.isWebAppPresented && model.webAppPrefersDarkChrome ? .dark : nil)
+        .preferredColorScheme(model.phase == .ready && model.isWebAppPresented && model.webAppPrefersDarkChrome ? .dark : .light)
     }
 }
 
