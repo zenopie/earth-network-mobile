@@ -20,6 +20,7 @@ struct InWalletBrowserView: View {
     @Environment(TxController.self) private var tx
 
     let initialURL: URL
+    let onMinimize: () -> Void
     let onClose: () -> Void
 
     @State private var currentURL: URL
@@ -36,8 +37,9 @@ struct InWalletBrowserView: View {
     @State private var navigateToURL: URL? = nil
     @State private var pagePrefersDarkChrome: Bool = false
 
-    init(initialURL: URL, onClose: @escaping () -> Void) {
+    init(initialURL: URL, onMinimize: @escaping () -> Void, onClose: @escaping () -> Void) {
         self.initialURL = initialURL
+        self.onMinimize = onMinimize
         self.onClose = onClose
         _currentURL = State(initialValue: initialURL)
     }
@@ -101,8 +103,14 @@ struct InWalletBrowserView: View {
                 reloadTrigger: reloadTrigger,
                 navigateBackTrigger: navigateBackTrigger,
                 navigateToURL: $navigateToURL,
-                onURLChange: { url in currentURL = url },
-                onTitleChange: { title in pageTitle = title },
+                onURLChange: { url in
+                    currentURL = url
+                    model.updateWebAppPage(url: url, title: pageTitle)
+                },
+                onTitleChange: { title in
+                    pageTitle = title
+                    model.updateWebAppPage(url: currentURL, title: title)
+                },
                 onCanGoBackChange: { back in canGoBack = back },
                 onLoadingChange: { loading in isLoading = loading },
                 onProgressChange: { p in progress = p },
@@ -110,7 +118,7 @@ struct InWalletBrowserView: View {
                 onThemeDarkChange: { isDark in pagePrefersDarkChrome = isDark },
                 onConnectPrompt: { prompt in connectPrompt = prompt },
                 onVoteCaretaker: {
-                    onClose()
+                    onMinimize()
                     model.tab = .govern
                     model.governLink = .caretaker
                 }
@@ -143,7 +151,7 @@ struct InWalletBrowserView: View {
             .padding(.top, 7)
         }
         .background(chromeBg.ignoresSafeArea())
-        .preferredColorScheme(prefersDarkChrome ? .dark : .light)
+        .preferredColorScheme(model.isWebAppPresented ? (prefersDarkChrome ? .dark : .light) : nil)
         .sheet(item: $connectPrompt) { prompt in
             WebConnectSheet(prompt: prompt)
                 .presentationDetents([.medium])
@@ -152,7 +160,7 @@ struct InWalletBrowserView: View {
         }
         .sheet(isPresented: $showBrowserSheet) {
             browserControlSheet
-                .presentationDetents([.height(310)])
+                .presentationDetents([.height(330)])
                 .presentationDragIndicator(.visible)
                 .earthThemed()
         }
@@ -189,16 +197,16 @@ struct InWalletBrowserView: View {
                 .frame(width: 0.8, height: 15)
 
             Button {
-                onClose()
+                onMinimize()
             } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 12.5, weight: .bold))
+                Image(systemName: "minus")
+                    .font(.system(size: 13.5, weight: .bold))
                     .foregroundStyle(capsuleFg)
                     .frame(width: 36, height: 32)
                     .contentShape(.rect)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Close app")
+            .accessibilityLabel("Return to Wallet")
         }
         .background(.ultraThinMaterial, in: Capsule())
         .background(capsuleBg, in: Capsule())
@@ -280,19 +288,34 @@ struct InWalletBrowserView: View {
                 }
             }
 
-            // Full-width Exit button
-            Button {
-                showBrowserSheet = false
-                onClose()
-            } label: {
-                Text("Exit to Earth Wallet")
-                    .font(EarthType.label)
-                    .foregroundStyle(theme.colors.textPrimary)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 14)
-                    .background(theme.colors.bgSecondary, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+            // Bottom action pair: Switch to Wallet (keeps tab alive) + Close App
+            HStack(spacing: 10) {
+                Button {
+                    showBrowserSheet = false
+                    onMinimize()
+                } label: {
+                    Text("Switch to Wallet")
+                        .font(EarthType.label)
+                        .foregroundStyle(theme.colors.textPrimary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 14)
+                        .background(theme.colors.bgSecondary, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    showBrowserSheet = false
+                    onClose()
+                } label: {
+                    Text("Close App")
+                        .font(EarthType.label)
+                        .foregroundStyle(theme.colors.textError)
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 14)
+                        .background(theme.colors.bgSecondary, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                }
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
         }
         .padding(.horizontal, theme.space.gutter)
         .padding(.top, 20)

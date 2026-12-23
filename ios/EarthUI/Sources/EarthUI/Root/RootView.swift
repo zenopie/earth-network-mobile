@@ -15,7 +15,14 @@ public struct RootView: View {
     public init() {}
 
     public var body: some View {
-        Group {
+        ZStack {
+            if model.hasEnteredReady {
+                TabsView()
+                    .opacity(model.phase == .ready ? 1 : 0)
+                    .allowsHitTesting(model.phase == .ready)
+                    .accessibilityHidden(model.phase != .ready)
+            }
+
             switch model.phase {
             case .launching:
                 ProgressView().task { model.start() }
@@ -26,7 +33,7 @@ public struct RootView: View {
             case .locked:
                 UnlockScreen()
             case .ready:
-                TabsView()
+                EmptyView()
             }
         }
         // One confirmation and one result for the whole app, so no screen can
@@ -153,9 +160,50 @@ struct TabsView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if let activeURL = model.activeWebAppURL, !model.isWebAppPresented {
+                MinimizedWebAppBar(
+                    title: model.activeWebAppTitle,
+                    host: (activeURL.host ?? activeURL.absoluteString)
+                        .replacingOccurrences(of: "^www\\.", with: "", options: .regularExpression),
+                    onResume: {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            model.resumeWebApp()
+                        }
+                    },
+                    onClose: {
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            model.closeWebApp()
+                        }
+                    }
+                )
+                .padding(.horizontal, 14)
+                .padding(.bottom, 8)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
             EarthTabBar(selection: Binding(get: { model.tab }, set: { model.tab = $0 }))
         }
         .background(theme.colors.bgPrimary.ignoresSafeArea())
+        .overlay {
+            if let activeURL = model.activeWebAppURL {
+                InWalletBrowserView(
+                    initialURL: activeURL,
+                    onMinimize: {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            model.minimizeWebApp()
+                        }
+                    },
+                    onClose: {
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            model.closeWebApp()
+                        }
+                    }
+                )
+                .id(model.webAppSessionID)
+                .opacity(model.isWebAppPresented ? 1 : 0)
+                .allowsHitTesting(model.isWebAppPresented)
+                .accessibilityHidden(!model.isWebAppPresented)
+            }
+        }
         .task {
             model.tab = EarthNotifications.Router.shared.tab ?? Tab.initialSelection
             EarthNotifications.Router.shared.tab = nil
@@ -439,6 +487,62 @@ struct ErrorBanner: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(theme.space.x12)
         .background(theme.colors.warnTint, in: .rect(cornerRadius: theme.space.radiusMd))
+    }
+}
+
+/// Compact floating dock shown above the tab bar when a web app is minimized,
+/// keeping the live WKWebView alive in memory while you check Wallet, Earn, or Govern.
+private struct MinimizedWebAppBar: View {
+    @Environment(\.earth) private var theme
+    let title: String
+    let host: String
+    let onResume: () -> Void
+    let onClose: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Button(action: onResume) {
+                HStack(spacing: 10) {
+                    Circle()
+                        .fill(Palette.Brand.b500)
+                        .frame(width: 7, height: 7)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(title.isEmpty ? host : title)
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                        Text("Tap to return · \(host)")
+                            .font(.system(size: 11))
+                            .foregroundStyle(Color.white.opacity(0.62))
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 4)
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(Palette.Brand.b500)
+                }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+
+            Rectangle()
+                .fill(Color.white.opacity(0.14))
+                .frame(width: 0.8, height: 22)
+
+            Button(action: onClose) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(Color.white.opacity(0.7))
+                    .frame(width: 28, height: 28)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Close web app")
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(Color(red: 0.067, green: 0.075, blue: 0.082), in: Capsule())
+        .shadow(color: Color.black.opacity(0.18), radius: 12, y: 4)
     }
 }
 

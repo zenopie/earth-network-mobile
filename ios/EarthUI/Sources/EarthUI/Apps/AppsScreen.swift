@@ -5,14 +5,9 @@ import SwiftUI
 /// browser for Earth Network web apps.
 struct AppsScreen: View {
     @Environment(\.earth) private var theme
+    @Environment(AppModel.self) private var model
     @State private var urlInput: String = ""
-    @State private var activeURL: IdentifiableURL? = nil
     @FocusState private var searchFocused: Bool
-
-    private struct IdentifiableURL: Identifiable {
-        let id = UUID()
-        let url: URL
-    }
 
     private struct DirectoryApp: Identifiable {
         let id: String
@@ -54,11 +49,6 @@ struct AppsScreen: View {
         }
         .background(theme.colors.bgPrimary)
         .scrollDismissesKeyboard(.interactively)
-        .fullScreenCover(item: $activeURL) { target in
-            InWalletBrowserView(initialURL: target.url) {
-                activeURL = nil
-            }
-        }
         #if targetEnvironment(simulator)
         .task {
             if let raw = UserDefaults.standard.string(forKey: "demoAppURL"), !raw.isEmpty {
@@ -243,13 +233,13 @@ struct AppsScreen: View {
         guard let url = Self.normalizeURL(urlInput) else { return }
         searchFocused = false
         urlInput = ""
-        activeURL = IdentifiableURL(url: url)
+        model.openWebApp(url)
     }
 
     private func open(_ raw: String) {
         guard let url = Self.normalizeURL(raw) else { return }
         searchFocused = false
-        activeURL = IdentifiableURL(url: url)
+        model.openWebApp(url)
     }
 
     static func normalizeURL(_ raw: String) -> URL? {

@@ -27,7 +27,86 @@ public final class AppModel {
         case ready
     }
 
-    public internal(set) var phase: Phase = .launching
+    public internal(set) var phase: Phase = .launching {
+        didSet {
+            if phase == .ready {
+                hasEnteredReady = true
+                restorePersistedWebAppIfNeeded()
+            } else if phase == .setup {
+                hasEnteredReady = false
+                closeWebApp()
+            }
+        }
+    }
+    /// True once the user has unlocked this session, so locking in the background
+    /// overlays `UnlockScreen` without destroying `TabsView` or any live web app.
+    public internal(set) var hasEnteredReady: Bool = false
+
+    /// Persistent in-wallet web app session — survives tab switches, backgrounding, and Face ID lock.
+    public internal(set) var activeWebAppURL: URL? = nil
+    public internal(set) var activeWebAppTitle: String = ""
+    public internal(set) var isWebAppPresented: Bool = false
+    public internal(set) var webAppSessionID: UUID = UUID()
+
+    private static let persistedWebAppURLKey = "earth.activeWebAppURL.v1"
+    private static let persistedWebAppPresentedKey = "earth.activeWebAppPresented.v1"
+
+    public func openWebApp(_ url: URL) {
+        if let current = activeWebAppURL, current.host?.lowercased() == url.host?.lowercased(), current == url {
+            isWebAppPresented = true
+            UserDefaults.standard.set(true, forKey: Self.persistedWebAppPresentedKey)
+            return
+        }
+        activeWebAppURL = url
+        activeWebAppTitle = (url.host ?? url.absoluteString)
+            .replacingOccurrences(of: "^www\\.", with: "", options: .regularExpression)
+        webAppSessionID = UUID()
+        isWebAppPresented = true
+        UserDefaults.standard.set(url.absoluteString, forKey: Self.persistedWebAppURLKey)
+        UserDefaults.standard.set(true, forKey: Self.persistedWebAppPresentedKey)
+    }
+
+    public func resumeWebApp() {
+        guard activeWebAppURL != nil else { return }
+        isWebAppPresented = true
+        UserDefaults.standard.set(true, forKey: Self.persistedWebAppPresentedKey)
+    }
+
+    public func minimizeWebApp() {
+        isWebAppPresented = false
+        UserDefaults.standard.set(false, forKey: Self.persistedWebAppPresentedKey)
+    }
+
+    public func closeWebApp() {
+        isWebAppPresented = false
+        activeWebAppURL = nil
+        activeWebAppTitle = ""
+        UserDefaults.standard.removeObject(forKey: Self.persistedWebAppURLKey)
+        UserDefaults.standard.removeObject(forKey: Self.persistedWebAppPresentedKey)
+    }
+
+    public func updateWebAppPage(url: URL, title: String) {
+        guard activeWebAppURL != nil else { return }
+        activeWebAppURL = url
+        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanTitle.isEmpty {
+            activeWebAppTitle = cleanTitle
+        } else if let host = url.host {
+            activeWebAppTitle = host.replacingOccurrences(of: "^www\\.", with: "", options: .regularExpression)
+        }
+        UserDefaults.standard.set(url.absoluteString, forKey: Self.persistedWebAppURLKey)
+    }
+
+    private func restorePersistedWebAppIfNeeded() {
+        guard activeWebAppURL == nil,
+              let raw = UserDefaults.standard.string(forKey: Self.persistedWebAppURLKey),
+              let url = URL(string: raw),
+              url.scheme?.lowercased() == "https" else { return }
+        activeWebAppURL = url
+        activeWebAppTitle = (url.host ?? raw)
+            .replacingOccurrences(of: "^www\\.", with: "", options: .regularExpression)
+        isWebAppPresented = UserDefaults.standard.bool(forKey: Self.persistedWebAppPresentedKey)
+    }
     public internal(set) var address: String = ""
 
     /// Every wallet held, and which one is on screen.
