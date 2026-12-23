@@ -43,7 +43,7 @@ object SwapMath {
         return SwapQuote(
             amountOut = out,
             feeErth = fee,
-            priceImpact = impact(reserveErth, reserveToken, effectiveIn, out),
+            priceImpact = impact(reserveErth, effectiveIn),
         )
     }
 
@@ -60,7 +60,7 @@ object SwapMath {
         return SwapQuote(
             amountOut = gross - fee,
             feeErth = fee,
-            priceImpact = impact(reserveToken, reserveErth, amountIn, gross),
+            priceImpact = impact(reserveToken, amountIn),
         )
     }
 
@@ -185,23 +185,20 @@ object SwapMath {
     }
 
     /**
-     * How much worse the trade's average price is than the pool's marginal one.
+     * How far the trade moves the pool's constant-product price against you:
+     * `amountIn / (reserveIn + amountIn)`.
      *
-     * Worth showing because these pools are small: a trade that would be
-     * invisible on a deep market can move this one several percent, and the
-     * quote alone does not say whether the number is the market's or your own
-     * doing.
+     * Computed analytically from reserves rather than from the integer-truncated
+     * `amountOut` so small trades on high-ratio pools do not report micro-unit
+     * rounding dust as several percent of price impact.
      */
     private fun impact(
         reserveIn: BigInteger,
-        reserveOut: BigInteger,
         amountIn: BigInteger,
-        amountOut: BigInteger,
     ): Double {
-        if (amountIn.signum() == 0 || reserveIn.signum() == 0) return 0.0
-        val spot = reserveOut.toDouble() / reserveIn.toDouble()
-        val effective = amountOut.toDouble() / amountIn.toDouble()
-        if (spot == 0.0) return 0.0
-        return ((spot - effective) / spot).coerceIn(0.0, 1.0)
+        if (amountIn.signum() <= 0 || reserveIn.signum() <= 0) return 0.0
+        val denom = reserveIn + amountIn
+        if (denom.signum() <= 0) return 0.0
+        return (amountIn.toDouble() / denom.toDouble()).coerceIn(0.0, 1.0)
     }
 }

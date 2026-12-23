@@ -40,8 +40,7 @@ public enum SwapMath {
         return SwapQuote(
             amountOut: out,
             feeErth: fee,
-            priceImpact: impact(reserveIn: reserveErth, reserveOut: reserveToken,
-                                amountIn: effectiveIn, amountOut: out)
+            priceImpact: impact(reserveIn: reserveErth, amountIn: effectiveIn)
         )
     }
 
@@ -58,8 +57,7 @@ public enum SwapMath {
         return SwapQuote(
             amountOut: gross - fee,
             feeErth: fee,
-            priceImpact: impact(reserveIn: reserveToken, reserveOut: reserveErth,
-                                amountIn: amountIn, amountOut: gross)
+            priceImpact: impact(reserveIn: reserveToken, amountIn: amountIn)
         )
     }
 
@@ -197,23 +195,20 @@ public enum SwapMath {
         return (BigInt(digits) ?? 0, scale)
     }
 
-    /// How much worse the trade's average price is than the pool's marginal one.
+    /// How far the trade moves the pool's constant-product price against you:
+    /// `amountIn / (reserveIn + amountIn)`.
     ///
-    /// Worth showing because these pools are small: a trade that would be
-    /// invisible on a deep market can move this one several percent, and the
-    /// quote alone does not say whether the number is the market's or your own
-    /// doing.
+    /// Computed analytically from reserves rather than from the integer-truncated
+    /// `amountOut` so small trades on high-ratio pools (e.g. 1 ERTH -> ~11 uanml)
+    /// do not report micro-unit rounding dust as several percent of price impact.
     private static func impact(
         reserveIn: BigInt,
-        reserveOut: BigInt,
-        amountIn: BigInt,
-        amountOut: BigInt
+        amountIn: BigInt
     ) -> Double {
-        guard amountIn != 0, reserveIn != 0 else { return 0 }
-        let spot = Double(reserveOut) / Double(reserveIn)
-        let effective = Double(amountOut) / Double(amountIn)
-        guard spot != 0 else { return 0 }
-        return min(max((spot - effective) / spot, 0), 1)
+        guard amountIn > 0, reserveIn > 0 else { return 0 }
+        let denom = reserveIn + amountIn
+        guard denom > 0 else { return 0 }
+        return min(max(Double(amountIn) / Double(denom), 0), 1)
     }
 }
 

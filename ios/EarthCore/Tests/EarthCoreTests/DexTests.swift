@@ -117,6 +117,28 @@ final class DexTests: XCTestCase {
         XCTAssertEqual(PrivacyWallet.maxWithdrawalNoteLeg, BigInt(Int64.max) * 32)
     }
 
+    func testPriceImpactIgnoresIntegerDust() {
+        // 1 ERTH swapped into a 630.3M ERTH / 7,291 ANML pool truncates ~11.53 uanml to 11 uanml,
+        // but actual constant-product price impact is ~0.00000016%, not ~4.6%.
+        let qSmall = SwapMath.hubForToken(
+            reserveErth: BigInt(630_300_000) * 1_000_000,
+            reserveToken: BigInt(7_291) * 1_000_000,
+            amountIn: 1_000_000,
+            feePercent: Decimal(string: "0.3")!
+        )!
+        XCTAssertEqual(11, qSmall.amountOut)
+        XCTAssertLessThan(qSmall.priceImpact, 0.00001)
+
+        // A trade equal to 10% of the reserve moves the price by ~9.09% (after fee: 997/10997).
+        let qLarge = SwapMath.hubForToken(
+            reserveErth: 10_000_000_000,
+            reserveToken: 1_000_000_000,
+            amountIn: 1_000_000_000,
+            feePercent: Decimal(string: "0.3")!
+        )!
+        XCTAssertEqual(qLarge.priceImpact, 997_000_000.0 / 10_997_000_000.0, accuracy: 1e-9)
+    }
+
     /// The settled ERTH reserve recovered from a token -> ERTH simulation of
     /// the token reserve (x/dex swapTokenForHub): never below, at most 2 above.
     func testSettledReserveFromSimulation() {

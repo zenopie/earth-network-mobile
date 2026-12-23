@@ -294,11 +294,13 @@ struct SwapScreen: View {
         if let input = Token.erth.parse(amount), input > spendable, model.has(.privacy) {
             return "Exceeds spendable \(fromToken.symbol) balance."
         }
-        if let quote, quote.priceImpact * 10_000 > Double(slippageBps) {
+        if let input = Token.erth.parse(amount), input > 0, let quote, quote.amountOut == 0 {
+            return "Amount too small for current pool rate."
+        }
+        if let quote, quote.priceImpact >= 0.05 {
             return String(
-                format: "Price impact (%.1f%%) exceeds %@ slippage. Tap slip to raise.",
-                quote.priceImpact * 100,
-                slippageLabel
+                format: "High price impact (%.1f%%) relative to pool depth.",
+                quote.priceImpact * 100
             )
         }
         return nil
