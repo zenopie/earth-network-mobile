@@ -138,7 +138,10 @@ struct InWalletBrowserView: View {
                         loadError = err
                         if err != nil { showBar(autoHide: false) }
                     },
-                    onThemeDarkChange: { isDark in pagePrefersDarkChrome = isDark },
+                    onThemeDarkChange: { isDark in
+                        pagePrefersDarkChrome = isDark
+                        model.webAppPrefersDarkChrome = isDark
+                    },
                     onBarVisibilityRequest: { visible in
                         if visible {
                             showBar(autoHide: true)

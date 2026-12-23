@@ -46,6 +46,7 @@ public final class AppModel {
     public internal(set) var activeWebAppURL: URL? = nil
     public internal(set) var activeWebAppTitle: String = ""
     public internal(set) var isWebAppPresented: Bool = false
+    public var webAppPrefersDarkChrome: Bool = false
     public internal(set) var webAppSessionID: UUID = UUID()
 
     private static let persistedWebAppURLKey = "earth.activeWebAppURL.v1"
