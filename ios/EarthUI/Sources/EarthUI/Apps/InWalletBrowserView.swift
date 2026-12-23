@@ -8,12 +8,11 @@ import WebKit
 
 /// Full-canvas, zero-clutter in-wallet browser for Earth Network web apps.
 ///
-/// Mini-App Capsule chrome (zero permanent URL bar, zero bottom browser bar):
-/// - Web app renders edge-to-edge right below the status bar, flush to the home indicator
-/// - Floating frosted `[ ••• | ✕ ]` capsule sits cleanly in the top-right corner
-/// - Tap `•••` to open the frosted Browser Control Sheet (editable URL, Back, Reload, Safari, Unlink, Exit)
-/// - Tap `✕` for instant 1-tap exit back to Earth Wallet
-/// - Hairline 2pt emerald progress indicator appears only while loading
+/// Option B — Whisper Hairline Bar:
+/// - Zero floating pill over the web page; the web app owns 100% of the canvas
+/// - Slim 38pt editorial top bar above the page (`‹ Wallet · 🔒 host · ↻ •••`)
+/// - Auto-hides cleanly into full-canvas mode as you scroll or use the app
+/// - Pull down from the top (or tap the top edge) anytime to reveal the bar smoothly
 struct InWalletBrowserView: View {
     @Environment(\.earth) private var theme
     @Environment(AppModel.self) private var model
@@ -36,6 +35,8 @@ struct InWalletBrowserView: View {
     @State private var navigateBackTrigger: Int = 0
     @State private var navigateToURL: URL? = nil
     @State private var pagePrefersDarkChrome: Bool = false
+    @State private var isBarVisible: Bool = true
+    @State private var autoHideTask: Task<Void, Never>? = nil
 
     init(initialURL: URL, onMinimize: @escaping () -> Void, onClose: @escaping () -> Void) {
         self.initialURL = initialURL
@@ -91,67 +92,100 @@ struct InWalletBrowserView: View {
         prefersDarkChrome ? Color.white.opacity(0.55) : theme.colors.textSecondary
     }
 
+    private var barHairline: Color {
+        prefersDarkChrome ? Color(red: 0.84, green: 0.69, blue: 0.41).opacity(0.22) : theme.colors.strokeSecondary
+    }
+
+    private var walletAccent: Color {
+        prefersDarkChrome ? Color(red: 0.37, green: 0.78, blue: 0.63) : theme.colors.accentInk
+    }
+
     var body: some View {
-        ZStack(alignment: .top) {
-            chromeBg.ignoresSafeArea()
+        VStack(spacing: 0) {
+            if isBarVisible {
+                whisperTopBar
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
 
-            #if os(iOS)
-            EarthWebViewRepresentable(
-                initialURL: initialURL,
-                model: model,
-                tx: tx,
-                reloadTrigger: reloadTrigger,
-                navigateBackTrigger: navigateBackTrigger,
-                navigateToURL: $navigateToURL,
-                onURLChange: { url in
-                    currentURL = url
-                    model.updateWebAppPage(url: url, title: pageTitle)
-                },
-                onTitleChange: { title in
-                    pageTitle = title
-                    model.updateWebAppPage(url: currentURL, title: title)
-                },
-                onCanGoBackChange: { back in canGoBack = back },
-                onLoadingChange: { loading in isLoading = loading },
-                onProgressChange: { p in progress = p },
-                onErrorChange: { err in loadError = err },
-                onThemeDarkChange: { isDark in pagePrefersDarkChrome = isDark },
-                onConnectPrompt: { prompt in connectPrompt = prompt },
-                onVoteCaretaker: {
-                    onMinimize()
-                    model.tab = .govern
-                    model.governLink = .caretaker
+            ZStack(alignment: .top) {
+                chromeBg.ignoresSafeArea()
+
+                #if os(iOS)
+                EarthWebViewRepresentable(
+                    initialURL: initialURL,
+                    model: model,
+                    tx: tx,
+                    reloadTrigger: reloadTrigger,
+                    navigateBackTrigger: navigateBackTrigger,
+                    navigateToURL: $navigateToURL,
+                    onURLChange: { url in
+                        currentURL = url
+                        model.updateWebAppPage(url: url, title: pageTitle)
+                    },
+                    onTitleChange: { title in
+                        pageTitle = title
+                        model.updateWebAppPage(url: currentURL, title: title)
+                    },
+                    onCanGoBackChange: { back in canGoBack = back },
+                    onLoadingChange: { loading in
+                        isLoading = loading
+                        if !loading {
+                            scheduleBarAutoHide()
+                        }
+                    },
+                    onProgressChange: { p in progress = p },
+                    onErrorChange: { err in
+                        loadError = err
+                        if err != nil { showBar(autoHide: false) }
+                    },
+                    onThemeDarkChange: { isDark in pagePrefersDarkChrome = isDark },
+                    onBarVisibilityRequest: { visible in
+                        if visible {
+                            showBar(autoHide: true)
+                        } else {
+                            hideBar()
+                        }
+                    },
+                    onConnectPrompt: { prompt in connectPrompt = prompt },
+                    onVoteCaretaker: {
+                        onMinimize()
+                        model.tab = .govern
+                        model.governLink = .caretaker
+                    }
+                )
+                .ignoresSafeArea(edges: .bottom)
+                #endif
+
+                if let loadError {
+                    offlineErrorCard(loadError)
                 }
-            )
-            .ignoresSafeArea(edges: .bottom)
-            #endif
 
-            if let loadError {
-                offlineErrorCard(loadError)
-            }
-
-            // Hairline 2pt progress bar at very top edge — vanishes once loaded.
-            if isLoading && progress < 1.0 {
-                GeometryReader { geo in
-                    Rectangle()
-                        .fill(theme.colors.accentLive)
-                        .frame(width: max(20, geo.size.width * progress), height: 2)
-                        .animation(.easeOut(duration: 0.2), value: progress)
+                // Hairline 2pt progress bar at top edge — vanishes once loaded.
+                if isLoading && progress < 1.0 {
+                    GeometryReader { geo in
+                        Rectangle()
+                            .fill(theme.colors.accentLive)
+                            .frame(width: max(20, geo.size.width * progress), height: 2)
+                            .animation(.easeOut(duration: 0.2), value: progress)
+                    }
+                    .frame(height: 2)
+                    .allowsHitTesting(false)
                 }
-                .frame(height: 2)
-                .allowsHitTesting(false)
-            }
 
-            // Floating Mini-App Capsule [ ••• | ✕ ] in top-right corner
-            HStack {
-                Spacer()
-                miniAppCapsule
+                // Subtle top-edge tap strip when hidden so tapping the very top edge also reveals the bar.
+                if !isBarVisible {
+                    Color.clear
+                        .frame(height: 12)
+                        .contentShape(.rect)
+                        .onTapGesture {
+                            showBar(autoHide: true)
+                        }
+                }
             }
-            .padding(.trailing, 12)
-            .padding(.top, 7)
         }
         .background(chromeBg.ignoresSafeArea())
         .preferredColorScheme(model.isWebAppPresented ? (prefersDarkChrome ? .dark : .light) : nil)
+        .onDisappear { autoHideTask?.cancel() }
         .sheet(item: $connectPrompt) { prompt in
             WebConnectSheet(prompt: prompt)
                 .presentationDetents([.medium])
@@ -166,55 +200,125 @@ struct InWalletBrowserView: View {
         }
     }
 
-    // MARK: - Floating Mini-App Capsule [ ••• | ✕ ]
+    // MARK: - Option B: Whisper Hairline Top Bar
 
-    private var miniAppCapsule: some View {
-        HStack(spacing: 0) {
-            Button {
-                draftURLText = currentURL.absoluteString
-                showBrowserSheet = true
-            } label: {
-                ZStack(alignment: .topTrailing) {
-                    Image(systemName: "ellipsis")
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(capsuleFg)
-                        .frame(width: 38, height: 32)
-                        .contentShape(.rect)
-
-                    if isConnected {
-                        Circle()
-                            .fill(Color(red: 0.24, green: 0.80, blue: 0.56))
-                            .frame(width: 6, height: 6)
-                            .offset(x: -7, y: 7)
+    private var whisperTopBar: some View {
+        VStack(spacing: 0) {
+            ZStack {
+                // Center: bare lock + domain (zero box!) — tap to edit URL or open controls
+                Button {
+                    draftURLText = currentURL.absoluteString
+                    showBrowserSheet = true
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: currentURL.scheme?.lowercased() == "https" ? "lock.fill" : "globe")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(isConnected ? walletAccent : chromeMuted)
+                        Text(displayHost)
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(chromeFg.opacity(0.86))
+                            .lineLimit(1)
                     }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 88)
+
+                HStack(spacing: 0) {
+                    // Left: ‹ Wallet (minimizes browser, keeps web app live)
+                    Button {
+                        onMinimize()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "chevron.left")
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundStyle(walletAccent)
+                            Text("Wallet")
+                                .font(.system(size: 13.5, weight: .semibold))
+                                .foregroundStyle(chromeFg)
+                        }
+                        .padding(.horizontal, 14)
+                        .frame(height: 38)
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Return to Wallet")
+
+                    Spacer()
+
+                    // Right: ↻ Reload & ••• Controls
+                    HStack(spacing: 2) {
+                        Button {
+                            loadError = nil
+                            reloadTrigger += 1
+                            scheduleBarAutoHide()
+                        } label: {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 13.5, weight: .semibold))
+                                .foregroundStyle(chromeMuted)
+                                .frame(width: 34, height: 38)
+                                .contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Reload")
+
+                        Button {
+                            draftURLText = currentURL.absoluteString
+                            showBrowserSheet = true
+                        } label: {
+                            Image(systemName: "ellipsis")
+                                .font(.system(size: 14.5, weight: .bold))
+                                .foregroundStyle(chromeFg.opacity(0.88))
+                                .frame(width: 36, height: 38)
+                                .contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Browser menu")
+                    }
+                    .padding(.trailing, 8)
                 }
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Browser menu")
+            .frame(height: 38)
+            .background(chromeBg)
 
             Rectangle()
-                .fill(capsuleBorder)
-                .frame(width: 0.8, height: 15)
-
-            Button {
-                onMinimize()
-            } label: {
-                Image(systemName: "minus")
-                    .font(.system(size: 13.5, weight: .bold))
-                    .foregroundStyle(capsuleFg)
-                    .frame(width: 36, height: 32)
-                    .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Return to Wallet")
+                .fill(barHairline)
+                .frame(height: 0.6)
         }
-        .background(.ultraThinMaterial, in: Capsule())
-        .background(capsuleBg, in: Capsule())
-        .overlay(
-            Capsule()
-                .stroke(capsuleBorder, lineWidth: 0.8)
-        )
-        .shadow(color: Color.black.opacity(prefersDarkChrome ? 0.42 : 0.12), radius: 10, y: 4)
+    }
+
+    private func showBar(autoHide: Bool) {
+        autoHideTask?.cancel()
+        if !isBarVisible {
+            #if os(iOS)
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            #endif
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.88)) {
+                isBarVisible = true
+            }
+        }
+        if autoHide {
+            scheduleBarAutoHide()
+        }
+    }
+
+    private func hideBar() {
+        autoHideTask?.cancel()
+        guard isBarVisible, !showBrowserSheet, loadError == nil else { return }
+        withAnimation(.easeInOut(duration: 0.22)) {
+            isBarVisible = false
+        }
+    }
+
+    private func scheduleBarAutoHide() {
+        autoHideTask?.cancel()
+        autoHideTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(3.0))
+            guard !Task.isCancelled else { return }
+            hideBar()
+        }
     }
 
     // MARK: - Browser Control Sheet (on tapping •••)
@@ -507,6 +611,7 @@ private struct EarthWebViewRepresentable: UIViewRepresentable {
     let onProgressChange: (Double) -> Void
     let onErrorChange: (String?) -> Void
     let onThemeDarkChange: (Bool) -> Void
+    let onBarVisibilityRequest: (Bool) -> Void
     let onConnectPrompt: (WebConnectPrompt) -> Void
     let onVoteCaretaker: () -> Void
 
@@ -540,10 +645,19 @@ private struct EarthWebViewRepresentable: UIViewRepresentable {
         webView.isOpaque = false
         webView.backgroundColor = .clear
         webView.scrollView.backgroundColor = .clear
+        webView.scrollView.contentInsetAdjustmentBehavior = .never
+        webView.scrollView.alwaysBounceVertical = true
+        webView.scrollView.delegate = context.coordinator
         webView.allowsBackForwardNavigationGestures = true
         webView.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1 EarthWallet/1.0"
         webView.navigationDelegate = context.coordinator
         webView.uiDelegate = context.coordinator
+
+        // Simultaneous pan recognizer so pull-down reveals the bar cleanly even on non-scrolling web apps.
+        let pan = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handlePan(_:)))
+        pan.delegate = context.coordinator
+        pan.cancelsTouchesInView = false
+        webView.scrollView.addGestureRecognizer(pan)
 
         bridge.webView = webView
         context.coordinator.bridge = bridge
@@ -572,15 +686,57 @@ private struct EarthWebViewRepresentable: UIViewRepresentable {
         coordinator.invalidateObservers()
     }
 
-    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, UIScrollViewDelegate, UIGestureRecognizerDelegate {
         let parent: EarthWebViewRepresentable
         var bridge: WebAppBridgeHandler?
         var lastReloadTrigger = 0
         var lastBackTrigger = 0
         private var observations: [NSKeyValueObservation] = []
+        private var lastDragOffsetY: CGFloat = 0
+        private var panTriggeredThisGesture = false
 
         init(_ parent: EarthWebViewRepresentable) {
             self.parent = parent
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+            true
+        }
+
+        @objc func handlePan(_ gesture: UIPanGestureRecognizer) {
+            guard let view = gesture.view else { return }
+            switch gesture.state {
+            case .began:
+                panTriggeredThisGesture = false
+            case .changed:
+                guard !panTriggeredThisGesture else { return }
+                let t = gesture.translation(in: view)
+                guard abs(t.y) > abs(t.x) * 1.4 else { return }
+                let atTop = (view as? UIScrollView)?.contentOffset.y ?? 0 <= 4
+                if t.y > 32 && atTop {
+                    panTriggeredThisGesture = true
+                    Task { @MainActor in self.parent.onBarVisibilityRequest(true) }
+                } else if t.y < -28 {
+                    panTriggeredThisGesture = true
+                    Task { @MainActor in self.parent.onBarVisibilityRequest(false) }
+                }
+            default:
+                panTriggeredThisGesture = false
+            }
+        }
+
+        func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+            lastDragOffsetY = scrollView.contentOffset.y
+        }
+
+        func scrollViewDidScroll(_ scrollView: UIScrollView) {
+            let y = scrollView.contentOffset.y
+            if y < -24 {
+                Task { @MainActor in self.parent.onBarVisibilityRequest(true) }
+            } else if scrollView.isDragging, y > 24, y - lastDragOffsetY > 18 {
+                lastDragOffsetY = y
+                Task { @MainActor in self.parent.onBarVisibilityRequest(false) }
+            }
         }
 
         func observe(_ webView: WKWebView) {
