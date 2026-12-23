@@ -195,11 +195,13 @@ struct InWalletBrowserView: View {
                 .presentationDragIndicator(.visible)
                 .earthThemed()
         }
-        .sheet(isPresented: $showBrowserSheet) {
+        .sheet(isPresented: $showBrowserSheet, onDismiss: { scheduleBarAutoHide() }) {
             browserControlSheet
-                .presentationDetents([.height(330)])
+                .presentationDetents([.height(256)])
                 .presentationDragIndicator(.visible)
-                .earthThemed()
+                .presentationCornerRadius(26)
+                .presentationBackground(sheetBg)
+                .preferredColorScheme(prefersDarkChrome ? .dark : .light)
         }
     }
 
@@ -324,45 +326,79 @@ struct InWalletBrowserView: View {
         }
     }
 
-    // MARK: - Browser Control Sheet (on tapping •••)
+    // MARK: - Option C: Arc Compact Deck (on tapping ••• or URL)
+
+    private var sheetBg: Color {
+        prefersDarkChrome ? Color(red: 0.06, green: 0.068, blue: 0.082) : theme.colors.bgPrimary
+    }
+
+    private var sheetPillBg: Color {
+        prefersDarkChrome ? Color(red: 0.11, green: 0.125, blue: 0.15) : theme.colors.bgSecondary
+    }
+
+    private var sheetBorder: Color {
+        prefersDarkChrome ? Color.white.opacity(0.10) : theme.colors.strokeSecondary
+    }
+
+    private var sheetFg: Color {
+        prefersDarkChrome ? .white : theme.colors.textPrimary
+    }
+
+    private var sheetMuted: Color {
+        prefersDarkChrome ? Color.white.opacity(0.55) : theme.colors.textTertiary
+    }
+
+    private var sheetRed: Color {
+        prefersDarkChrome ? Color(red: 0.95, green: 0.40, blue: 0.43) : theme.colors.textError
+    }
+
+    private var sheetRedBg: Color {
+        prefersDarkChrome ? Color(red: 0.22, green: 0.10, blue: 0.12) : Palette.Error.e50
+    }
 
     private var browserControlSheet: some View {
-        VStack(alignment: .leading, spacing: theme.space.x16) {
-            // Editable URL bar + Connected indicator
-            HStack(spacing: 10) {
+        VStack(spacing: 0) {
+            // Pill URL bar
+            HStack(spacing: 9) {
                 Image(systemName: currentURL.scheme?.lowercased() == "https" ? "lock.fill" : "globe")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(isConnected ? theme.colors.accentLive : theme.colors.textTertiary)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(isConnected ? walletAccent : sheetMuted)
 
                 TextField("erth.network", text: $draftURLText)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .keyboardType(.URL)
                     .submitLabel(.go)
-                    .font(EarthType.body)
-                    .foregroundStyle(theme.colors.textPrimary)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(sheetFg)
                     .onSubmit { openDraftURL() }
 
                 if isConnected {
-                    Text("Connected")
+                    Text("Linked")
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(theme.colors.accentLive)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(theme.colors.accentTint, in: Capsule())
+                        .foregroundStyle(walletAccent)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(
+                            prefersDarkChrome
+                                ? Color(red: 0.09, green: 0.22, blue: 0.17)
+                                : theme.colors.accentTint,
+                            in: Capsule()
+                        )
                 }
             }
-            .padding(.horizontal, 13)
-            .padding(.vertical, 12)
-            .background(theme.colors.bgSecondary, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 13, style: .continuous)
-                    .stroke(theme.colors.strokeSecondary, lineWidth: 0.8)
-            )
+            .padding(.horizontal, 15)
+            .frame(height: 44)
+            .background(sheetPillBg, in: Capsule())
+            .overlay(Capsule().stroke(sheetBorder, lineWidth: 0.8))
+            .padding(.horizontal, 20)
+            .padding(.top, 22)
 
-            // 4-Action Grid: Back · Reload · Safari · Disconnect / Copy
-            HStack(spacing: 10) {
-                sheetActionTile(
+            Spacer().frame(height: 22)
+
+            // 4 mathematically centered circular icon actions
+            HStack(spacing: 0) {
+                deckCircleAction(
                     icon: "chevron.left",
                     label: "Back",
                     disabled: !canGoBack
@@ -371,66 +407,56 @@ struct InWalletBrowserView: View {
                     navigateBackTrigger += 1
                 }
 
-                sheetActionTile(icon: "arrow.clockwise", label: "Reload") {
-                    loadError = nil
-                    showBrowserSheet = false
-                    reloadTrigger += 1
-                }
-
-                sheetActionTile(icon: "safari", label: "Safari") {
+                deckCircleAction(icon: "safari", label: "Safari") {
                     showBrowserSheet = false
                     UIApplication.shared.open(currentURL)
                 }
 
+                deckCircleAction(icon: "doc.on.doc", label: "Copy") {
+                    UIPasteboard.general.string = currentURL.absoluteString
+                    showBrowserSheet = false
+                }
+
                 if let origin = currentOrigin, isConnected {
-                    sheetActionTile(icon: "link.badge.plus", label: "Unlink", destructive: true) {
+                    deckCircleAction(icon: "link.badge.plus", label: "Unlink", destructive: true) {
                         WebAppPermissions.shared.revoke(origin: origin)
                         showBrowserSheet = false
                     }
                 } else {
-                    sheetActionTile(icon: "doc.on.doc", label: "Copy URL") {
-                        UIPasteboard.general.string = currentURL.absoluteString
+                    deckCircleAction(icon: "arrow.clockwise", label: "Reload") {
+                        loadError = nil
                         showBrowserSheet = false
+                        reloadTrigger += 1
                     }
                 }
             }
+            .padding(.horizontal, 12)
 
-            // Bottom action pair: Switch to Wallet (keeps tab alive) + Close App
-            HStack(spacing: 10) {
-                Button {
-                    showBrowserSheet = false
-                    onMinimize()
-                } label: {
-                    Text("Switch to Wallet")
-                        .font(EarthType.label)
-                        .foregroundStyle(theme.colors.textPrimary)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 14)
-                        .background(theme.colors.bgSecondary, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
-                }
-                .buttonStyle(.plain)
+            Spacer().frame(height: 20)
 
-                Button {
-                    showBrowserSheet = false
-                    onClose()
-                } label: {
-                    Text("Close App")
-                        .font(EarthType.label)
-                        .foregroundStyle(theme.colors.textError)
-                        .padding(.horizontal, 18)
-                        .padding(.vertical, 14)
-                        .background(theme.colors.bgSecondary, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
-                }
-                .buttonStyle(.plain)
+            Rectangle()
+                .fill(sheetBorder)
+                .frame(height: 0.7)
+                .padding(.horizontal, 20)
+
+            Button {
+                showBrowserSheet = false
+                onClose()
+            } label: {
+                Text("Close App")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(sheetRed)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 50)
+                    .contentShape(.rect)
             }
+            .buttonStyle(.plain)
         }
-        .padding(.horizontal, theme.space.gutter)
-        .padding(.top, 20)
-        .padding(.bottom, 12)
-        .background(theme.colors.bgPrimary)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(sheetBg.ignoresSafeArea())
     }
 
-    private func sheetActionTile(
+    private func deckCircleAction(
         icon: String,
         label: String,
         disabled: Bool = false,
@@ -438,22 +464,29 @@ struct InWalletBrowserView: View {
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            VStack(spacing: 6) {
+            VStack(spacing: 8) {
                 Image(systemName: icon)
-                    .font(.system(size: 16, weight: .medium))
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(
+                        destructive
+                            ? sheetRed
+                            : (disabled ? sheetMuted.opacity(0.45) : sheetFg)
+                    )
+                    .frame(width: 52, height: 52)
+                    .background(destructive ? sheetRedBg : sheetPillBg, in: Circle())
+
                 Text(label)
                     .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(
+                        destructive
+                            ? sheetRed
+                            : (disabled ? sheetMuted.opacity(0.45) : sheetFg.opacity(0.88))
+                    )
             }
-            .foregroundStyle(
-                destructive
-                    ? theme.colors.textError
-                    : (disabled ? theme.colors.textTertiary.opacity(0.45) : theme.colors.textPrimary)
-            )
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 13)
-            .background(theme.colors.bgSecondary, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+            .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(EarthPressStyle())
         .disabled(disabled)
     }
 
