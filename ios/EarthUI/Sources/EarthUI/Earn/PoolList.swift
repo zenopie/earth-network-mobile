@@ -2,6 +2,81 @@ import BigInt
 import EarthCore
 import SwiftUI
 
+/// Borderless Pools ledger used under Earn's inline `Validators | Pools` tabs.
+struct PoolLedgerList: View {
+    @Environment(\.earth) private var theme
+    @Environment(AppModel.self) private var model
+    @Binding var selectedPool: Dex.Pool?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if !model.has(.pools) {
+                ForEach(0 ..< 2, id: \.self) { _ in
+                    ActivityPlaceholder().padding(.horizontal, -theme.space.gutter)
+                }
+            } else if model.pools.isEmpty {
+                EarthEmpty(
+                    systemName: "drop",
+                    title: "No pools yet",
+                    detail: "Nothing has been listed against ERTH on this chain."
+                )
+            } else {
+                ForEach(Array(model.pools.enumerated()), id: \.element.id) { idx, pool in
+                    if idx > 0 { EarthDivider() }
+                    PoolRow(pool: pool) { selectedPool = pool }
+                }
+            }
+
+            if !model.lpUnbondings.isEmpty {
+                Spacer().frame(height: 20)
+                Text("WITHDRAWING")
+                    .font(.system(size: 11, weight: .semibold))
+                    .tracking(1.0)
+                    .foregroundStyle(theme.colors.textTertiary)
+                    .padding(.bottom, 6)
+                ForEach(Array(model.lpUnbondings.enumerated()), id: \.offset) { idx, entry in
+                    if idx > 0 { EarthDivider() }
+                    unbondingRow(entry)
+                }
+            }
+        }
+    }
+
+    private func unbondingRow(_ entry: Dex.Unbonding) -> some View {
+        let sym = symbol(entry.poolID)
+        return HStack(spacing: 12) {
+            Image(systemName: "clock")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(theme.colors.textTertiary)
+                .frame(width: 42, height: 42)
+                .background(theme.colors.bgSecondary, in: .circle)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("ERTH / \(sym)")
+                    .font(.system(size: 15.5, weight: .semibold))
+                    .foregroundStyle(theme.colors.textPrimary)
+                Text("Returns \(returnDate(entry.completionTime))")
+                    .font(.system(size: 13))
+                    .foregroundStyle(theme.colors.textTertiary)
+            }
+            Spacer(minLength: 8)
+            FigureText("\(Figures.balance(entry.shares)) shares")
+                .font(.system(size: 15, weight: .semibold).monospacedDigit())
+                .foregroundStyle(theme.colors.textSecondary)
+        }
+        .padding(.vertical, 12)
+    }
+
+    private func symbol(_ poolID: UInt64) -> String {
+        guard let pool = model.pools.first(where: { $0.id == poolID }) else { return "#\(poolID)" }
+        return (Token.named(pool.tokenDenom) ?? Token.unknown(denom: pool.tokenDenom)).symbol
+    }
+
+    private func returnDate(_ unixSeconds: Int64) -> String {
+        let date = Date(timeIntervalSince1970: TimeInterval(unixSeconds))
+        return date.formatted(date: .abbreviated, time: .omitted)
+    }
+}
+
 /// Cash App-style unified Liquidity screen: centered optimistic hero matching
 /// Stake, full-width Add liquidity CTA, and clean borderless pool rows with
 /// overlapped coin marks, compact reserves, and transparent APR breakdown.

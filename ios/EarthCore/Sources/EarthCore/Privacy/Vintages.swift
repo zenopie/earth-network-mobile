@@ -19,8 +19,8 @@ import Foundation
 public enum Vintage {
     /// How many vintages are live at once: the current month and the 12 before it.
     public static let liveMonths: Int64 = 13
-    /// The check-in reminder opens this long before a vintage holding stake retires.
-    public static let checkInLeadSeconds: Int64 = 30 * 86_400
+    /// The check-in reminder opens this long before a vintage holding stake retires (3 months).
+    public static let checkInLeadSeconds: Int64 = 90 * 86_400
     /// How long into a month a credit (a delegation, a move's credit, a
     /// check-in) may still name the previous month (types.VintageGraceSeconds,
     /// = ClearBeforeSlackSeconds): a proof built before 00:00 UTC on the 1st

@@ -120,7 +120,7 @@ public enum Reminders {
         return .renewBeforeLapse(registrationEndsAt: end, handle: h > 0 ? i.handle : "", handleExpiresAt: h, voteExpiresAt: v)
     }
 
-    /// The check-in reminder: from `Vintage.checkInLeadSeconds` (30 days) before the oldest
+    /// The check-in reminder: from `Vintage.checkInLeadSeconds` (3 months) before the oldest
     /// live vintage holding stake retires until it does (then it is withdrawn, not checked in).
     public static func checkIn(retiresAt r: Int64, now: Int64) -> Reminder? {
         guard r > 0, now >= Handles.satSub(r, Vintage.checkInLeadSeconds), now < r else { return nil }

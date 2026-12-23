@@ -234,12 +234,12 @@ struct StakeOverview: View {
         }
     }
 
-    /// A validator's line: when its oldest live vintage must check in by
-    /// ("expiring" within 30 days). Nil before vintages.
+    /// A validator's check-in warning line: shown only when its oldest live
+    /// vintage retires within 3 months (`Vintage.checkInLeadSeconds`).
     static func checkInLine(_ h: PrivacyWallet.StakeHolding, now: Int64) -> StakeRow.Detail? {
-        guard let v = h.vintages.filter({ $0.derth > 0 && $0.retiresAt > 0 }).min(by: { $0.retiresAt < $1.retiresAt }) else { return nil }
-        if v.dueSoon(now) { return .init(text: "Expiring · check in by \(date(v.retiresAt))", warn: true) }
-        return .init(text: "Earning · check in by \(date(v.retiresAt))", warn: false)
+        guard let v = h.vintages.filter({ $0.derth > 0 && $0.retiresAt > 0 }).min(by: { $0.retiresAt < $1.retiresAt }),
+              v.dueSoon(now) else { return nil }
+        return .init(text: "Expiring · check in by \(date(v.retiresAt))", warn: true)
     }
 
     /// "Oct 1": a vintage's dates fall on the 1st, 00:00 UTC.
@@ -342,29 +342,34 @@ struct StakeRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: theme.space.x12) {
-                ValidatorMark(validator: validator, size: 44, muted: status == .idle)
+                ValidatorMark(validator: validator, size: 42, muted: status == .idle)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
                         Text(model.moniker(of: validator))
-                            .font(EarthType.body).fontWeight(.semibold)
+                            .font(.system(size: 15.5, weight: .semibold))
                             .foregroundStyle(theme.colors.textPrimary)
                             .lineLimit(1)
                         StakeDot(status: status)
                     }
                     if let detail {
                         Text(detail.text)
-                            .font(EarthType.bodySmall)
+                            .font(.system(size: 13))
                             .foregroundStyle(detail.warn ? theme.colors.warnInk : theme.colors.textTertiary)
                             .lineLimit(1)
                     }
                 }
                 Spacer(minLength: theme.space.x8)
-                FigureText(value)
-                    .font(.system(size: 17, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(theme.colors.textPrimary)
-                    .lineLimit(1)
+                VStack(alignment: .trailing, spacing: 1) {
+                    FigureText(value)
+                        .font(.system(size: 16, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(theme.colors.textPrimary)
+                        .lineLimit(1)
+                    Text("ERTH")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(theme.colors.textDisabled)
+                }
             }
-            .padding(.vertical, theme.space.x12)
+            .padding(.vertical, 12)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
@@ -477,11 +482,11 @@ struct ValidatorStakeSheet: View {
                     }
                     .buttonStyle(.plain)
                 }
-                // Each vintage held: earning until it checks in, or retired and waiting to be withdrawn.
-                ForEach(holding?.vintages.filter { $0.derth > 0 && $0.retiresAt > 0 } ?? [], id: \.denom) { v in
-                    Text("\(v.dueSoon(now) ? "Expiring" : "Earning") · check in by \(StakeOverview.date(v.retiresAt))")
+                // Only show check-in notices for vintages expiring within 3 months.
+                ForEach(holding?.vintages.filter { $0.derth > 0 && $0.retiresAt > 0 && $0.dueSoon(now) } ?? [], id: \.denom) { v in
+                    Text("Expiring · check in by \(StakeOverview.date(v.retiresAt))")
                         .font(EarthType.bodySmall)
-                        .foregroundStyle(v.dueSoon(now) ? theme.colors.warnInk : theme.colors.textTertiary)
+                        .foregroundStyle(theme.colors.warnInk)
                 }
                 ForEach(holding?.retired ?? [], id: \.denom) { r in
                     let line = StakeOverview.retiredLine(r, model.retiredStake.first { $0.denom == r.denom })
