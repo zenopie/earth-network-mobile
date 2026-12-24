@@ -171,7 +171,7 @@ enum EarthWebProviderScript {
         isEarthWallet: true,
         isInWalletBrowser: true,
         version: "1.0.0",
-        chainId: "earth-3",
+        chainId: "earth-4",
         request: request,
         connect: function (options) { return request("connect", options || {}); },
         disconnect: function () { return request("disconnect", {}); },

@@ -16,7 +16,7 @@ public enum Constants {
     public static let rpcURL = URL(string: "https://rpc.erth.network")!
 
     /// The chain id: this app's one copy. Everything else reads it from here.
-    public static let chainID = "earth-3"
+    public static let chainID = "earth-4"
 
     // ======================== SET AT THE GENESIS CEREMONY ========================
     /// sha256 of the live chain's genesis as a CometBFT node serves it: the
@@ -30,9 +30,9 @@ public enum Constants {
     /// NOT the sha256 of genesis.json (deploy's akash/genesis.sha256):
     /// CometBFT v0.38 serves its own re-encoding of the genesis doc (compact,
     /// app_name and app_version dropped), so the bytes differ from the file's.
-    /// Computed from the earth-3 ceremony's genesis.json (v2.0.0) with tools/genesishash.
+    /// Computed from the earth-4 ceremony's genesis.json (v3.0.0) with tools/genesishash.
     /// Must equal Android's EARTH_GENESIS_SHA256.
-    public static let genesisSHA256 = "4fd99be273c12154edb9f3195f4e3ea1a19624540da98a10b9ea33f1c7a15dfc"
+    public static let genesisSHA256 = "fa3dc4dce1ed4c87386cc8d369e352fd136bd851f2519aa81bb0623af46eb349"
     // =============================================================================
     public static let bech32Prefix = "earth"
     /// Cosmos default. Not a custom coin type — do not "fix" this to 529.
