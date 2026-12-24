@@ -272,7 +272,9 @@ internal fun EarthWalletRoute(route: EarthRoute, env: EarthRouteEnv) {
                         TextButton(onClick = {
                             forgetting = false
                             env.onCloseWebApp()
-                            network.erth.wallet.ui.apps.WebAppPermissions.revokeWallet(env.context, loaded.address)
+                            val addr = runCatching { walletAddress(env.context) }.getOrNull().orEmpty()
+                                .ifEmpty { loaded.address }
+                            network.erth.wallet.ui.apps.WebAppPermissions.revokeWallet(env.context, addr)
                             network.erth.wallet.ui.apps.WebAppPermissions.clearWebViewData()
                             env.scope.launch {
                                 withContext(Dispatchers.IO) { runCatching { PrivacySession.forgetPrivateData(env.context) } }
@@ -371,9 +373,9 @@ internal fun EarthWalletRoute(route: EarthRoute, env: EarthRouteEnv) {
                         env.wallets.delete(target.first, onFailed = { deleting = false }) { erased ->
                             host.deleteTarget = null
                             deleting = false
-                            // Erased: the session has ended and first run takes over.
+                            // R2-M3: always clear in-memory ViewModel & browser state even on last-wallet erase.
+                            env.onSwitchWallet(-1)
                             if (!erased) {
-                                env.onSwitchWallet(-1)
                                 nav.popToRoot()
                             }
                         }

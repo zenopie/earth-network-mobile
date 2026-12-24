@@ -146,14 +146,10 @@ public final class WalletLinkBridge {
         case .sync:
             return false
         case let .connect(requestedScope):
+            // R2-H1: always require explicit user approval before returning viewing keys (ivk/fvk).
+            if requestedScope == .fvk || requestedScope == .ivk { return true }
             guard let existing = connection(walletID: walletID, for: request.callbackBase) else { return true }
-            // Re-prompt if the app asks for a broader scope than previously granted.
-            switch (existing.scope, requestedScope) {
-            case (.fvk, _), (.ivk, .ivk), (.ivk, .identity), (.identity, .identity):
-                return false
-            default:
-                return true
-            }
+            return existing.scope != .fvk && existing.scope != .ivk && existing.scope != .identity
         case .executeContractPrivate, .executeContract, .voteCaretaker:
             return true
         }
@@ -228,7 +224,15 @@ public final class WalletLinkBridge {
         ])
     }
 
-    func connectQuery(model: AppModel, action: String, scope: Scope, extra: [String: String] = [:]) -> [String: String] {
+    func connectQuery(
+        model: AppModel,
+        action: String,
+        scope: Scope,
+        includeViewingKeys: Bool = false,
+        extra: [String: String] = [:]
+    ) -> [String: String] {
+        // R2-H1 & R2-H2: omit transparent address & balances under `identity`,
+        // and only include viewing keys during explicit `connect` approval.
         var query: [String: String] = [
             "status": "ok",
             "action": action,
@@ -236,19 +240,21 @@ public final class WalletLinkBridge {
             "chain_id": Constants.chainID,
             "handle": model.handle,
             "registered": model.isRegistered ? "1" : "0",
-            "address": model.address,
             "shielded_address": model.shieldedAddress,
-            "shielded_erth_uerth": String(model.shieldedErth),
-            "shielded_anml_uanml": String(model.shielded["uanml"] ?? 0),
         ]
-        if let privacy = model.privacy {
-            switch scope {
-            case .fvk:
-                query["fvk"] = privacy.fullViewingKey.encode()
-            case .ivk:
-                query["ivk"] = privacy.incomingViewingKey.encode()
-            case .identity:
-                break
+        if scope == .fvk || scope == .ivk {
+            query["address"] = model.address
+            query["shielded_erth_uerth"] = String(model.shieldedErth)
+            query["shielded_anml_uanml"] = String(model.shielded["uanml"] ?? 0)
+            if includeViewingKeys, let privacy = model.privacy {
+                switch scope {
+                case .fvk:
+                    query["fvk"] = privacy.fullViewingKey.encode()
+                case .ivk:
+                    query["ivk"] = privacy.incomingViewingKey.encode()
+                case .identity:
+                    break
+                }
             }
         }
         for (k, v) in extra {
@@ -343,7 +349,7 @@ public final class WalletLinkBridge {
             if amount > 0 && !Denoms.valid(denom) { return false }
             let wasmGas: UInt64
             if let rawGas = params["wasm_gas_limit"]?.trimmingCharacters(in: .whitespacesAndNewlines), !rawGas.isEmpty {
-                guard let parsed = UInt64(rawGas), (1 ... Self.maxWasmGasLimit).contains(parsed) else { return false }
+                guard let parsed = UInt64(rawGas), (Self.minWasmGasLimit ... Self.maxWasmGasLimit).contains(parsed) else { return false }
                 wasmGas = parsed
             } else {
                 wasmGas = 1_000_000
@@ -400,6 +406,7 @@ public final class WalletLinkBridge {
     }
 
     static let maxContractMsgBytes = 64 * 1024
+    static let minWasmGasLimit: UInt64 = 10_000
     static let maxWasmGasLimit: UInt64 = 10_000_000
     static let maxMembershipRequests = 16
 
@@ -423,14 +430,16 @@ public final class WalletLinkBridge {
             guard let scope = Data(base64Encoded: item.app_scope_b64),
                   (1 ... 256).contains(scope.count),
                   let signal = Data(base64Encoded: item.signal_b64),
-                  signal.count <= 4096 else {
+                  signal.count <= PrivacyWallet.AppMembershipRequest.maxSignalBytes else {
                 return nil
             }
+            if let act = item.max_activation, act > UInt64(Int64.max) { return nil }
+            if let pred = item.max_predecessor, pred > UInt64(Int64.max) { return nil }
             out.append(PrivacyWallet.AppMembershipRequest(
                 appScope: scope,
                 signal: signal,
-                maxActivation: item.max_activation ?? 0,
-                maxPredecessor: item.max_predecessor ?? 0
+                maxActivation: item.max_activation,
+                maxPredecessor: item.max_predecessor
             ))
         }
         return out
@@ -603,7 +612,12 @@ struct WalletLinkSheet: View {
                     WalletLinkBridge.shared.recordApproval(for: request, walletID: model.address, scope: scope)
                     WalletLinkBridge.shared.respond(
                         to: request,
-                        query: WalletLinkBridge.shared.connectQuery(model: model, action: "connect", scope: scope)
+                        query: WalletLinkBridge.shared.connectQuery(
+                            model: model,
+                            action: "connect",
+                            scope: scope,
+                            includeViewingKeys: true
+                        )
                     )
                     approvingConnection = false
                     onDismiss()
@@ -649,7 +663,7 @@ struct WalletLinkSheet: View {
                     let n = call.membershipRequests.count
                     EarthDetailRow(label: "Identity Proof", value: "\(n) Anonymous ZK Proof\(n == 1 ? "" : "s")")
                 }
-                EarthDetailRow(label: "Contract", value: "\(call.contract.prefix(12))…\(call.contract.suffix(6))")
+                EarthDetailRow(label: "Contract", value: call.contract)
                 EarthDetailRow(label: "Privacy", value: "Anonymous (Zero-Knowledge)")
             }
 
@@ -680,7 +694,7 @@ struct WalletLinkSheet: View {
             localError = "Invalid deposit amount or denomination from \(request.appName)."
             return
         }
-        guard (1 ... WalletLinkBridge.maxWasmGasLimit).contains(call.wasmGasLimit) else {
+        guard (WalletLinkBridge.minWasmGasLimit ... WalletLinkBridge.maxWasmGasLimit).contains(call.wasmGasLimit) else {
             localError = "Invalid gas limit from \(request.appName)."
             return
         }
@@ -748,7 +762,7 @@ struct WalletLinkSheet: View {
                 EarthDetailRow(label: "App", value: request.appName)
                 EarthDetailRow(label: "Action", value: call.title)
                 EarthDetailRow(label: "Method", value: WalletLinkBridge.contractMethodSummary(call.msgJSON))
-                EarthDetailRow(label: "Contract", value: "\(call.contract.prefix(12))…\(call.contract.suffix(6))")
+                EarthDetailRow(label: "Contract", value: call.contract)
             }
 
             Text(String(call.msgJSON.prefix(240)))
@@ -781,7 +795,8 @@ struct WalletLinkSheet: View {
             rows: [
                 ("App", request.appName),
                 ("Action", call.title),
-                ("Contract", "\(call.contract.prefix(12))…\(call.contract.suffix(6))"),
+                ("Method", WalletLinkBridge.contractMethodSummary(call.msgJSON)),
+                ("Contract", call.contract),
             ],
             gasLimit: 500_000
         )
@@ -808,7 +823,7 @@ struct WalletLinkSheet: View {
                 .font(EarthType.headline)
                 .foregroundStyle(theme.colors.textPrimary)
 
-            Text("Caretaker votes are free and anonymous — 1 ERTH/sec flows continuously to the options humans choose. Allocate any percentage to feed the \(request.appName) jackpot.")
+            Text("Caretaker votes are free and anonymous — 1 ERTH/sec flows continuously to the options humans choose. Allocate any percentage to support \(request.appName).")
                 .font(EarthType.body)
                 .foregroundStyle(theme.colors.textSecondary)
 

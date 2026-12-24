@@ -8,7 +8,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import network.erth.wallet.wallet.SessionManager
 import network.erth.wallet.privacy.PrivacySession
 import network.erth.wallet.privacy.PrivacyWallet
 import network.erth.wallet.privacy.Reminders
@@ -76,6 +78,14 @@ data class PersonalState(
 class PrivacyActionsViewModel(app: Application) : AndroidViewModel(app) {
     private val _state = MutableStateFlow<PrivacyActionsState?>(null)
     val state: StateFlow<PrivacyActionsState?> = _state.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            SessionManager.active.collect { active ->
+                if (!active) clear()
+            }
+        }
+    }
 
     fun refresh(): Job = loader.request()
 

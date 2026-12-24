@@ -215,9 +215,17 @@ class WebAppBridge(
             .put("payload", payload ?: JSONObject.NULL)
             .toString()
         mainHandler.post {
-            runCatching { lastReplyProxy?.postMessage(msg) }
-            val jsVal = payload?.toString() ?: "null"
-            webView?.evaluateJavascript("window.__earthBridgeEmit && window.__earthBridgeEmit('accountsChanged', $jsVal);", null)
+            // R2-L3: deliver once via replyProxy when available; fallback to evaluateJavascript only if absent.
+            val proxy = lastReplyProxy
+            if (proxy != null) {
+                runCatching { proxy.postMessage(msg) }
+            } else {
+                val jsVal = payload?.toString() ?: "null"
+                webView?.evaluateJavascript(
+                    "window.__earthBridgeEmit && window.__earthBridgeEmit('accountsChanged', $jsVal);",
+                    null,
+                )
+            }
         }
     }
 
@@ -348,7 +356,10 @@ class WebAppBridge(
                     }
                 }
                 onRefreshWallet()
-                accountPayload(WebAppPermissions.grant(walletId, origin)?.scope ?: requested)
+                val payload = accountPayload(WebAppPermissions.grant(walletId, origin)?.scope ?: requested)
+                // R2-M7: re-verify unlocked/visible/origin/epoch/wallet after async key/payload reads.
+                ensureStillActive(walletId, origin, expectedEpoch)
+                payload
             }
 
             "disconnect" -> {
@@ -358,7 +369,9 @@ class WebAppBridge(
 
             "getAccount" -> {
                 val grant = WebAppPermissions.grant(walletId, origin) ?: return null
-                accountPayload(grant.scope)
+                val payload = accountPayload(grant.scope)
+                ensureStillActive(walletId, origin, expectedEpoch)
+                payload
             }
 
             "getViewingKeys" -> {
@@ -368,6 +381,8 @@ class WebAppBridge(
                     throw IllegalStateException("Viewing keys not granted for this site.")
                 }
                 val keys = withContext(Dispatchers.IO) { PrivacySession.wallet(context).keys }
+                // R2-M7: re-verify session/origin/epoch after IO key derivation.
+                ensureStillActive(walletId, origin, expectedEpoch)
                 val ivk = keys.incomingViewingKey.encode()
                 val out = JSONObject()
                     .put("chainId", Constants.EARTH_CHAIN_ID)
@@ -390,7 +405,13 @@ class WebAppBridge(
             "getBalances" -> {
                 val grant = WebAppPermissions.grant(walletId, origin)
                     ?: throw IllegalStateException("Site not connected.")
-                accountPayload(grant.scope)
+                // R2-H2: IDENTITY scope does not grant access to balances.
+                if (grant.scope != WebScope.FVK && grant.scope != WebScope.IVK) {
+                    throw IllegalStateException("Balance access not granted for this site.")
+                }
+                val payload = accountPayload(grant.scope)
+                ensureStillActive(walletId, origin, expectedEpoch)
+                payload
             }
 
             "sync" -> {
@@ -399,7 +420,9 @@ class WebAppBridge(
                 withContext(Dispatchers.IO) { runCatching { PrivacySession.wallet(context).sync() } }
                 ensureStillActive(walletId, origin, expectedEpoch)
                 onRefreshWallet()
-                accountPayload(grant.scope)
+                val payload = accountPayload(grant.scope)
+                ensureStillActive(walletId, origin, expectedEpoch)
+                payload
             }
 
             "voteCaretaker" -> {
@@ -469,7 +492,7 @@ class WebAppBridge(
 
         val wasmGasLimit = if (params.has("wasmGasLimit") && !params.isNull("wasmGasLimit")) {
             parseStrictNonNegativeLong(params.opt("wasmGasLimit"))
-                ?.takeIf { it in 1L..MAX_WASM_GAS_LIMIT }
+                ?.takeIf { it in MIN_WASM_GAS_LIMIT..MAX_WASM_GAS_LIMIT }
                 ?: throw IllegalArgumentException("Invalid wasmGasLimit.")
         } else {
             1_500_000L
@@ -490,7 +513,8 @@ class WebAppBridge(
                 val signalBytes = runCatching { Base64.decode(signalB64, Base64.DEFAULT) }.getOrElse {
                     throw IllegalArgumentException("Invalid signalB64 encoding.")
                 }
-                require(scopeBytes.size in 1..256 && signalBytes.size <= 4096) {
+                // R2-H3: match chain maxAppSignalBytes = 1024.
+                require(scopeBytes.size in 1..256 && signalBytes.size <= MAX_APP_SIGNAL_BYTES) {
                     "Invalid membership proof request bytes."
                 }
                 val maxAct = parseOptionalNonNegativeLong(item, "maxActivation", "max_activation")
@@ -567,22 +591,30 @@ class WebAppBridge(
         )
 
         val ws = walletState()
-        return JSONObject()
-            .put("txHash", txHash)
-            .put("shieldedErthUerth", (ws?.shieldedErthUerth ?: 0L).toString())
-            .put("shieldedAnmlUanml", (ws?.shielded?.get("uanml") ?: 0L).toString())
-            .put("shieldedBalances", shieldedBalancesJson(ws))
+        val grantScope = WebAppPermissions.grant(walletId, origin)?.scope
+        val resp = JSONObject().put("txHash", txHash)
+        if (grantScope == WebScope.FVK || grantScope == WebScope.IVK) {
+            resp.put("shieldedErthUerth", (ws?.shieldedErthUerth ?: 0L).toString())
+            resp.put("shieldedAnmlUanml", (ws?.shielded?.get("uanml") ?: 0L).toString())
+            resp.put("shieldedBalances", shieldedBalancesJson(ws))
+        }
+        return resp
     }
 
+    /** Liquid shielded balances (excludes validator-identifying `derth/` staking notes). */
     private fun shieldedBalancesJson(ws: WalletUiState?): JSONObject {
         val obj = JSONObject()
         obj.put("uerth", (ws?.shieldedErthUerth ?: 0L).toString())
         obj.put("uanml", (ws?.shielded?.get("uanml") ?: 0L).toString())
-        ws?.shielded?.forEach { (k, v) -> obj.put(k, v.toString()) }
+        ws?.shielded?.forEach { (k, v) ->
+            if (!k.startsWith(PrivacyWallet.DERTH_PREFIX)) {
+                obj.put(k, v.toString())
+            }
+        }
         return obj
     }
 
-    /** H-12: unified superset payload (extension camelCase + mobile fields), strictly respecting scopes. */
+    /** H-12 & R2-H2: unified superset payload (extension camelCase + mobile fields), strictly respecting scopes. */
     private suspend fun accountPayload(scope: WebScope): JSONObject {
         val ws = walletState()
         val handle = personalState()?.handle.orEmpty()
@@ -593,13 +625,14 @@ class WebAppBridge(
             .put("handle", handle)
             .put("registered", registered)
             .put("isRegistered", registered)
-            .put("address", ws?.address.orEmpty())
             .put("shieldedAddress", ws?.shieldedAddress.orEmpty())
-            .put("shieldedErthUerth", (ws?.shieldedErthUerth ?: 0L).toString())
-            .put("shieldedAnmlUanml", (ws?.shielded?.get("uanml") ?: 0L).toString())
-            .put("shieldedBalances", shieldedBalancesJson(ws))
 
         if (scope == WebScope.FVK || scope == WebScope.IVK) {
+            out.put("address", ws?.address.orEmpty())
+            out.put("shieldedErthUerth", (ws?.shieldedErthUerth ?: 0L).toString())
+            out.put("shieldedAnmlUanml", (ws?.shielded?.get("uanml") ?: 0L).toString())
+            out.put("shieldedBalances", shieldedBalancesJson(ws))
+
             val keys = withContext(Dispatchers.IO) { runCatching { PrivacySession.wallet(context).keys }.getOrNull() }
             if (keys != null) {
                 val ivk = keys.incomingViewingKey.encode()
@@ -631,7 +664,7 @@ class WebAppBridge(
             .put("ok", true)
             .put("result", value ?: JSONObject.NULL)
             .toString()
-        postGuardedReply(replyProxy, payload, expectedOrigin, expectedEpoch, expectedWalletId)
+        postGuardedReply(replyProxy, payload, expectedOrigin, expectedEpoch, expectedWalletId, requireActiveBrowser = true)
     }
 
     private fun replyError(
@@ -647,18 +680,20 @@ class WebAppBridge(
             .put("ok", false)
             .put("error", message)
             .toString()
-        postGuardedReply(replyProxy, payload, expectedOrigin, expectedEpoch, expectedWalletId)
+        postGuardedReply(replyProxy, payload, expectedOrigin, expectedEpoch, expectedWalletId, requireActiveBrowser = false)
     }
 
-    /** H-1: drop reply unless navigationEpoch, top-level origin, wallet, and unlocked state still match. */
+    /** H-1 & R2-M7: drop reply unless navigationEpoch, top-level origin, wallet, and (for success) unlocked+visible state still match. */
     private fun postGuardedReply(
         replyProxy: JavaScriptReplyProxy,
         jsonPayload: String,
         expectedOrigin: String?,
         expectedEpoch: Long,
         expectedWalletId: String,
+        requireActiveBrowser: Boolean,
     ) {
         mainHandler.post {
+            if (requireActiveBrowser && (!isUnlocked() || !isVisible())) return@post
             if (navigationEpoch.get() != expectedEpoch) return@post
             if (expectedWalletId.isNotEmpty() && currentWalletId() != expectedWalletId) return@post
             if (expectedOrigin != null) {
@@ -669,11 +704,12 @@ class WebAppBridge(
         }
     }
 
-    private fun parseOptionalNonNegativeLong(obj: JSONObject, camelKey: String, snakeKey: String): Long {
+    /** R2-H3: returns null when omitted/JSONObject.NULL; preserves explicit 0L instead of coercing to NO_BOUND. */
+    private fun parseOptionalNonNegativeLong(obj: JSONObject, camelKey: String, snakeKey: String): Long? {
         val key = when {
             obj.has(camelKey) && !obj.isNull(camelKey) -> camelKey
             obj.has(snakeKey) && !obj.isNull(snakeKey) -> snakeKey
-            else -> return 0L
+            else -> return null
         }
         return parseStrictNonNegativeLong(obj.opt(key))
             ?: throw IllegalArgumentException("Invalid $key.")
@@ -694,6 +730,8 @@ class WebAppBridge(
     }
 
     companion object {
+        const val MIN_WASM_GAS_LIMIT = 10_000L
         const val MAX_WASM_GAS_LIMIT = 10_000_000L
+        const val MAX_APP_SIGNAL_BYTES = 1024
     }
 }

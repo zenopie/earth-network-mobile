@@ -8,7 +8,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import network.erth.wallet.wallet.SessionManager
 import network.erth.earth.proto.allocation.StreamId
 import network.erth.wallet.chain.Allocation
 import network.erth.wallet.chain.Dex
@@ -35,6 +37,14 @@ class MarketsViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _state = MutableStateFlow<MarketsUiState?>(null)
     val state: StateFlow<MarketsUiState?> = _state.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            SessionManager.active.collect { active ->
+                if (!active) clearWallet()
+            }
+        }
+    }
 
     /**
      * Re-read from the chain, and hand back the read so a caller can wait on

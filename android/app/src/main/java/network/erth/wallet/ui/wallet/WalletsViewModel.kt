@@ -180,6 +180,7 @@ class WalletsViewModel(app: Application) : AndroidViewModel(app) {
             result.onSuccess { erased ->
                 if (erased) {
                     network.erth.wallet.ui.apps.WebAppPermissions.revokeAll(ctx)
+                    network.erth.wallet.ui.apps.WebAppPermissions.clearRecents(ctx)
                 } else if (victimAddress.isNotEmpty()) {
                     network.erth.wallet.ui.apps.WebAppPermissions.revokeWallet(ctx, victimAddress)
                 }

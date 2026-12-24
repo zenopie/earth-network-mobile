@@ -131,6 +131,11 @@ final class WebAppPermissions {
         saveRecents()
     }
 
+    func clearRecents() {
+        recents.removeAll()
+        saveRecents()
+    }
+
     private func saveGrants() {
         if let d = try? JSONEncoder().encode(grants) {
             UserDefaults.standard.set(d, forKey: Self.grantsKey)
@@ -456,6 +461,10 @@ final class WebAppBridgeHandler: NSObject, WKScriptMessageHandler {
             guard let grant = perms.grant(walletID: walletID, origin: origin) else {
                 throw PrivacyError("Site not connected.")
             }
+            // R2-H2: IDENTITY scope does not grant access to balances.
+            guard grant.scope == .fvk || grant.scope == .ivk else {
+                throw PrivacyError("Balance access not granted for this site.")
+            }
             return accountPayload(scope: grant.scope)
 
         case "sync":
@@ -544,7 +553,7 @@ final class WebAppBridgeHandler: NSObject, WKScriptMessageHandler {
         let wasmGasLimit: UInt64
         if let rawGas = params["wasmGasLimit"], !(rawGas is NSNull) {
             guard let parsed = Self.parseStrictUInt64(rawGas),
-                  (1 ... WalletLinkBridge.maxWasmGasLimit).contains(parsed) else {
+                  (WalletLinkBridge.minWasmGasLimit ... WalletLinkBridge.maxWasmGasLimit).contains(parsed) else {
                 throw PrivacyError("Invalid wasmGasLimit.")
             }
             wasmGasLimit = parsed
@@ -561,8 +570,9 @@ final class WebAppBridgeHandler: NSObject, WKScriptMessageHandler {
             for item in rawProofs {
                 let scopeB64 = (item["appScopeB64"] as? String) ?? (item["app_scope_b64"] as? String) ?? ""
                 let signalB64 = (item["signalB64"] as? String) ?? (item["signal_b64"] as? String) ?? ""
+                // R2-H3: match chain maxAppSignalBytes = 1024.
                 guard let scope = Data(base64Encoded: scopeB64), (1 ... 256).contains(scope.count),
-                      let signal = Data(base64Encoded: signalB64), signal.count <= 4096 else {
+                      let signal = Data(base64Encoded: signalB64), signal.count <= PrivacyWallet.AppMembershipRequest.maxSignalBytes else {
                     throw PrivacyError("Invalid membership proof request bytes.")
                 }
                 let maxAct = try Self.parseOptionalStrictUInt64(item, camelKey: "maxActivation", snakeKey: "max_activation")
@@ -625,26 +635,29 @@ final class WebAppBridgeHandler: NSObject, WKScriptMessageHandler {
             }
         }
 
-        return [
-            "txHash": txHash,
-            "shieldedErthUerth": String(model.shieldedErth),
-            "shieldedAnmlUanml": String(model.shielded["uanml"] ?? 0),
-            "shieldedBalances": shieldedBalancesDict(),
-        ]
+        var out: [String: Any] = ["txHash": txHash]
+        if let scope = WebAppPermissions.shared.grant(walletID: walletID, origin: origin)?.scope,
+           scope == .fvk || scope == .ivk {
+            out["shieldedErthUerth"] = String(model.shieldedErth)
+            out["shieldedAnmlUanml"] = String(model.shielded["uanml"] ?? 0)
+            out["shieldedBalances"] = shieldedBalancesDict()
+        }
+        return out
     }
 
+    /// Liquid shielded balances (excludes validator-identifying `derth/` staking notes).
     private func shieldedBalancesDict() -> [String: String] {
         var out: [String: String] = [
             "uerth": String(model.shieldedErth),
             "uanml": String(model.shielded["uanml"] ?? 0),
         ]
-        for (k, v) in model.shielded {
+        for (k, v) in model.shielded where !k.hasPrefix(PrivacyWallet.derthPrefix) {
             out[k] = String(v)
         }
         return out
     }
 
-    /// H-12: unified superset payload (extension camelCase + mobile fields), strictly respecting scopes.
+    /// H-12 & R2-H2: unified superset payload (extension camelCase + mobile fields), strictly respecting scopes.
     private func accountPayload(scope: WalletLinkBridge.Scope) -> [String: Any] {
         var out: [String: Any] = [
             "chainId": Constants.chainID,
@@ -652,12 +665,14 @@ final class WebAppBridgeHandler: NSObject, WKScriptMessageHandler {
             "handle": model.handle,
             "registered": model.isRegistered,
             "isRegistered": model.isRegistered,
-            "address": model.address,
             "shieldedAddress": model.shieldedAddress,
-            "shieldedErthUerth": String(model.shieldedErth),
-            "shieldedAnmlUanml": String(model.shielded["uanml"] ?? 0),
-            "shieldedBalances": shieldedBalancesDict(),
         ]
+        if scope == .fvk || scope == .ivk {
+            out["address"] = model.address
+            out["shieldedErthUerth"] = String(model.shieldedErth)
+            out["shieldedAnmlUanml"] = String(model.shielded["uanml"] ?? 0)
+            out["shieldedBalances"] = shieldedBalancesDict()
+        }
         if let privacy = model.privacy {
             switch scope {
             case .fvk:
@@ -729,12 +744,16 @@ final class WebAppBridgeHandler: NSObject, WKScriptMessageHandler {
         #endif
         guard allowed else { return nil }
         if let port = url.port {
-            return "\(scheme)://\(host):\(port)"
+            let isDefaultPort = (scheme == "https" && port == 443) || (scheme == "http" && port == 80)
+            if !isDefaultPort {
+                return "\(scheme)://\(host):\(port)"
+            }
         }
         return "\(scheme)://\(host)"
     }
 
-    private static func parseOptionalStrictUInt64(_ dict: [String: Any], camelKey: String, snakeKey: String) throws -> UInt64 {
+    /// R2-H3: returns nil when omitted/NSNull; preserves explicit 0 instead of coercing to noBound.
+    private static func parseOptionalStrictUInt64(_ dict: [String: Any], camelKey: String, snakeKey: String) throws -> UInt64? {
         let raw: Any?
         let name: String
         if let v = dict[camelKey], !(v is NSNull) {
@@ -742,7 +761,7 @@ final class WebAppBridgeHandler: NSObject, WKScriptMessageHandler {
         } else if let v = dict[snakeKey], !(v is NSNull) {
             raw = v; name = snakeKey
         } else {
-            return 0
+            return nil
         }
         guard let parsed = parseStrictUInt64(raw), parsed <= UInt64(Int64.max) else {
             throw PrivacyError("Invalid \(name).")

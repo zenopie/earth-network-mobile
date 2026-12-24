@@ -250,7 +250,8 @@ struct TabsView: View {
             .earthThemed()
         }
         // Auto-respond silently for already-approved apps (`sync` or re-`connect` within granted scope).
-        .task(id: WalletLinkBridge.shared.pending?.id) {
+        // R2-M6: key on phase + address + pending ID so a link arriving while locked executes upon unlock.
+        .task(id: "\(model.phase == .ready)|\(model.address)|\(WalletLinkBridge.shared.pending?.id.uuidString ?? "")") {
             guard model.phase == .ready,
                   !model.address.isEmpty,
                   let req = WalletLinkBridge.shared.pending,
@@ -268,13 +269,25 @@ struct TabsView: View {
                 guard model.phase == .ready, model.address == walletID else { return }
                 bridge.recordSync(walletID: walletID, for: req.callbackBase)
                 bridge.pending = nil
-                bridge.respond(to: req, query: bridge.connectQuery(model: model, action: "sync", scope: existing.scope))
+                // R2-H1: never return viewing keys on .sync.
+                bridge.respond(to: req, query: bridge.connectQuery(
+                    model: model,
+                    action: "sync",
+                    scope: existing.scope,
+                    includeViewingKeys: false
+                ))
             case let .connect(scope):
                 await model.refresh()
                 guard model.phase == .ready, model.address == walletID else { return }
                 bridge.recordSync(walletID: walletID, for: req.callbackBase)
                 bridge.pending = nil
-                bridge.respond(to: req, query: bridge.connectQuery(model: model, action: "connect", scope: scope))
+                // R2-H1: silent auto-respond never returns viewing keys.
+                bridge.respond(to: req, query: bridge.connectQuery(
+                    model: model,
+                    action: "connect",
+                    scope: scope,
+                    includeViewingKeys: false
+                ))
             default:
                 break
             }
@@ -292,15 +305,12 @@ struct TabsView: View {
             switch outcome {
             case let .succeeded(action, hash) where action == active.actionTitle:
                 WalletLinkBridge.shared.activeTxCallback = nil
-                let walletID = model.address
-                let scope = WalletLinkBridge.shared.connection(walletID: walletID, for: active.request.callbackBase)?.scope ?? .identity
-                Task {
-                    await model.refresh()
-                    guard model.phase == .ready, model.address == walletID else { return }
-                    WalletLinkBridge.shared.recordSync(walletID: walletID, for: active.request.callbackBase)
-                    let query = WalletLinkBridge.shared.connectQuery(model: model, action: actionName, scope: scope, extra: ["txhash": hash])
-                    WalletLinkBridge.shared.respond(to: active.request, query: query)
-                }
+                // R2-H1: return ONLY status, action, and txhash on tx completion (never leak address/handle/balances/FVK).
+                WalletLinkBridge.shared.respond(to: active.request, query: [
+                    "status": "ok",
+                    "action": actionName,
+                    "txhash": hash,
+                ])
             case let .failed(action, reason) where action == active.actionTitle:
                 WalletLinkBridge.shared.activeTxCallback = nil
                 WalletLinkBridge.shared.respond(to: active.request, query: [

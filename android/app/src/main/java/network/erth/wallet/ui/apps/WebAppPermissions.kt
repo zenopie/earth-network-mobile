@@ -182,6 +182,12 @@ object WebAppPermissions {
         saveRecents(context)
     }
 
+    fun clearRecents(context: Context) {
+        init(context)
+        recents = emptyList()
+        saveRecents(context)
+    }
+
     fun safeOrigin(urlString: String?): String? {
         val uri = runCatching { Uri.parse(urlString ?: return null) }.getOrNull() ?: return null
         val scheme = uri.scheme?.lowercase() ?: return null
@@ -189,7 +195,9 @@ object WebAppPermissions {
         val allowed = scheme == "https" ||
             (BuildConfig.DEBUG && scheme == "http" && (host == "localhost" || host == "127.0.0.1"))
         if (!allowed) return null
-        return if (uri.port != -1) "$scheme://$host:${uri.port}" else "$scheme://$host"
+        val port = uri.port
+        val isDefaultPort = (scheme == "https" && port == 443) || (scheme == "http" && port == 80)
+        return if (port != -1 && !isDefaultPort) "$scheme://$host:$port" else "$scheme://$host"
     }
 
     fun normalizeUrl(raw: String): String? {

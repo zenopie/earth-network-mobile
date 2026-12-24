@@ -539,9 +539,12 @@ class PrivacyWallet(
     data class AppMembershipRequest(
         val appScope: ByteArray,
         val signal: ByteArray,
-        val maxActivation: Long = 0L,
-        val maxPredecessor: Long = 0L,
-    )
+        val maxActivation: Long? = null,
+        val maxPredecessor: Long? = null,
+    ) {
+        fun resolvedMaxActivation(): Long = maxActivation ?: Privacy.NO_BOUND
+        fun resolvedMaxPredecessor(): Long = maxPredecessor ?: Privacy.NO_BOUND
+    }
 
     /** Output of [proveAppMembership]: 32-byte identity root, 32-byte scoped nullifier, and 14,656-byte UltraHonk proof. */
     data class AppMembershipProof(

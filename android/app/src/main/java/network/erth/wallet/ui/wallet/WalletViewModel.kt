@@ -24,6 +24,7 @@ import network.erth.wallet.privacy.tx.ShieldMove
 import network.erth.wallet.chain.Staking
 import network.erth.wallet.ui.components.formatUerth
 import network.erth.wallet.wallet.SecureWalletManager
+import network.erth.wallet.wallet.SessionManager
 
 /**
  * Wallet state, loaded from the chain.
@@ -58,6 +59,14 @@ class WalletViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _activity = MutableStateFlow<List<ActivityEntry>?>(null)
     val activity: StateFlow<List<ActivityEntry>?> = _activity.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            SessionManager.active.collect { active ->
+                if (!active) clear()
+            }
+        }
+    }
 
     /**
      * Re-read from the chain, and hand back the read so a caller can wait on

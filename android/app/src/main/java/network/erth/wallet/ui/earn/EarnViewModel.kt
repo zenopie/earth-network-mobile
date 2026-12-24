@@ -8,7 +8,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import network.erth.wallet.wallet.SessionManager
 import network.erth.wallet.chain.Staking
 import network.erth.wallet.privacy.chain.PrivacyQueries
 import network.erth.wallet.ui.components.shortAddress
@@ -106,6 +108,14 @@ class EarnViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _state = MutableStateFlow<EarnUiState?>(null)
     val state: StateFlow<EarnUiState?> = _state.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            SessionManager.active.collect { active ->
+                if (!active) clear()
+            }
+        }
+    }
 
     /**
      * Re-read from the chain, and hand back the read so a caller can wait on

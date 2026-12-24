@@ -68,4 +68,47 @@ final class AppMembershipTests: XCTestCase {
         XCTAssertEqual(decoded.count, 32)
         XCTAssertEqual(fields[0], PrivateMsgs.bytes(Data(decoded)))
     }
+
+    func testAppMembershipRequestPreservesExplicitZeroVsNilBounds() {
+        let omitted = PrivacyWallet.AppMembershipRequest(
+            appScope: Data("scope".utf8),
+            signal: Data(repeating: 0x01, count: 1024)
+        )
+        XCTAssertEqual(omitted.resolvedMaxActivation, PrivacyHash.noBound)
+        XCTAssertEqual(omitted.resolvedMaxPredecessor, PrivacyHash.noBound)
+
+        let explicitZero = PrivacyWallet.AppMembershipRequest(
+            appScope: Data("scope".utf8),
+            signal: Data(),
+            maxActivation: 0,
+            maxPredecessor: 0
+        )
+        XCTAssertEqual(explicitZero.resolvedMaxActivation, 0)
+        XCTAssertEqual(explicitZero.resolvedMaxPredecessor, 0)
+    }
+
+    func testProveAppMembershipRejectsSignalOver1024Bytes() async throws {
+        let chain = FakeChain()
+        let w = PrivacyWallet(
+            keys: try PrivacyKeys.fromMnemonic("abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"),
+            store: .memory(),
+            indexer: chain,
+            chain: chain,
+            reads: FakeReads(chain: chain),
+            prover: chain.prover,
+            chainID: chain.chainID,
+            roots: chain,
+            now: { [unowned chain] in chain.now }
+        )
+        let oversized = PrivacyWallet.AppMembershipRequest(
+            appScope: Data("scope".utf8),
+            signal: Data(repeating: 0x02, count: 1025)
+        )
+        do {
+            _ = try await w.proveAppMembership(contract: Self.zooContract, request: oversized)
+            XCTFail("expected PrivacyError for 1025-byte signal")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("1024"))
+        }
+    }
 }

@@ -861,14 +861,15 @@ private struct EarthWebViewRepresentable: UIViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
-            Task { @MainActor in
+            // R2-M1: bump navigationEpoch synchronously on the main actor (WKNavigationDelegate runs on main).
+            MainActor.assumeIsolated {
                 bridge?.bumpNavigationEpoch()
                 parent.onErrorChange(nil)
             }
         }
 
         func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-            Task { @MainActor in
+            MainActor.assumeIsolated {
                 bridge?.bumpNavigationEpoch()
             }
         }

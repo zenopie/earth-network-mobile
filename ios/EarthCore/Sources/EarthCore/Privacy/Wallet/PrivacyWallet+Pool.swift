@@ -95,17 +95,22 @@ extension PrivacyWallet {
     /// A generalized, caller-isolated CosmWasm app membership proof request
     /// (matches `earth-network-chain/app/wasm_membership.go`).
     public struct AppMembershipRequest: Equatable, Sendable {
+        public static let maxSignalBytes = 1024
+
         public let appScope: Data
         public let signal: Data
-        public let maxActivation: UInt64
-        public let maxPredecessor: UInt64
+        public let maxActivation: UInt64?
+        public let maxPredecessor: UInt64?
 
-        public init(appScope: Data, signal: Data, maxActivation: UInt64 = 0, maxPredecessor: UInt64 = 0) {
+        public init(appScope: Data, signal: Data, maxActivation: UInt64? = nil, maxPredecessor: UInt64? = nil) {
             self.appScope = appScope
             self.signal = signal
             self.maxActivation = maxActivation
             self.maxPredecessor = maxPredecessor
         }
+
+        public var resolvedMaxActivation: UInt64 { maxActivation ?? PrivacyHash.noBound }
+        public var resolvedMaxPredecessor: UInt64 { maxPredecessor ?? PrivacyHash.noBound }
     }
 
     /// Output of `proveAppMembership(...)`: 32-byte identity tree root, 32-byte
@@ -124,11 +129,11 @@ extension PrivacyWallet {
     ) async throws -> AppMembershipProof {
         try require(EarthKey.isValidContractAddress(contract), "invalid contract address")
         try require((1 ... 256).contains(req.appScope.count), "app_scope must be 1..256 bytes")
-        try require(req.signal.count <= 4096, "signal exceeds 4096 bytes")
+        try require(req.signal.count <= AppMembershipRequest.maxSignalBytes, "signal exceeds 1024 bytes")
         let scope = PrivacyHash.appScope(contract: contract, appScope: req.appScope)
         let sig = PrivacyHash.appSignal(chainID: chainID, contract: contract, payload: req.signal)
-        let maxAct = req.maxActivation == 0 ? PrivacyHash.noBound : req.maxActivation
-        let maxPred = req.maxPredecessor == 0 ? PrivacyHash.noBound : req.maxPredecessor
+        let maxAct = req.resolvedMaxActivation
+        let maxPred = req.resolvedMaxPredecessor
         let witness: MembershipWitness = try await locked {
             let spec = try self.membership(
                 scope: scope,

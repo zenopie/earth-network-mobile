@@ -158,11 +158,11 @@ internal fun PrivacyWallet.proveAppMembershipImpl(
 ): AppMembershipProof {
     require(network.erth.wallet.crypto.EarthWallet.isValidContractAddress(contract)) { "invalid contract address" }
     require(request.appScope.size in 1..256) { "app_scope must be 1..256 bytes" }
-    require(request.signal.size <= 4096) { "signal exceeds 4096 bytes" }
+    require(request.signal.size <= 1024) { "signal exceeds 1024 bytes" }
     val scope = Privacy.appScope(contract, request.appScope)
     val sig = Privacy.appSignal(chainId, contract, request.signal)
-    val maxAct = if (request.maxActivation == 0L) Privacy.NO_BOUND else request.maxActivation
-    val maxPred = if (request.maxPredecessor == 0L) Privacy.NO_BOUND else request.maxPredecessor
+    val maxAct = request.resolvedMaxActivation()
+    val maxPred = request.resolvedMaxPredecessor()
     val witness = synchronized(this) {
         val spec = membership(
             scope = scope,

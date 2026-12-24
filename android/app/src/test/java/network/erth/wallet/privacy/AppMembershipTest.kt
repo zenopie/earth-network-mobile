@@ -83,4 +83,62 @@ class AppMembershipTest {
         val sighash = PrivateMsgs.sighash(msg, "earth-4", PrivateMsgs.TxFields())
         assertFalse(sighash.isZero)
     }
+
+    @Test
+    fun appMembershipRequestPreservesExplicitZeroVsNullBounds() {
+        val omitted = PrivacyWallet.AppMembershipRequest(
+            appScope = "scope".toByteArray(),
+            signal = ByteArray(1024),
+        )
+        assertEquals(Privacy.NO_BOUND, omitted.resolvedMaxActivation())
+        assertEquals(Privacy.NO_BOUND, omitted.resolvedMaxPredecessor())
+
+        val explicitZero = PrivacyWallet.AppMembershipRequest(
+            appScope = "scope".toByteArray(),
+            signal = ByteArray(0),
+            maxActivation = 0L,
+            maxPredecessor = 0L,
+        )
+        assertEquals(0L, explicitZero.resolvedMaxActivation())
+        assertEquals(0L, explicitZero.resolvedMaxPredecessor())
+    }
+
+    @Test
+    fun proveAppMembershipRejectsSignalOver1024Bytes() {
+        val chain = FakeChain()
+        val stubReads = object : PrivacyChainReads {
+            override fun personhoodParams() = PrivacyChainReads.PersonhoodParams(30L * 86_400, 3_600)
+            override fun leaseBounds() = chain.leaseBounds()
+            override fun ballotInputs(proposalId: Long, optionId: Long) = throw UnsupportedOperationException()
+            override fun epochNumber() = chain.epoch
+            override fun snapshot(proposalId: Long) = chain.snapshotRead(proposalId)
+            override fun groundworksVotes() = chain.gwVoteReads()
+            override fun stakeNullifierTree(start: Long, limit: Int) = chain.nfTreeRead(start, limit)
+            override fun debtTree(start: Long, limit: Int) = chain.debtTreeRead(start, limit)
+            override fun validators() = chain.validatorsRead()
+            override fun minDelegation() = chain.minDelegation
+        }
+        val w = PrivacyWallet(
+            keys = network.erth.wallet.privacy.keys.PrivacyKeys.fromMnemonic(
+                "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
+            ),
+            store = network.erth.wallet.privacy.sync.PrivacyStore.memory(),
+            indexer = chain,
+            chain = chain,
+            reads = stubReads,
+            prover = chain.prover,
+            chainId = chain.chainId,
+            roots = chain,
+        )
+        val oversized = PrivacyWallet.AppMembershipRequest(
+            appScope = "scope".toByteArray(),
+            signal = ByteArray(1025),
+        )
+        try {
+            w.proveAppMembership(ZOO_CONTRACT, oversized)
+            throw AssertionError("expected IllegalArgumentException for 1025-byte signal")
+        } catch (e: IllegalArgumentException) {
+            assertTrue(e.message.orEmpty().contains("1024"))
+        }
+    }
 }

@@ -94,7 +94,7 @@ struct SettingsSheet: View {
     }
 
     private var connectionsLine: String {
-        let count = WalletLinkBridge.shared.connections.count
+        let count = WalletLinkBridge.shared.connections(for: model.address).count
         if count == 0 { return "No connected apps" }
         return count == 1 ? "1 app connected" : "\(count) apps connected"
     }

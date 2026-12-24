@@ -8,7 +8,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import network.erth.wallet.wallet.SessionManager
 import network.erth.earth.proto.allocation.StreamId
 import network.erth.wallet.chain.Allocation
 import network.erth.wallet.privacy.PrivacySession
@@ -118,6 +120,13 @@ data class AllocationUiState(
  * tokenomics invisible to anyone who has not yet registered or staked.
  */
 class AllocationViewModel(app: Application) : AndroidViewModel(app) {
+    init {
+        viewModelScope.launch {
+            SessionManager.active.collect { active ->
+                if (!active) clear()
+            }
+        }
+    }
 
     private val _state = MutableStateFlow<AllocationUiState?>(null)
     val state: StateFlow<AllocationUiState?> = _state.asStateFlow()

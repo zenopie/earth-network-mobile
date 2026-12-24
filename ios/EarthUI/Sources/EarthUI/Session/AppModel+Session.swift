@@ -346,9 +346,10 @@ extension AppModel {
     public func forget() {
         endPass()
         closePrivacy()
-        // C-2 & M-5: revoke all site/app grants, clear WebView data, close live WebView, clear Govern splits.
+        // C-2, M-5 & R2-L4: revoke all site/app grants, clear recents & WebView data, close live WebView, clear Govern splits.
         closeWebApp()
         WebAppPermissions.shared.revokeAll()
+        WebAppPermissions.shared.clearRecents()
         WebAppPermissions.shared.clearWebsiteData()
         WalletLinkBridge.shared.disconnectAll()
         WalletLinkBridge.shared.pending = nil
