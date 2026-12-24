@@ -38,14 +38,6 @@ class MarketsViewModel(app: Application) : AndroidViewModel(app) {
     private val _state = MutableStateFlow<MarketsUiState?>(null)
     val state: StateFlow<MarketsUiState?> = _state.asStateFlow()
 
-    init {
-        viewModelScope.launch {
-            SessionManager.active.collect { active ->
-                if (!active) clearWallet()
-            }
-        }
-    }
-
     /**
      * Re-read from the chain, and hand back the read so a caller can wait on
      * it.
@@ -80,6 +72,14 @@ class MarketsViewModel(app: Application) : AndroidViewModel(app) {
      * Drop this wallet's LP withdrawals on a wallet switch, and the read in
      * flight that would put them back. The pools are the chain's and stay.
      */
+    init {
+        viewModelScope.launch {
+            SessionManager.active.collect { active ->
+                if (!active) clearWallet()
+            }
+        }
+    }
+
     fun clearWallet() {
         loader.cancel()
         _state.value = _state.value?.copy(unbondings = emptyList())

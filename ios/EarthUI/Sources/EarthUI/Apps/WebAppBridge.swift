@@ -611,7 +611,13 @@ final class WebAppBridgeHandler: NSObject, WKScriptMessageHandler {
         rows.append(("Fee (estimate)", "\(Token.erth.format(Fees.forGas(estimatedGas))) ERTH, shielded"))
         rows.append(("Privacy", "Anonymous (Zero-Knowledge)"))
 
-        let details = TxController.Details.private(action: "\(host) · \(title)", rows: rows, gas: estimatedGas)
+        let payloadPreview = msgJSON.count > 240 ? "\(msgJSON.prefix(240))…" : msgJSON
+        let details = TxController.Details.private(
+            action: "\(host) · \(title)",
+            rows: rows,
+            notes: ["Payload: \(payloadPreview)"],
+            gas: estimatedGas
+        )
         let funds: [String: UInt64] = amount > 0 ? [denom: amount] : [:]
 
         let txHash = try await tx.requestPrivateAwait(details) { privacy in

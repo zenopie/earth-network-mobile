@@ -551,6 +551,7 @@ class WebAppBridge(
         }
         rows.add("Privacy" to "Anonymous (Zero-Knowledge)")
 
+        val payloadPreview = if (msgJson.length > 240) "${msgJson.take(240)}…" else msgJson
         val details = TxConfirmDetails(
             action = "$host · $title",
             msgTypeUrl = PrivateMsgs.EXECUTE_CONTRACT_PRIVATE,
@@ -558,6 +559,7 @@ class WebAppBridge(
             recipient = contract,
             recipientLabel = "Contract",
             rows = rows,
+            notes = listOf("Payload: $payloadPreview"),
         )
         val estimatedGas = TxController.PRIVATE_GAS_ESTIMATE + wasmGasLimit
         val funds = if (amount > 0L) mapOf(denom to amount) else emptyMap()

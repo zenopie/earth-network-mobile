@@ -79,14 +79,6 @@ class PrivacyActionsViewModel(app: Application) : AndroidViewModel(app) {
     private val _state = MutableStateFlow<PrivacyActionsState?>(null)
     val state: StateFlow<PrivacyActionsState?> = _state.asStateFlow()
 
-    init {
-        viewModelScope.launch {
-            SessionManager.active.collect { active ->
-                if (!active) clear()
-            }
-        }
-    }
-
     fun refresh(): Job = loader.request()
 
     private val loader = network.erth.wallet.ui.Loader(viewModelScope) {
@@ -125,6 +117,14 @@ class PrivacyActionsViewModel(app: Application) : AndroidViewModel(app) {
         _personal.value = withContext(Dispatchers.IO) {
             runCatching { PrivacySession.wallet(ctx).syncIfStale() }
             personalOf(ctx)
+        }
+    }
+
+    init {
+        viewModelScope.launch {
+            SessionManager.active.collect { active ->
+                if (!active) clear()
+            }
         }
     }
 

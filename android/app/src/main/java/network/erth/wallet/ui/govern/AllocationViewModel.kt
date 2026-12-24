@@ -120,13 +120,6 @@ data class AllocationUiState(
  * tokenomics invisible to anyone who has not yet registered or staked.
  */
 class AllocationViewModel(app: Application) : AndroidViewModel(app) {
-    init {
-        viewModelScope.launch {
-            SessionManager.active.collect { active ->
-                if (!active) clear()
-            }
-        }
-    }
 
     private val _state = MutableStateFlow<AllocationUiState?>(null)
     val state: StateFlow<AllocationUiState?> = _state.asStateFlow()
@@ -215,6 +208,14 @@ class AllocationViewModel(app: Application) : AndroidViewModel(app) {
      * belongs to a different address is a worse answer than no balance at all,
      * because nothing about it looks wrong.
      */
+    init {
+        viewModelScope.launch {
+            SessionManager.active.collect { active ->
+                if (!active) clear()
+            }
+        }
+    }
+
     fun clear() {
         loader.cancel()
         _state.value = null

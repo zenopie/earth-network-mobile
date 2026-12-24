@@ -311,6 +311,14 @@ struct TabsView: View {
                     "action": actionName,
                     "txhash": hash,
                 ])
+            case let .unconfirmed(action, hash) where action == active.actionTitle:
+                WalletLinkBridge.shared.activeTxCallback = nil
+                WalletLinkBridge.shared.respond(to: active.request, query: [
+                    "status": "ok",
+                    "action": actionName,
+                    "txhash": hash,
+                    "unconfirmed": "1",
+                ])
             case let .failed(action, reason) where action == active.actionTitle:
                 WalletLinkBridge.shared.activeTxCallback = nil
                 WalletLinkBridge.shared.respond(to: active.request, query: [

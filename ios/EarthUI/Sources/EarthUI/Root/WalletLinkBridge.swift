@@ -513,6 +513,8 @@ struct WalletLinkSheet: View {
 
     @State private var localError: String?
     @State private var approvingConnection = false
+    @State private var approveTask: Task<Void, Never>?
+    @State private var declined = false
 
     var body: some View {
         NavigationStack {
@@ -549,6 +551,10 @@ struct WalletLinkSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Decline") {
+                        declined = true
+                        approveTask?.cancel()
+                        approveTask = nil
+                        approvingConnection = false
                         WalletLinkBridge.shared.respond(to: request, query: [
                             "status": "cancelled",
                             "action": actionTag,
@@ -556,6 +562,11 @@ struct WalletLinkSheet: View {
                         onDismiss()
                     }
                 }
+            }
+            .onDisappear {
+                declined = true
+                approveTask?.cancel()
+                approveTask = nil
             }
         }
     }
@@ -605,11 +616,18 @@ struct WalletLinkSheet: View {
             }
 
             EarthButton(title: approvingConnection ? "Approving…" : "Approve Connection") {
-                guard !approvingConnection else { return }
+                guard !approvingConnection, !declined else { return }
+                let walletID = model.address
+                guard model.phase == .ready, !walletID.isEmpty else { return }
                 approvingConnection = true
-                Task {
+                approveTask = Task {
                     await model.refresh()
-                    WalletLinkBridge.shared.recordApproval(for: request, walletID: model.address, scope: scope)
+                    // R3-M2: abort if cancelled, declined, locked, or wallet switched while refreshing.
+                    guard !Task.isCancelled, !declined, model.phase == .ready, !walletID.isEmpty, model.address == walletID else {
+                        approvingConnection = false
+                        return
+                    }
+                    WalletLinkBridge.shared.recordApproval(for: request, walletID: walletID, scope: scope)
                     WalletLinkBridge.shared.respond(
                         to: request,
                         query: WalletLinkBridge.shared.connectQuery(
@@ -620,6 +638,7 @@ struct WalletLinkSheet: View {
                         )
                     )
                     approvingConnection = false
+                    approveTask = nil
                     onDismiss()
                 }
             }

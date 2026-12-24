@@ -60,14 +60,6 @@ class WalletViewModel(app: Application) : AndroidViewModel(app) {
     private val _activity = MutableStateFlow<List<ActivityEntry>?>(null)
     val activity: StateFlow<List<ActivityEntry>?> = _activity.asStateFlow()
 
-    init {
-        viewModelScope.launch {
-            SessionManager.active.collect { active ->
-                if (!active) clear()
-            }
-        }
-    }
-
     /**
      * Re-read from the chain, and hand back the read so a caller can wait on
      * it.
@@ -216,6 +208,14 @@ class WalletViewModel(app: Application) : AndroidViewModel(app) {
      * belongs to a different address is a worse answer than no balance at all,
      * because nothing about it looks wrong.
      */
+    init {
+        viewModelScope.launch {
+            SessionManager.active.collect { active ->
+                if (!active) clear()
+            }
+        }
+    }
+
     fun clear() {
         loader.cancel()
         lastBalances = null

@@ -43,7 +43,11 @@ class WalletsViewModel(app: Application) : AndroidViewModel(app) {
     init {
         viewModelScope.launch {
             SessionManager.active.collect { active ->
-                if (!active) _draftMnemonic.value = null
+                if (!active) {
+                    _draftMnemonic.value = null
+                    _state.value = null
+                    _error.value = null
+                }
             }
         }
     }
