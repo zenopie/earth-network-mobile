@@ -606,8 +606,9 @@ data class PrivateStakeRow(
     val retiring: Boolean = false,
     val withdrawFrom: Long = 0,
 ) {
-    /** Within 3 months of its retirement: the row warns and the check-in strip shows. */
-    fun checkInDue(now: Long): Boolean = !retired && retiresAt > 0 && now >= retiresAt - Vintages.CHECK_IN_LEAD_SECONDS
+    /** Within 3 months of its retirement and still live: the row warns and the check-in strip shows. */
+    fun checkInDue(now: Long): Boolean =
+        !retired && !retiring && retiresAt > 0 && now < retiresAt && now >= retiresAt - Vintages.CHECK_IN_LEAD_SECONDS
 }
 
 /** An undelegation on its way back: the chain pays it, nothing to do. */

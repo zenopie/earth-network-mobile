@@ -200,7 +200,7 @@ internal fun EarthWalletRoute(route: EarthRoute, env: EarthRouteEnv) {
             anmlUnits = state?.let { it.shielded["uanml"] ?: 0L },
             pools = env.marketsState?.pools,
             swapFeePercent = env.marketsState?.swapFeePercent,
-            onSwap = { denomIn, amountIn, denomOut, minOut ->
+            onSwap = { denomIn, amountIn, denomOut, minOut, onSuccess ->
                 tx.requestPrivate(
                     details = TxConfirmDetails(
                         action = "Swap",
@@ -213,6 +213,7 @@ internal fun EarthWalletRoute(route: EarthRoute, env: EarthRouteEnv) {
                             denomOut.removePrefix("u").uppercase(),
                     ),
                     shieldedErth = loaded.shieldedErthUerth,
+                    onSuccess = onSuccess,
                     run = { ctx ->
                         // An amount past a note's range is refused, never truncated.
                         PrivacySession.wallet(ctx).noteSwap(denomIn, amountIn.longValueExact(), denomOut, minOut.longValueExact()).hash
@@ -270,6 +271,9 @@ internal fun EarthWalletRoute(route: EarthRoute, env: EarthRouteEnv) {
                     confirmButton = {
                         TextButton(onClick = {
                             forgetting = false
+                            env.onCloseWebApp()
+                            network.erth.wallet.ui.apps.WebAppPermissions.revokeWallet(env.context, loaded.address)
+                            network.erth.wallet.ui.apps.WebAppPermissions.clearWebViewData()
                             env.scope.launch {
                                 withContext(Dispatchers.IO) { runCatching { PrivacySession.forgetPrivateData(env.context) } }
                                 env.onRefresh()

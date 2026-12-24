@@ -64,10 +64,11 @@
 -renamesourcefileattribute SourceFile
 
 # --- WebView window.earth JS bridge -----------------------------------------
-# WebView looks up @JavascriptInterface methods reflectively by exact name.
--keepclassmembers class * {
-    @android.webkit.JavascriptInterface <methods>;
-}
+# Bridge now uses androidx.webkit WebViewCompat.addWebMessageListener (no
+# @JavascriptInterface methods exposed to subframes). Keep androidx.webkit
+# boundary interfaces intact for R8.
+-keep class org.chromium.support_lib_boundary.** { *; }
+-dontwarn org.chromium.support_lib_boundary.**
 
 # --- Logging ----------------------------------------------------------------
 # Release builds carry no debug/info logging: whatever a library or a future

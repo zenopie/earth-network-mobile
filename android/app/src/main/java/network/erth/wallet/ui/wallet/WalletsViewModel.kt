@@ -160,6 +160,9 @@ class WalletsViewModel(app: Application) : AndroidViewModel(app) {
     fun delete(index: Int, onFailed: () -> Unit, onDeleted: (erased: Boolean) -> Unit) {
         viewModelScope.launch {
             val ctx = getApplication<Application>()
+            val victimAddress = withContext(Dispatchers.IO) {
+                runCatching { SecureWalletManager.listWallets().getOrNull(index)?.address.orEmpty() }.getOrDefault("")
+            }
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     val last = SecureWalletManager.getWalletCount() <= 1
@@ -175,6 +178,12 @@ class WalletsViewModel(app: Application) : AndroidViewModel(app) {
             }
             result.onFailure { _error.value = "Could not delete the wallet."; onFailed() }
             result.onSuccess { erased ->
+                if (erased) {
+                    network.erth.wallet.ui.apps.WebAppPermissions.revokeAll(ctx)
+                } else if (victimAddress.isNotEmpty()) {
+                    network.erth.wallet.ui.apps.WebAppPermissions.revokeWallet(ctx, victimAddress)
+                }
+                network.erth.wallet.ui.apps.WebAppPermissions.clearWebViewData()
                 if (!erased) refresh()
                 onDeleted(erased)
             }

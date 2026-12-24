@@ -182,6 +182,9 @@ public final class TxController {
     ) {
         guard gate.present(details.id) else { return }
         endGasWait()
+        let priorCompletion = onCompletion
+        onCompletion = nil
+        priorCompletion?(.failure(PrivacyError("Replaced by another transaction.")))
         outcome = nil
         self.build = build
         self.runPrivate = nil
@@ -199,13 +202,15 @@ public final class TxController {
     ) {
         guard gate.present(details.id) else { return }
         endGasWait()
+        let priorCompletion = onCompletion
+        onCompletion = nil
+        priorCompletion?(.failure(PrivacyError("Replaced by another transaction.")))
         outcome = nil
         var d = details
         d.shielded = true
         self.build = nil
         self.runPrivate = run
         self.onSuccess = onSuccess
-        self.onCompletion = nil
         pending = d
     }
 
@@ -215,6 +220,10 @@ public final class TxController {
         _ details: Details,
         run: @escaping (PrivacyWallet) async throws -> TxResult
     ) async throws -> String {
+        // M-1: reject concurrent prompts cleanly instead of overwriting prior continuation.
+        guard pending == nil, !submitting, onCompletion == nil else {
+            throw PrivacyError("Another transaction is already pending confirmation.")
+        }
         guard gate.present(details.id) else {
             throw PrivacyError("Another transaction is already in progress.")
         }
@@ -250,6 +259,8 @@ public final class TxController {
         onCompletion = nil
         gasError = nil
         completion?(.failure(PrivacyError("Transaction declined.")))
+        // M-5: notify & clear any external deep-link callback waiting on this confirmation.
+        WalletLinkBridge.shared.cancelActiveTxIfPending()
     }
 
     /// Stops showing a gas wait; the wait itself stops at its next poll

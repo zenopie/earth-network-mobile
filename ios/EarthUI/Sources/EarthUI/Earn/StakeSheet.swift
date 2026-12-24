@@ -105,9 +105,8 @@ struct StakeSheet: View {
             guard let validator else { return 0 }
             return BigInt(model.stakeHoldings.first { $0.validator == validator }?.maxLeave ?? 0)
         }
-        // Leave a reserve, not one fee: staking everything-but-the-fee leaves
-        // no shielded ERTH to pay for unstaking.
-        let reserve = BigInt(TransactionSigner.gasReserveUerth) ?? 0
+        // Leave the private gas estimate (50,000 uerth) so Max fits the confirmation sheet.
+        let reserve = BigInt(Fees.forGas(PrivacyWallet.privateGasEstimate)) ?? 0
         return max(0, BigInt(model.shieldedErth) - reserve)
     }
 

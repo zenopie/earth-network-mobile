@@ -196,9 +196,9 @@ internal fun PrivacyWallet.executeContractPrivateTemplateImpl(
     for ((idx, req) in membershipRequests.withIndex()) {
         val proof = proveAppMembership(contract, req)
         resolved = resolved
-            .replace("{{PROOF_${idx}_ROOT}}", android.util.Base64.encodeToString(proof.root, android.util.Base64.NO_WRAP))
-            .replace("{{PROOF_${idx}_NULLIFIER}}", android.util.Base64.encodeToString(proof.nullifier, android.util.Base64.NO_WRAP))
-            .replace("{{PROOF_${idx}_PROOF}}", android.util.Base64.encodeToString(proof.proof, android.util.Base64.NO_WRAP))
+            .replace("{{PROOF_${idx}_ROOT}}", okio.ByteString.of(*proof.root).base64())
+            .replace("{{PROOF_${idx}_NULLIFIER}}", okio.ByteString.of(*proof.nullifier).base64())
+            .replace("{{PROOF_${idx}_PROOF}}", okio.ByteString.of(*proof.proof).base64())
     }
     val payload = resolved.toByteArray(Charsets.UTF_8)
     require(payload.size <= 64 * 1024) { "resolved contract payload exceeds 64 KB" }
@@ -226,11 +226,13 @@ internal fun PrivacyWallet.executeContractPrivateImpl(
     counterparty: String = "",
 ): TxResult {
     require(network.erth.wallet.crypto.EarthWallet.isValidContractAddress(contract)) { "invalid contract address" }
-    funds.keys.forEach { requireTransferable(it) }
-    val hasFunds = funds.values.any { it > 0L }
-    val refund = if (hasFunds) mint(funds.entries.firstOrNull { it.value > 0L }?.key ?: "uanml") else null
+    require(funds.values.all { it >= 0L }) { "funds must be non-negative" }
+    val positiveFunds = funds.filterValues { it > 0L }
+    require(positiveFunds.size <= 1) { "executeContractPrivate supports at most one positive fund denom" }
+    positiveFunds.keys.forEach { requireTransferable(it) }
+    val refund = positiveFunds.keys.firstOrNull()?.let { mint(it) }
     return run(Act(PrivateActivityKind.SEND, counterparty.ifEmpty { contract }, listOfNotNull(refund))) { fee ->
-        val release = plus(funds, FEE, fee)
+        val release = plus(positiveFunds, FEE, fee)
         val b = bundle(release = release)
         Assembled(listOf(b)) { bs, _, _ ->
             MsgExecuteContractPrivate.newBuilder()

@@ -222,7 +222,10 @@ struct PoolActionSheet: View {
     /// for out of the same balance, and withdrawing this liquidity later is
     /// itself a transaction that has to remain payable.
     private var erthAvailable: BigInt {
-        let reserve = BigInt(TransactionSigner.gasReserveUerth) ?? 0
+        // M-3: shielded pools pay the private gas estimate (50,000 uerth).
+        let reserve = shieldedPool
+            ? (BigInt(Fees.forGas(PrivacyWallet.privateGasEstimate)) ?? 0)
+            : (BigInt(TransactionSigner.gasReserveUerth) ?? 0)
         // Pool 1's token is ANML, which only notes hold: both legs and the
         // fee come from shielded balances there, in one bundle, and its LP
         // shares are share notes.

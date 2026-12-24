@@ -21,6 +21,7 @@ import network.erth.wallet.chain.SentTxLog
 import network.erth.wallet.chain.TxUnconfirmedException
 import network.erth.wallet.crypto.EarthWallet
 import network.erth.wallet.wallet.SecureWalletManager
+import network.erth.wallet.wallet.SessionManager
 
 /**
  * One path for every transaction: confirm, broadcast, report.
@@ -87,6 +88,17 @@ class TxController : ViewModel() {
     private val _settled = MutableSharedFlow<String?>(extraBufferCapacity = 16)
     val settled: SharedFlow<String?> = _settled.asSharedFlow()
 
+    init {
+        viewModelScope.launch {
+            SessionManager.active.collect { active ->
+                if (!active) {
+                    cancel()
+                    dismissResult()
+                }
+            }
+        }
+    }
+
     /**
      * Ask for a transaction. Shows the confirmation sheet; nothing is signed
      * until it is confirmed.
@@ -113,6 +125,7 @@ class TxController : ViewModel() {
         val id = Any()
         if (!gate.present(id)) return
 
+        awaitContinuation?.completeExceptionally(IllegalStateException("Replaced by another transaction."))
         requestId = id
         this.build = build
         this.signed = null
@@ -167,6 +180,7 @@ class TxController : ViewModel() {
     ) {
         val id = Any()
         if (!gate.present(id)) return
+        awaitContinuation?.completeExceptionally(IllegalStateException("Replaced by another transaction."))
         requestId = id
         this.build = null
         this.signed = null
@@ -190,6 +204,9 @@ class TxController : ViewModel() {
         shieldedErth: Long,
         run: (Context) -> String,
     ): String {
+        if (pending != null || preparing != null || submitting || awaitContinuation != null) {
+            throw IllegalStateException("Another transaction is already pending confirmation.")
+        }
         val deferred = kotlinx.coroutines.CompletableDeferred<String>()
         val id = Any()
         if (!gate.present(id)) {

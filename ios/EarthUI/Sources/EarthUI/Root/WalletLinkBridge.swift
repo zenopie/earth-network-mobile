@@ -64,6 +64,7 @@ public final class WalletLinkBridge {
 
     public struct ConnectedApp: Identifiable, Codable, Equatable {
         public let id: String
+        public let walletID: String
         public var appName: String
         public let callbackBase: String
         public let scheme: String
@@ -74,12 +75,12 @@ public final class WalletLinkBridge {
         public var callbackURL: URL? { URL(string: callbackBase) }
 
         enum CodingKeys: String, CodingKey {
-            case id, appName, callbackBase, scheme, scope, connectedAt, lastSyncedAt
+            case id, walletID, appName, callbackBase, scheme, scope, connectedAt, lastSyncedAt
         }
 
-        public init(id: String, appName: String, callbackBase: String, scheme: String,
+        public init(id: String, walletID: String, appName: String, callbackBase: String, scheme: String,
                     scope: Scope, connectedAt: Date, lastSyncedAt: Date?) {
-            self.id = id; self.appName = appName; self.callbackBase = callbackBase
+            self.id = id; self.walletID = walletID; self.appName = appName; self.callbackBase = callbackBase
             self.scheme = scheme; self.scope = scope
             self.connectedAt = connectedAt; self.lastSyncedAt = lastSyncedAt
         }
@@ -87,6 +88,7 @@ public final class WalletLinkBridge {
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             id = try c.decode(String.self, forKey: .id)
+            walletID = try c.decode(String.self, forKey: .walletID)
             appName = try c.decode(String.self, forKey: .appName)
             callbackBase = try c.decode(String.self, forKey: .callbackBase)
             scheme = try c.decode(String.self, forKey: .scheme)
@@ -111,27 +113,40 @@ public final class WalletLinkBridge {
     /// Active contract tx request waiting for `TxController.outcome` to bounce back to caller.
     var activeTxCallback: (request: Request, actionTitle: String)?
 
-    private static let connectionsStorageKey = "earth.wallet.approvedConnections.v2"
+    // v3 keys connections by (walletID, callbackBase); legacy v2 unscoped grants are intentionally not migrated.
+    private static let connectionsStorageKey = "earth.wallet.approvedConnections.v3"
 
     private init() {
         loadConnections()
     }
 
-    public func connection(for callbackBase: URL) -> ConnectedApp? {
-        let key = Self.connectionKey(for: callbackBase)
+    private static func normalizeWalletID(_ walletID: String) -> String {
+        walletID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    public func connections(for walletID: String) -> [ConnectedApp] {
+        let wid = Self.normalizeWalletID(walletID)
+        guard !wid.isEmpty else { return [] }
+        return connections.filter { $0.walletID == wid }
+    }
+
+    public func connection(walletID: String, for callbackBase: URL) -> ConnectedApp? {
+        let wid = Self.normalizeWalletID(walletID)
+        guard !wid.isEmpty else { return nil }
+        let key = Self.connectionKey(walletID: wid, for: callbackBase)
         return connections.first(where: { $0.id == key })
     }
 
-    public func isApproved(callbackBase: URL) -> Bool {
-        connection(for: callbackBase) != nil
+    public func isApproved(walletID: String, callbackBase: URL) -> Bool {
+        connection(walletID: walletID, for: callbackBase) != nil
     }
 
-    public func requiresSheet(_ request: Request) -> Bool {
+    public func requiresSheet(_ request: Request, walletID: String) -> Bool {
         switch request.action {
         case .sync:
             return false
         case let .connect(requestedScope):
-            guard let existing = connection(for: request.callbackBase) else { return true }
+            guard let existing = connection(walletID: walletID, for: request.callbackBase) else { return true }
             // Re-prompt if the app asks for a broader scope than previously granted.
             switch (existing.scope, requestedScope) {
             case (.fvk, _), (.ivk, .ivk), (.ivk, .identity), (.identity, .identity):
@@ -144,8 +159,10 @@ public final class WalletLinkBridge {
         }
     }
 
-    public func recordApproval(for request: Request, scope: Scope) {
-        let key = Self.connectionKey(for: request.callbackBase)
+    public func recordApproval(for request: Request, walletID: String, scope: Scope) {
+        let wid = Self.normalizeWalletID(walletID)
+        guard !wid.isEmpty else { return }
+        let key = Self.connectionKey(walletID: wid, for: request.callbackBase)
         let now = Date()
         if let idx = connections.firstIndex(where: { $0.id == key }) {
             connections[idx].appName = request.appName
@@ -154,6 +171,7 @@ public final class WalletLinkBridge {
         } else {
             let entry = ConnectedApp(
                 id: key,
+                walletID: wid,
                 appName: request.appName,
                 callbackBase: request.callbackBase.absoluteString,
                 scheme: request.callbackBase.scheme?.lowercased() ?? "app",
@@ -166,8 +184,10 @@ public final class WalletLinkBridge {
         saveConnections()
     }
 
-    public func recordSync(for callbackBase: URL) {
-        let key = Self.connectionKey(for: callbackBase)
+    public func recordSync(walletID: String, for callbackBase: URL) {
+        let wid = Self.normalizeWalletID(walletID)
+        guard !wid.isEmpty else { return }
+        let key = Self.connectionKey(walletID: wid, for: callbackBase)
         if let idx = connections.firstIndex(where: { $0.id == key }) {
             connections[idx].lastSyncedAt = Date()
             saveConnections()
@@ -179,9 +199,33 @@ public final class WalletLinkBridge {
         saveConnections()
     }
 
+    public func disconnectWallet(_ walletID: String) {
+        let wid = Self.normalizeWalletID(walletID)
+        guard !wid.isEmpty else { return }
+        connections.removeAll(where: { $0.walletID == wid })
+        saveConnections()
+    }
+
     public func disconnectAll() {
         connections.removeAll()
         saveConnections()
+    }
+
+    /// M-5: notifies & clears `activeTxCallback` when `TxConfirmSheet` is cancelled or interrupted.
+    func cancelActiveTxIfPending() {
+        guard let active = activeTxCallback else { return }
+        activeTxCallback = nil
+        let actionName: String = switch active.request.action {
+        case .executeContractPrivate: "execute_contract_private"
+        case .executeContract: "execute_contract"
+        case .voteCaretaker: "vote_caretaker"
+        case .connect: "connect"
+        case .sync: "sync"
+        }
+        respond(to: active.request, query: [
+            "status": "cancelled",
+            "action": actionName,
+        ])
     }
 
     func connectQuery(model: AppModel, action: String, scope: Scope, extra: [String: String] = [:]) -> [String: String] {
@@ -213,11 +257,11 @@ public final class WalletLinkBridge {
         return query
     }
 
-    private static func connectionKey(for callbackBase: URL) -> String {
+    private static func connectionKey(walletID: String, for callbackBase: URL) -> String {
         let scheme = (callbackBase.scheme ?? "").lowercased()
         let host = (callbackBase.host ?? "").lowercased()
         let path = callbackBase.path
-        return "\(scheme)://\(host)\(path)"
+        return "\(walletID)|\(scheme)://\(host)\(path)"
     }
 
     private func loadConnections() {
@@ -225,7 +269,7 @@ public final class WalletLinkBridge {
               let decoded = try? JSONDecoder().decode([ConnectedApp].self, from: data) else {
             return
         }
-        connections = decoded
+        connections = decoded.filter { !$0.walletID.isEmpty }
     }
 
     private func saveConnections() {
@@ -556,7 +600,7 @@ struct WalletLinkSheet: View {
                 approvingConnection = true
                 Task {
                     await model.refresh()
-                    WalletLinkBridge.shared.recordApproval(for: request, scope: scope)
+                    WalletLinkBridge.shared.recordApproval(for: request, walletID: model.address, scope: scope)
                     WalletLinkBridge.shared.respond(
                         to: request,
                         query: WalletLinkBridge.shared.connectQuery(model: model, action: "connect", scope: scope)
@@ -643,10 +687,12 @@ struct WalletLinkSheet: View {
 
         let actionTitle = "\(request.appName) · \(call.title)"
         let token = Token.named(call.denom)
+        let estimatedGas = PrivacyWallet.privateGasEstimate + call.wasmGasLimit
         var rows: [(String, String)] = [
             ("App", request.appName),
             ("Action", call.title),
-            ("Contract", "\(call.contract.prefix(12))…\(call.contract.suffix(6))"),
+            ("Method", WalletLinkBridge.contractMethodSummary(call.msgJSON)),
+            ("Contract", call.contract),
         ]
         if call.amount > 0 {
             rows.append(("Shielded Deposit", "\(token?.format(BigInt(call.amount)) ?? String(call.amount)) \(PrivateActivity.symbol(call.denom))"))
@@ -655,7 +701,8 @@ struct WalletLinkSheet: View {
             let n = call.membershipRequests.count
             rows.append(("Identity Proof", "\(n) Anonymous ZK Proof\(n == 1 ? "" : "s")"))
         }
-        let details = TxController.Details.private(action: actionTitle, rows: rows)
+        rows.append(("Fee (estimate)", "\(Token.erth.format(Fees.forGas(estimatedGas))) ERTH, shielded"))
+        let details = TxController.Details.private(action: actionTitle, rows: rows, gas: estimatedGas)
 
         WalletLinkBridge.shared.activeTxCallback = (request, actionTitle)
         onDismiss()

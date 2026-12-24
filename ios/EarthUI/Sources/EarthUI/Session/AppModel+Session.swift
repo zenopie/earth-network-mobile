@@ -346,6 +346,14 @@ extension AppModel {
     public func forget() {
         endPass()
         closePrivacy()
+        // C-2 & M-5: revoke all site/app grants, clear WebView data, close live WebView, clear Govern splits.
+        closeWebApp()
+        WebAppPermissions.shared.revokeAll()
+        WebAppPermissions.shared.clearWebsiteData()
+        WalletLinkBridge.shared.disconnectAll()
+        WalletLinkBridge.shared.pending = nil
+        WalletLinkBridge.shared.cancelActiveTxIfPending()
+        streams.clearWallet()
         // The wallets' private data goes with them; a failure is shown, not dropped.
         do { try PrivacySession.forgetAll() } catch { privacySyncError = describe(error) }
         // And the activity list's record of what each wallet sent (and any pending referral).
@@ -415,6 +423,14 @@ extension AppModel {
         UserDefaults.standard.set(index, forKey: "selectedWallet")
         UserDefaults.standard.set(walletName, forKey: "walletName")
 
+        // C-2, H-4, M-5: close live WebView (emits accountsChanged(null) in dismantleUIView),
+        // cancel stale tx / deep-link prompts, and clear per-wallet Govern splits.
+        walletSwitchCount &+= 1
+        closeWebApp()
+        WalletLinkBridge.shared.pending = nil
+        WalletLinkBridge.shared.cancelActiveTxIfPending()
+        streams.clearWallet()
+
         endPass()
         optimisticEffects = []
         balances = [:]
@@ -442,7 +458,11 @@ extension AppModel {
             return
         }
         let wasCurrent = victim == address
-        if wasCurrent { endPass(); closePrivacy() }
+        if wasCurrent { endPass(); closePrivacy(); closeWebApp() }
+        // C-2: revoke victim wallet's web & deep-link grants and clear WebView site data.
+        WebAppPermissions.shared.revokeWallet(victim)
+        WalletLinkBridge.shared.disconnectWallet(victim)
+        WebAppPermissions.shared.clearWebsiteData()
         let store = self.store, secret = confirmation.secret
         let rest = try await Task.detached { try store.remove(address: victim, pin: secret) }.value
         do { try PrivacySession.forget(mnemonic: entry.mnemonic) } catch { privacySyncError = describe(error) }
@@ -494,6 +514,17 @@ extension AppModel {
         endPass()
         optimisticEffects = []
         closePrivacy()
+        // H-4: clear cached sensitive account fields on lock so locked pages or views cannot read them.
+        address = ""
+        balances = [:]
+        activity = nil
+        publicActivity = nil
+        delegations = []
+        unbondings = []
+        lpUnbondings = []
+        rewards = 0
+        loaded.subtract(Self.walletParts)
+        streams.clearWallet()
         sessionPin = nil
         PrivacySession.setDataKey(nil)
         wallets = []

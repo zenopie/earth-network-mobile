@@ -318,7 +318,9 @@ struct SwapScreen: View {
     private var fromToken: Token { erthIn ? .erth : .anml }
     private var toToken: Token { erthIn ? .anml : .erth }
     private var fromUnits: BigInt { BigInt(model.displayShielded(fromToken.denom)) }
-    private var simulationKey: String { "\(erthIn)/\(amount)" }
+    private var simulationKey: String {
+        "\(erthIn)/\(amount)/\(pool?.erthReserve ?? "")/\(pool?.tokenReserve ?? "")"
+    }
 
     private var spendable: BigInt {
         erthIn ? max(0, fromUnits - Self.feeUerth) : fromUnits

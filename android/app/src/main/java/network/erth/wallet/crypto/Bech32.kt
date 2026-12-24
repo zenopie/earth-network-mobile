@@ -108,20 +108,26 @@ object Bech32 {
         return ret.toByteArray()
     }
 
+    /** Decoded bech32 string with its verified lowercase HRP and payload bytes. */
+    data class Decoded(val hrp: String, val data: ByteArray) {
+        override fun equals(other: Any?): Boolean =
+            this === other || (other is Decoded && hrp == other.hrp && data.contentEquals(other.data))
+
+        override fun hashCode(): Int = 31 * hrp.hashCode() + data.contentHashCode()
+    }
+
     /**
-     * Decodes a bech32 address to its payload bytes, verifying the checksum.
-     *
-     * Private msgs carry raw address bytes (an unshield's receiver, a module
-     * account check), not the bech32 string the rest of the app passes
-     * around, and a wrong address does not fail loudly, so the checksum is
-     * verified rather than assumed.
+     * Decodes a bech32 address to its HRP and payload bytes, verifying the checksum.
      */
-    fun decode(addr: String): ByteArray {
+    fun decodeWithHrp(addr: String): Decoded {
         require(addr == addr.lowercase()) { "bech32 must be lowercase" }
         val sep = addr.lastIndexOf('1')
         require(sep >= 1 && sep + 7 <= addr.length) { "malformed bech32: no separator" }
 
         val hrp = addr.substring(0, sep)
+        for (c in hrp) {
+            require(c.code in 33..126) { "invalid bech32 hrp character" }
+        }
         val dataPart = addr.substring(sep + 1)
         val data = ByteArray(dataPart.length)
         for (i in dataPart.indices) {
@@ -137,6 +143,16 @@ object Bech32 {
         // padding on the way back: convertBits(pad = false) rejects a payload
         // whose leftover bits are non-zero, which is what makes a truncated
         // address fail rather than silently decode short.
-        return convertBits(data.copyOfRange(0, data.size - 6), 5, 8, false)
+        return Decoded(hrp, convertBits(data.copyOfRange(0, data.size - 6), 5, 8, false))
     }
+
+    /**
+     * Decodes a bech32 address to its payload bytes, verifying the checksum.
+     *
+     * Private msgs carry raw address bytes (an unshield's receiver, a module
+     * account check), not the bech32 string the rest of the app passes
+     * around, and a wrong address does not fail loudly, so the checksum is
+     * verified rather than assumed.
+     */
+    fun decode(addr: String): ByteArray = decodeWithHrp(addr).data
 }

@@ -14,10 +14,14 @@ struct ConnectionsScreen: View {
     @State private var bridge = WalletLinkBridge.shared
     @State private var syncingID: String?
 
+    private var walletConnections: [WalletLinkBridge.ConnectedApp] {
+        bridge.connections(for: model.address)
+    }
+
     var body: some View {
         NavigationStack {
             Group {
-                if bridge.connections.isEmpty {
+                if walletConnections.isEmpty {
                     emptyState
                 } else {
                     listContent
@@ -60,10 +64,11 @@ struct ConnectionsScreen: View {
     }
 
     private var listContent: some View {
-        VStack(spacing: 0) {
+        let items = walletConnections
+        return VStack(spacing: 0) {
             ScrollView {
                 VStack(spacing: 0) {
-                    ForEach(Array(bridge.connections.enumerated()), id: \.element.id) { index, app in
+                    ForEach(Array(items.enumerated()), id: \.element.id) { index, app in
                         if index > 0 {
                             EarthDivider().padding(.horizontal, theme.space.gutter)
                         }
@@ -73,9 +78,9 @@ struct ConnectionsScreen: View {
                 .padding(.vertical, theme.space.x8)
             }
 
-            if bridge.connections.count > 1 {
+            if items.count > 1 {
                 EarthButton(title: "Disconnect all", role: .secondary) {
-                    bridge.disconnectAll()
+                    bridge.disconnectWallet(model.address)
                 }
                 .padding(.horizontal, theme.space.gutter)
                 .padding(.vertical, theme.space.x20)

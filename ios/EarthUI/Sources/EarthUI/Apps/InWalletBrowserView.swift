@@ -55,7 +55,7 @@ struct InWalletBrowserView: View {
 
     private var isConnected: Bool {
         guard let origin = currentOrigin else { return false }
-        return WebAppPermissions.shared.grant(for: origin) != nil
+        return WebAppPermissions.shared.grant(walletID: model.address, origin: origin) != nil
     }
 
     private var displayHost: String {
@@ -198,6 +198,18 @@ struct InWalletBrowserView: View {
         }
         #endif
         .onDisappear { autoHideTask?.cancel() }
+        .onChange(of: model.isWebAppPresented) { _, presented in
+            if !presented, let prompt = connectPrompt {
+                connectPrompt = nil
+                prompt.resolve(false)
+            }
+        }
+        .onChange(of: model.phase) { _, phase in
+            if phase != .ready, let prompt = connectPrompt {
+                connectPrompt = nil
+                prompt.resolve(false)
+            }
+        }
         .sheet(item: $connectPrompt) { prompt in
             WebConnectSheet(prompt: prompt)
                 .presentationDetents([.medium])
@@ -428,7 +440,7 @@ struct InWalletBrowserView: View {
 
                 if let origin = currentOrigin, isConnected {
                     deckCircleAction(icon: "link.badge.plus", label: "Unlink", destructive: true) {
-                        WebAppPermissions.shared.revoke(origin: origin)
+                        WebAppPermissions.shared.revoke(walletID: model.address, origin: origin)
                         showBrowserSheet = false
                     }
                 } else {
@@ -657,7 +669,7 @@ private struct EarthWebViewRepresentable: UIViewRepresentable {
     let onErrorChange: (String?) -> Void
     let onThemeDarkChange: (Bool) -> Void
     let onBarVisibilityRequest: (Bool) -> Void
-    let onConnectPrompt: (WebConnectPrompt) -> Void
+    let onConnectPrompt: (WebConnectPrompt?) -> Void
     let onVoteCaretaker: () -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -727,6 +739,9 @@ private struct EarthWebViewRepresentable: UIViewRepresentable {
     }
 
     static func dismantleUIView(_ webView: WKWebView, coordinator: Coordinator) {
+        coordinator.bridge?.emitAccountsChanged(nil)
+        coordinator.bridge?.cancelPendingConnect()
+        webView.stopLoading()
         webView.configuration.userContentController.removeScriptMessageHandler(forName: EarthWebProviderScript.handlerName)
         coordinator.invalidateObservers()
     }
@@ -846,7 +861,16 @@ private struct EarthWebViewRepresentable: UIViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
-            Task { @MainActor in parent.onErrorChange(nil) }
+            Task { @MainActor in
+                bridge?.bumpNavigationEpoch()
+                parent.onErrorChange(nil)
+            }
+        }
+
+        func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+            Task { @MainActor in
+                bridge?.bumpNavigationEpoch()
+            }
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

@@ -215,12 +215,24 @@ final class StreamsModel {
     /// A load has finished, whatever it read.
     private(set) var loaded = false
 
+    func clearWallet() {
+        caretaker.mine = []
+        caretaker.mineLoaded = false
+        groundworks.mine = []
+        groundworks.mineLoaded = false
+    }
+
     func load(model: AppModel) async {
+        // M-5: guard against stale async writes across wallet switch / lock.
+        let gen = model.generation
         // Nil when the node could not be asked: what is on screen stays (or
         // "…" stays), never an empty answer in its place.
         async let caretakerStream = try? model.client.fetchStream(.caretaker)
         async let groundworksStream = try? model.client.fetchStream(.groundworks)
         async let proposals = try? model.client.fetchProposals(limit: 20)
+
+        let c = await caretakerStream, g = await groundworksStream, p = await proposals
+        guard gen == model.generation else { return }
 
         // Neither vote is filed under an address any more: the caretaker
         // split is cast anonymously (kept locally by the wallet), and
@@ -229,7 +241,6 @@ final class StreamsModel {
         let mineCaretaker = caretakerSplit.sorted { $0.key < $1.key }.map { Allocation.Weight(optionID: $0.key, percent: $0.value) }
         let mineGroundworks = model.groundworksSplit
             .sorted { $0.key < $1.key }.map { Allocation.Weight(optionID: $0.key, percent: $0.value) }
-        let c = await caretakerStream, g = await groundworksStream, p = await proposals
         caretaker = State(stream: c ?? caretaker.stream, mine: mineCaretaker,
                           loaded: c != nil || caretaker.loaded, mineLoaded: model.has(.privacy))
         groundworks = State(stream: g ?? groundworks.stream, mine: mineGroundworks,

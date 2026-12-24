@@ -175,6 +175,7 @@ dependencies {
     implementation libs.androidx.appcompat
     implementation libs.material
     implementation libs.androidx.biometric
+    implementation libs.androidx.webkit
 
     // On-device Noir/Barretenberg (UltraHonk) proving for passport proof-of-personhood.
     // VERSION LOCKSTEP: on-device proofs verify on-chain only when this AAR's bb

@@ -14,6 +14,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -79,6 +80,7 @@ fun EarthApp(
     var activeWebAppUrl by remember { mutableStateOf<String?>(null) }
     var activeWebAppTitle by remember { mutableStateOf<String?>(null) }
     var webAppVisible by remember { mutableStateOf(false) }
+    var webAppSessionId by remember { mutableIntStateOf(0) }
 
     /**
      * Bumped whenever the selected wallet changes.
@@ -210,6 +212,13 @@ fun EarthApp(
      * clears cancel reads still in flight for the previous wallet.
      */
     val invalidateWallet = {
+        // H-4 & C-2: cancel any pending tx sheet and close any live web app session on wallet switch.
+        tx.cancel()
+        tx.dismissResult()
+        webAppVisible = false
+        activeWebAppUrl = null
+        activeWebAppTitle = null
+        webAppSessionId++
         wallet.clear()
         earn.clear()
         allocation.clear()
@@ -397,8 +406,11 @@ fun EarthApp(
                 balancesVisible = balancesVisible,
                 onOpenUrl = onOpenUrl,
                 onOpenWebApp = { url ->
-                    activeWebAppUrl = url
-                    activeWebAppTitle = null
+                    if (activeWebAppUrl != url) {
+                        webAppSessionId++
+                        activeWebAppUrl = url
+                        activeWebAppTitle = null
+                    }
                     webAppVisible = true
                 },
                 activeWebAppUrl = activeWebAppUrl,
@@ -408,6 +420,7 @@ fun EarthApp(
                     webAppVisible = false
                     activeWebAppUrl = null
                     activeWebAppTitle = null
+                    webAppSessionId++
                 },
                 onRefresh = refreshAll,
                 refreshVersion = refresh.version,
@@ -431,30 +444,34 @@ fun EarthApp(
         }
     }
 
-    // Persistent in-wallet web app browser (kept alive across Wallet tab switches & backgrounding)
+    // Persistent in-wallet web app browser (kept alive across Wallet tab switches & backgrounding;
+    // keyed by webAppSessionId so switching from minimized App A to App B always mounts a fresh WebView).
     activeWebAppUrl?.let { url ->
-        network.erth.wallet.ui.apps.InWalletBrowserOverlay(
-            initialUrl = url,
-            isVisible = webAppVisible,
-            tx = tx,
-            walletState = { state },
-            personalState = { personal },
-            onRefreshWallet = { refresh.loaded() },
-            onPageChanged = { newUrl, title ->
-                if (title.isNotBlank()) activeWebAppTitle = title
-            },
-            onVoteCaretaker = {
-                webAppVisible = false
-                nav.selectTab(EarthRoute.Govern)
-                nav.push(EarthRoute.Stream(true))
-            },
-            onMinimize = { webAppVisible = false },
-            onClose = {
-                webAppVisible = false
-                activeWebAppUrl = null
-                activeWebAppTitle = null
-            },
-        )
+        key(webAppSessionId) {
+            network.erth.wallet.ui.apps.InWalletBrowserOverlay(
+                initialUrl = url,
+                isVisible = webAppVisible,
+                tx = tx,
+                walletState = { state },
+                personalState = { personal },
+                onRefreshWallet = { refresh.loaded() },
+                onPageChanged = { newUrl, title ->
+                    if (title.isNotBlank()) activeWebAppTitle = title
+                },
+                onVoteCaretaker = {
+                    webAppVisible = false
+                    nav.selectTab(EarthRoute.Govern)
+                    nav.push(EarthRoute.Stream(true))
+                },
+                onMinimize = { webAppVisible = false },
+                onClose = {
+                    webAppVisible = false
+                    activeWebAppUrl = null
+                    activeWebAppTitle = null
+                    webAppSessionId++
+                },
+            )
+        }
     }
 
     // The sheets for every transaction. Rendered after the browser overlay so

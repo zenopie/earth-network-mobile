@@ -21,7 +21,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -36,7 +35,6 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -56,6 +54,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -75,12 +74,16 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.zIndex
 import androidx.core.view.WindowCompat
+import androidx.webkit.ScriptHandler
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import kotlinx.coroutines.delay
 import network.erth.wallet.ui.designsystem.theme.colors.EarthColors
 import network.erth.wallet.ui.privacy.PersonalState
 import network.erth.wallet.ui.theme.EarthAccent
 import network.erth.wallet.ui.tx.TxController
 import network.erth.wallet.ui.wallet.WalletUiState
+import network.erth.wallet.wallet.SessionManager
 
 /**
  * Full-canvas in-wallet browser for Earth Network web apps.
@@ -91,7 +94,7 @@ import network.erth.wallet.ui.wallet.WalletUiState
  * - Option B Whisper Hairline auto-hiding 38dp top bar (`‹ Wallet · 🔒 host · ↻ •••`)
  *   that adapts to dark web apps and reveals on top-edge tap or scrolling back up.
  * - Option C Arc Compact Deck bottom sheet (`•••`) for URL editing, Back, Reload, Copy, Close.
- * - Full `window.earth` JS bridge with `connect` approval sheet and `executeContractPrivate`.
+ * - Full `window.earth` JS bridge over `androidx.webkit` `WebMessageListener` (main-frame only).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @SuppressLint("SetJavaScriptEnabled")
@@ -110,6 +113,7 @@ fun InWalletBrowserOverlay(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val currentVisible by rememberUpdatedState(isVisible)
 
     var currentUrl by remember(initialUrl) { mutableStateOf(initialUrl) }
     var pageTitle by remember(initialUrl) { mutableStateOf("") }
@@ -124,6 +128,7 @@ fun InWalletBrowserOverlay(
     var draftUrl by remember { mutableStateOf(initialUrl) }
     var connectPrompt by remember { mutableStateOf<WebConnectPrompt?>(null) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var documentStartScript by remember { mutableStateOf<ScriptHandler?>(null) }
 
     val bridge = remember(initialUrl) {
         WebAppBridge(
@@ -132,10 +137,28 @@ fun InWalletBrowserOverlay(
             tx = tx,
             walletState = walletState,
             personalState = personalState,
+            isUnlocked = { SessionManager.isSessionActive() },
+            isVisible = { currentVisible },
             onRefreshWallet = onRefreshWallet,
             onConnectPrompt = { prompt -> connectPrompt = prompt },
             onVoteCaretaker = onVoteCaretaker,
         )
+    }
+
+    // Dismiss any pending connect sheet if the browser is minimized or disposed.
+    LaunchedEffect(isVisible) {
+        if (!isVisible) {
+            val p = connectPrompt
+            connectPrompt = null
+            p?.resolve?.invoke(false)
+        }
+    }
+
+    DisposableEffect(bridge) {
+        onDispose {
+            bridge.emitAccountsChanged(null)
+            bridge.detach()
+        }
     }
 
     // Auto-hide Whisper Hairline bar cleanly after loading finishes
@@ -175,13 +198,14 @@ fun InWalletBrowserOverlay(
     val barHairline = if (prefersDarkChrome) Color(0xFFD6B069).copy(alpha = 0.22f) else EarthColors.Surfaces.strokeSecondary
     val walletAccent = if (prefersDarkChrome) Color(0xFF5EC7A1) else EarthAccent.ink
 
+    val walletId = walletState()?.address.orEmpty()
     val origin = WebAppPermissions.safeOrigin(currentUrl)
-    val isConnected = origin != null && WebAppPermissions.grant(origin) != null
+    val isConnected = origin != null && WebAppPermissions.grant(walletId, origin) != null
     val displayHost = remember(currentUrl) {
         (runCatching { Uri.parse(currentUrl).host }.getOrNull() ?: currentUrl).removePrefix("www.")
     }
 
-    // Keep the WebView composed when minimized (0dp / alpha 0 behind the wallet) so JS state stays live!
+    // Keep the WebView composed when minimized (1dp / alpha 0 behind the wallet) so JS state stays live!
     Box(
         modifier = if (isVisible) {
             Modifier
@@ -322,10 +346,31 @@ fun InWalletBrowserOverlay(
                             settings.javaScriptEnabled = true
                             settings.domStorageEnabled = true
                             settings.databaseEnabled = true
+                            // M-2: disable local file & content URI access inside the dApp browser.
+                            settings.allowFileAccess = false
+                            settings.allowContentAccess = false
                             settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                             settings.mediaPlaybackRequiresUserGesture = false
                             settings.setSupportMultipleWindows(false)
-                            addJavascriptInterface(bridge, EarthWebProviderScript.JS_INTERFACE)
+
+                            // C-1: bind window.earth strictly via WebViewCompat.addWebMessageListener (main frame only).
+                            if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+                                WebViewCompat.addWebMessageListener(
+                                    this,
+                                    EarthWebProviderScript.JS_INTERFACE,
+                                    setOf("*"),
+                                    bridge,
+                                )
+                            }
+                            val hasDocStart = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
+                            if (hasDocStart) {
+                                documentStartScript = WebViewCompat.addDocumentStartJavaScript(
+                                    this,
+                                    EarthWebProviderScript.source,
+                                    setOf("*"),
+                                )
+                            }
+
                             bridge.webView = this
                             webViewRef = this
 
@@ -360,6 +405,7 @@ fun InWalletBrowserOverlay(
                                 }
 
                                 override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                                    bridge.onMainFrameNavigationStart(url)
                                     isLoading = true
                                     loadError = null
                                     if (!url.isNullOrEmpty()) {
@@ -367,10 +413,17 @@ fun InWalletBrowserOverlay(
                                         canGoBack = view?.canGoBack() == true
                                         onPageChanged(url, pageTitle)
                                     }
-                                    view?.evaluateJavascript(EarthWebProviderScript.source, null)
+                                    if (!hasDocStart) {
+                                        view?.evaluateJavascript(EarthWebProviderScript.source, null)
+                                    }
+                                }
+
+                                override fun onPageCommitVisible(view: WebView?, url: String?) {
+                                    bridge.onMainFrameOriginCheck(url)
                                 }
 
                                 override fun onPageFinished(view: WebView?, url: String?) {
+                                    bridge.onMainFrameOriginCheck(url)
                                     isLoading = false
                                     progress = 1f
                                     canGoBack = view?.canGoBack() == true
@@ -379,7 +432,9 @@ fun InWalletBrowserOverlay(
                                         WebAppPermissions.recordVisit(ctx, url, view?.title)
                                         onPageChanged(url, view?.title.orEmpty())
                                     }
-                                    view?.evaluateJavascript(EarthWebProviderScript.source, null)
+                                    if (!hasDocStart) {
+                                        view?.evaluateJavascript(EarthWebProviderScript.source, null)
+                                    }
                                     view?.evaluateJavascript(EarthWebProviderScript.themeProbeJs) { raw ->
                                         prefersDarkChrome = raw?.trim() == "true"
                                     }
@@ -401,6 +456,26 @@ fun InWalletBrowserOverlay(
 
                             loadUrl(initialUrl)
                         }
+                    },
+                    // H-2: cleanly detach bridge, listeners, and destroy WebView on release.
+                    onRelease = { wv ->
+                        runCatching { documentStartScript?.remove() }
+                        documentStartScript = null
+                        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+                            runCatching {
+                                WebViewCompat.removeWebMessageListener(wv, EarthWebProviderScript.JS_INTERFACE)
+                            }
+                        }
+                        bridge.detach()
+                        wv.setOnScrollChangeListener(null)
+                        wv.webChromeClient = null
+                        wv.webViewClient = WebViewClient()
+                        wv.stopLoading()
+                        wv.loadUrl("about:blank")
+                        wv.clearHistory()
+                        wv.removeAllViews()
+                        wv.destroy()
+                        if (webViewRef === wv) webViewRef = null
                     },
                 )
 
@@ -606,7 +681,7 @@ fun InWalletBrowserOverlay(
                             .clip(RoundedCornerShape(14.dp))
                             .background(tileBg)
                             .clickable {
-                                WebAppPermissions.revoke(context, origin)
+                                WebAppPermissions.revoke(context, walletId, origin)
                                 showMenuSheet = false
                             }
                             .padding(vertical = 12.dp),
@@ -627,96 +702,98 @@ fun InWalletBrowserOverlay(
     }
 
     // window.earth.connect() approval sheet
-    connectPrompt?.let { prompt ->
-        ModalBottomSheet(
-            onDismissRequest = {
-                val p = connectPrompt
-                connectPrompt = null
-                p?.resolve?.invoke(false)
-            },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = EarthColors.Surfaces.bgPrimary,
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .windowInsetsPadding(WindowInsets.navigationBars)
-                    .padding(horizontal = 24.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+    if (isVisible) {
+        connectPrompt?.let { prompt ->
+            ModalBottomSheet(
+                onDismissRequest = {
+                    val p = connectPrompt
+                    connectPrompt = null
+                    p?.resolve?.invoke(false)
+                },
+                sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+                containerColor = EarthColors.Surfaces.bgPrimary,
             ) {
-                Text(
-                    text = "Connect to ${prompt.siteTitle}",
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = EarthColors.Text.textPrimary,
-                )
-                Text(
-                    text = prompt.origin,
-                    fontSize = 13.sp,
-                    color = EarthColors.Text.textTertiary,
-                )
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(EarthColors.Surfaces.bgSecondary)
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                        .windowInsetsPadding(WindowInsets.navigationBars)
+                        .padding(horizontal = 24.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Text(
-                        text = prompt.scope.label,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        text = "Connect to ${prompt.siteTitle}",
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
                         color = EarthColors.Text.textPrimary,
                     )
                     Text(
-                        text = prompt.scope.detail,
+                        text = prompt.origin,
                         fontSize = 13.sp,
-                        color = EarthColors.Text.textSecondary,
-                    )
-                    Text(
-                        text = "Your spending keys never leave Earth Wallet. Every transaction still asks for confirmation.",
-                        fontSize = 12.sp,
                         color = EarthColors.Text.textTertiary,
-                        modifier = Modifier.padding(top = 4.dp),
                     )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Box(
+                    Column(
                         modifier = Modifier
-                            .weight(1f)
-                            .height(50.dp)
-                            .clip(CircleShape)
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
                             .background(EarthColors.Surfaces.bgSecondary)
-                            .clickable {
-                                val p = connectPrompt
-                                connectPrompt = null
-                                p?.resolve?.invoke(false)
-                            },
-                        contentAlignment = Alignment.Center,
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Text("Decline", fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, color = EarthColors.Text.textPrimary)
+                        Text(
+                            text = prompt.scope.label,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = EarthColors.Text.textPrimary,
+                        )
+                        Text(
+                            text = prompt.scope.detail,
+                            fontSize = 13.sp,
+                            color = EarthColors.Text.textSecondary,
+                        )
+                        Text(
+                            text = "Your spending keys never leave Earth Wallet. Every transaction still asks for confirmation.",
+                            fontSize = 12.sp,
+                            color = EarthColors.Text.textTertiary,
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
                     }
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(50.dp)
-                            .clip(CircleShape)
-                            .background(EarthAccent.green)
-                            .clickable {
-                                val p = connectPrompt
-                                connectPrompt = null
-                                p?.resolve?.invoke(true)
-                            },
-                        contentAlignment = Alignment.Center,
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Text("Connect", fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(50.dp)
+                                .clip(CircleShape)
+                                .background(EarthColors.Surfaces.bgSecondary)
+                                .clickable {
+                                    val p = connectPrompt
+                                    connectPrompt = null
+                                    p?.resolve?.invoke(false)
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text("Decline", fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, color = EarthColors.Text.textPrimary)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(50.dp)
+                                .clip(CircleShape)
+                                .background(EarthAccent.green)
+                                .clickable {
+                                    val p = connectPrompt
+                                    connectPrompt = null
+                                    p?.resolve?.invoke(true)
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text("Connect", fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                        }
                     }
+                    Spacer(Modifier.height(8.dp))
                 }
-                Spacer(Modifier.height(8.dp))
             }
         }
     }

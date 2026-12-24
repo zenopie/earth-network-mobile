@@ -159,8 +159,10 @@ extension PrivacyWallet {
             self.lockedUntil = lockedUntil; self.notes = notes; self.mergeable = mergeable; self.retiresAt = retiresAt; self.retired = retired
         }
 
-        /// Whether a check-in is due: it retires within `Vintage.checkInLeadSeconds` of `now`.
-        public func dueSoon(_ now: Int64) -> Bool { !retired && retiresAt > 0 && now >= retiresAt - Vintage.checkInLeadSeconds }
+        /// Whether a check-in is due: it retires within `Vintage.checkInLeadSeconds` of `now` and has not yet passed retirement.
+        public func dueSoon(_ now: Int64) -> Bool {
+            !retired && retiresAt > 0 && now < retiresAt && now >= retiresAt - Vintage.checkInLeadSeconds
+        }
     }
 
     /// One validator's stake as this wallet holds it. `derth`, `free`,

@@ -191,14 +191,18 @@ extension PrivacyWallet {
         counterparty: String = ""
     ) async throws -> TxResult {
         try require(EarthKey.isValidContractAddress(contract), "invalid contract address")
-        for (d, _) in funds { try Self.requireTransferable(d) }
+        for (_, amount) in funds {
+            try require(amount <= UInt64(Int64.max), "fund amount exceeds maximum note value")
+        }
+        let positiveFunds = funds.filter { $0.value > 0 }
+        try require(positiveFunds.count <= 1, "executeContractPrivate supports at most one positive fund denom")
+        for (d, _) in positiveFunds { try Self.requireTransferable(d) }
         let m = await maxActions()
-        let hasFunds = funds.values.contains { $0 > 0 }
         return try await locked {
-            let refund: NoteOut? = hasFunds ? try self.mint(funds.keys.first { (funds[$0] ?? 0) > 0 } ?? "uanml") : nil
+            let refund: NoteOut? = try positiveFunds.keys.first.map { try self.mint($0) }
             return try await run(Act(kind: .send, counterparty: counterparty.isEmpty ? contract : counterparty,
                                      receives: refund.map { [$0] } ?? [])) { fee in
-                let release = try Self.plus(funds, Self.fee, fee)
+                let release = try Self.plus(positiveFunds, Self.fee, fee)
                 let b = try self.bundle(release: release, maxActions: m)
                 return Assembled(bundles: [b]) { bs, _, _ in
                     MsgExecuteContractPrivate(

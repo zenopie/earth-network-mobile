@@ -6,19 +6,20 @@ import Observation
 import WebKit
 #endif
 
-/// Origin-scoped permission & recent-site persistence for Earth Wallet's in-wallet dApp browser.
+/// Wallet- and origin-scoped permission & recent-site persistence for Earth Wallet's in-wallet dApp browser.
 @Observable
 @MainActor
 final class WebAppPermissions {
     static let shared = WebAppPermissions()
 
     struct SiteGrant: Identifiable, Codable, Equatable {
+        let walletID: String
         let origin: String
         var title: String
         var scope: WalletLinkBridge.Scope
         let grantedAt: Date
 
-        var id: String { origin }
+        var id: String { "\(walletID)|\(origin)" }
         var host: String { URL(string: origin)?.host ?? origin }
     }
 
@@ -34,13 +35,14 @@ final class WebAppPermissions {
     private(set) var grants: [SiteGrant] = []
     private(set) var recents: [RecentSite] = []
 
-    private static let grantsKey = "earth.wallet.webapp.grants.v1"
+    // v2 keys grants by (walletID, origin); legacy v1 unscoped grants are intentionally not migrated.
+    private static let grantsKey = "earth.wallet.webapp.grants.v2"
     private static let recentsKey = "earth.wallet.webapp.recents.v1"
 
     private init() {
         if let d = UserDefaults.standard.data(forKey: Self.grantsKey),
            let decoded = try? JSONDecoder().decode([SiteGrant].self, from: d) {
-            grants = decoded
+            grants = decoded.filter { !$0.walletID.isEmpty && !$0.origin.isEmpty }
         }
         if let d = UserDefaults.standard.data(forKey: Self.recentsKey),
            let decoded = try? JSONDecoder().decode([RecentSite].self, from: d) {
@@ -48,12 +50,24 @@ final class WebAppPermissions {
         }
     }
 
-    func grant(for origin: String) -> SiteGrant? {
-        grants.first { $0.origin == origin }
+    private static func normalizeWalletID(_ walletID: String) -> String {
+        walletID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     }
 
-    func isCovered(origin: String, requested: WalletLinkBridge.Scope) -> Bool {
-        guard let existing = grant(for: origin) else { return false }
+    func grants(for walletID: String) -> [SiteGrant] {
+        let wid = Self.normalizeWalletID(walletID)
+        guard !wid.isEmpty else { return [] }
+        return grants.filter { $0.walletID == wid }
+    }
+
+    func grant(walletID: String, origin: String) -> SiteGrant? {
+        let wid = Self.normalizeWalletID(walletID)
+        guard !wid.isEmpty else { return nil }
+        return grants.first { $0.walletID == wid && $0.origin == origin }
+    }
+
+    func isCovered(walletID: String, origin: String, requested: WalletLinkBridge.Scope) -> Bool {
+        guard let existing = grant(walletID: walletID, origin: origin) else { return false }
         switch (existing.scope, requested) {
         case (.fvk, _), (.ivk, .ivk), (.ivk, .identity), (.identity, .identity):
             return true
@@ -62,24 +76,43 @@ final class WebAppPermissions {
         }
     }
 
-    func approve(origin: String, title: String, scope: WalletLinkBridge.Scope) {
-        if let idx = grants.firstIndex(where: { $0.origin == origin }) {
+    func approve(walletID: String, origin: String, title: String, scope: WalletLinkBridge.Scope) {
+        let wid = Self.normalizeWalletID(walletID)
+        guard !wid.isEmpty else { return }
+        if let idx = grants.firstIndex(where: { $0.walletID == wid && $0.origin == origin }) {
             grants[idx].title = title
             grants[idx].scope = scope
         } else {
-            grants.insert(SiteGrant(origin: origin, title: title, scope: scope, grantedAt: Date()), at: 0)
+            grants.insert(SiteGrant(walletID: wid, origin: origin, title: title, scope: scope, grantedAt: Date()), at: 0)
         }
         saveGrants()
     }
 
-    func revoke(origin: String) {
-        grants.removeAll { $0.origin == origin }
+    func revoke(walletID: String, origin: String) {
+        let wid = Self.normalizeWalletID(walletID)
+        guard !wid.isEmpty else { return }
+        grants.removeAll { $0.walletID == wid && $0.origin == origin }
+        saveGrants()
+    }
+
+    func revokeWallet(_ walletID: String) {
+        let wid = Self.normalizeWalletID(walletID)
+        guard !wid.isEmpty else { return }
+        grants.removeAll { $0.walletID == wid }
         saveGrants()
     }
 
     func revokeAll() {
         grants.removeAll()
         saveGrants()
+    }
+
+    /// Clears WKWebView cookies, caches, and site storage (localStorage / IndexedDB) on wallet deletion or forget.
+    func clearWebsiteData() {
+        #if os(iOS)
+        let types = WKWebsiteDataStore.allWebsiteDataTypes()
+        WKWebsiteDataStore.default().removeData(ofTypes: types, modifiedSince: .distantPast) {}
+        #endif
     }
 
     func recordVisit(url: URL, title: String?) {
@@ -114,14 +147,15 @@ final class WebAppPermissions {
 #if os(iOS)
 /// Native `window.earth` provider injected into Earth Wallet's in-wallet `WKWebView`.
 ///
-/// Mirrors `earth-wallet-extension`'s `window.earth` API bit-for-bit so any web app
-/// so any Earth Network web app works identically
-/// across Desktop Extension, Earth Wallet iOS, and Earth Wallet Android.
+/// Mirrors `earth-wallet-extension`'s `window.earth` API bit-for-bit so any
+/// Earth Network web app works identically across Desktop Extension,
+/// Earth Wallet iOS, and Earth Wallet Android.
 enum EarthWebProviderScript {
     static let handlerName = "earthWallet"
 
     static let source = #"""
     (function () {
+      if (window.top !== window.self) return;
       if (window.earth && window.earth.isEarthWallet) return;
 
       var nextId = 1;
@@ -221,19 +255,57 @@ final class WebAppBridgeHandler: NSObject, WKScriptMessageHandler {
     weak var webView: WKWebView?
     let model: AppModel
     let tx: TxController
-    let onConnectPrompt: (WebConnectPrompt) -> Void
+    let onConnectPrompt: (WebConnectPrompt?) -> Void
     let onVoteCaretaker: () -> Void
+
+    /// H-1: bumped on every main-frame navigation start/commit so async replies never leak across navigations.
+    private(set) var navigationEpoch: UInt64 = 0
+    /// M-1: prevent overlapping `connect()` prompts from clobbering a live continuation.
+    private var pendingConnectResolver: ((Bool) -> Void)?
 
     init(
         model: AppModel,
         tx: TxController,
-        onConnectPrompt: @escaping (WebConnectPrompt) -> Void,
+        onConnectPrompt: @escaping (WebConnectPrompt?) -> Void,
         onVoteCaretaker: @escaping () -> Void
     ) {
         self.model = model
         self.tx = tx
         self.onConnectPrompt = onConnectPrompt
         self.onVoteCaretaker = onVoteCaretaker
+    }
+
+    func bumpNavigationEpoch() {
+        navigationEpoch &+= 1
+        cancelPendingConnect()
+    }
+
+    func cancelPendingConnect() {
+        if let resolver = pendingConnectResolver {
+            pendingConnectResolver = nil
+            onConnectPrompt(nil)
+            resolver(false)
+        }
+    }
+
+    func emitAccountsChanged(_ payload: Any? = nil) {
+        let jsVal: String
+        if let payload,
+           JSONSerialization.isValidJSONObject(payload),
+           let data = try? JSONSerialization.data(withJSONObject: payload),
+           let str = String(data: data, encoding: .utf8) {
+            jsVal = str
+        } else {
+            jsVal = "null"
+        }
+        webView?.evaluateJavaScript(
+            "window.__earthBridgeEmit && window.__earthBridgeEmit('accountsChanged', \(jsVal));",
+            completionHandler: nil
+        )
+    }
+
+    private func currentWalletID() -> String {
+        model.address.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     }
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -244,16 +316,30 @@ final class WebAppBridgeHandler: NSObject, WKScriptMessageHandler {
             return
         }
         let params = (body["params"] as? [String: Any]) ?? [:]
+        let capturedEpoch = navigationEpoch
+        let capturedWalletID = currentWalletID()
+
         guard let url = message.frameInfo.request.url ?? webView?.url,
               let origin = Self.safeOrigin(of: url) else {
-            reject(callID, "Only HTTPS sites can connect to Earth Wallet.")
+            reject(callID, "Only HTTPS sites can connect to Earth Wallet.", expectedOrigin: nil, expectedEpoch: capturedEpoch, expectedWalletID: capturedWalletID)
             return
         }
         // Only allow top-level frame requests to touch wallet methods (blocks cross-origin iframes).
         guard message.frameInfo.isMainFrame else {
-            reject(callID, "Wallet requests are only allowed from the top-level page.")
+            reject(callID, "Wallet requests are only allowed from the top-level page.", expectedOrigin: origin, expectedEpoch: capturedEpoch, expectedWalletID: capturedWalletID)
             return
         }
+        // H-4: gate every bridge call on unlocked & actively visible browser state.
+        guard model.phase == .ready, model.isWebAppPresented, !capturedWalletID.isEmpty else {
+            reject(callID, "Wallet is locked or browser is not active.", expectedOrigin: origin, expectedEpoch: capturedEpoch, expectedWalletID: capturedWalletID)
+            return
+        }
+        // Verify frame origin agrees with top-level webView URL.
+        guard let topURL = webView?.url, Self.safeOrigin(of: topURL) == origin else {
+            reject(callID, "Page origin mismatch.", expectedOrigin: origin, expectedEpoch: capturedEpoch, expectedWalletID: capturedWalletID)
+            return
+        }
+
         let siteTitle = (webView?.title?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap {
             $0.isEmpty ? nil : String($0.prefix(48))
         } ?? (url.host ?? origin)
@@ -264,21 +350,40 @@ final class WebAppBridgeHandler: NSObject, WKScriptMessageHandler {
                 let result = try await self.dispatch(
                     method: method,
                     params: params,
+                    walletID: capturedWalletID,
                     origin: origin,
-                    siteTitle: siteTitle
+                    siteTitle: siteTitle,
+                    expectedEpoch: capturedEpoch
                 )
-                self.resolve(callID, result)
+                self.resolve(callID, result, expectedOrigin: origin, expectedEpoch: capturedEpoch, expectedWalletID: capturedWalletID)
             } catch {
-                self.reject(callID, error.localizedDescription)
+                self.reject(callID, error.localizedDescription, expectedOrigin: origin, expectedEpoch: capturedEpoch, expectedWalletID: capturedWalletID)
             }
+        }
+    }
+
+    private func ensureStillActive(walletID: String, origin: String, epoch: UInt64) throws {
+        guard model.phase == .ready, model.isWebAppPresented else {
+            throw PrivacyError("Wallet is locked or browser is not active.")
+        }
+        guard navigationEpoch == epoch else {
+            throw PrivacyError("Page navigated away.")
+        }
+        guard currentWalletID() == walletID else {
+            throw PrivacyError("Active wallet changed.")
+        }
+        guard let curURL = webView?.url, Self.safeOrigin(of: curURL) == origin else {
+            throw PrivacyError("Page origin changed.")
         }
     }
 
     private func dispatch(
         method: String,
         params: [String: Any],
+        walletID: String,
         origin: String,
-        siteTitle: String
+        siteTitle: String,
+        expectedEpoch: UInt64
     ) async throws -> Any {
         let perms = WebAppPermissions.shared
 
@@ -286,28 +391,40 @@ final class WebAppBridgeHandler: NSObject, WKScriptMessageHandler {
         case "connect":
             let rawScope = (params["scope"] as? String)?.lowercased() ?? "fvk"
             let requested = WalletLinkBridge.Scope(rawValue: rawScope) ?? .fvk
-            if !perms.isCovered(origin: origin, requested: requested) {
-                let approved = await withCheckedContinuation { cont in
-                    onConnectPrompt(WebConnectPrompt(origin: origin, siteTitle: siteTitle, scope: requested) { ok in
+            if !perms.isCovered(walletID: walletID, origin: origin, requested: requested) {
+                // M-1: reject concurrent connect() prompts cleanly.
+                guard pendingConnectResolver == nil else {
+                    throw PrivacyError("Another connection prompt is already open.")
+                }
+                let approved: Bool = await withCheckedContinuation { cont in
+                    var resumed = false
+                    let finish: (Bool) -> Void = { [weak self] ok in
+                        guard !resumed else { return }
+                        resumed = true
+                        self?.pendingConnectResolver = nil
                         cont.resume(returning: ok)
-                    })
+                    }
+                    self.pendingConnectResolver = finish
+                    self.onConnectPrompt(WebConnectPrompt(origin: origin, siteTitle: siteTitle, scope: requested, resolve: finish))
                 }
                 guard approved else { throw PrivacyError("Connection declined.") }
-                perms.approve(origin: origin, title: siteTitle, scope: requested)
+                try ensureStillActive(walletID: walletID, origin: origin, epoch: expectedEpoch)
+                perms.approve(walletID: walletID, origin: origin, title: siteTitle, scope: requested)
             }
             await model.refresh()
-            return accountPayload(scope: perms.grant(for: origin)?.scope ?? requested)
+            try ensureStillActive(walletID: walletID, origin: origin, epoch: expectedEpoch)
+            return accountPayload(scope: perms.grant(walletID: walletID, origin: origin)?.scope ?? requested)
 
         case "disconnect":
-            perms.revoke(origin: origin)
+            perms.revoke(walletID: walletID, origin: origin)
             return ["disconnected": true]
 
         case "getAccount":
-            guard let grant = perms.grant(for: origin) else { return NSNull() }
+            guard let grant = perms.grant(walletID: walletID, origin: origin) else { return NSNull() }
             return accountPayload(scope: grant.scope)
 
         case "getViewingKeys":
-            guard let grant = perms.grant(for: origin) else {
+            guard let grant = perms.grant(walletID: walletID, origin: origin) else {
                 throw PrivacyError("Site not connected. Call window.earth.connect() first.")
             }
             guard grant.scope == .fvk || grant.scope == .ivk else {
@@ -316,39 +433,58 @@ final class WebAppBridgeHandler: NSObject, WKScriptMessageHandler {
             guard let privacy = model.privacy else {
                 throw PrivacyError("Wallet is locked.")
             }
+            let ivk = privacy.incomingViewingKey.encode()
             var out: [String: Any] = [
                 "chainId": Constants.chainID,
                 "scope": grant.scope.rawValue,
+                "address": model.address,
                 "shieldedAddress": model.shieldedAddress,
-                "ivk": privacy.incomingViewingKey.encode(),
+                "ivk": ivk,
+                "incomingViewingKey": ivk,
             ]
             if grant.scope == .fvk {
-                out["fvk"] = privacy.fullViewingKey.encode()
+                let fvk = privacy.fullViewingKey.encode()
+                let ovk = privacy.outgoingViewingKey.encode()
+                out["fvk"] = fvk
+                out["fullViewingKey"] = fvk
+                out["ovk"] = ovk
+                out["outgoingViewingKey"] = ovk
             }
             return out
 
         case "getBalances":
-            guard let grant = perms.grant(for: origin) else {
+            guard let grant = perms.grant(walletID: walletID, origin: origin) else {
                 throw PrivacyError("Site not connected.")
             }
             return accountPayload(scope: grant.scope)
 
         case "sync":
-            guard let grant = perms.grant(for: origin) else {
+            guard let grant = perms.grant(walletID: walletID, origin: origin) else {
                 throw PrivacyError("Site not connected.")
             }
             await model.refresh()
+            try ensureStillActive(walletID: walletID, origin: origin, epoch: expectedEpoch)
             return accountPayload(scope: grant.scope)
 
         case "voteCaretaker":
+            // H-4: require connected site grant.
+            guard perms.grant(walletID: walletID, origin: origin) != nil else {
+                throw PrivacyError("Site not connected. Call window.earth.connect() first.")
+            }
             onVoteCaretaker()
             return ["opened": true]
 
         case "executeContractPrivate":
-            guard perms.grant(for: origin) != nil else {
+            guard perms.grant(walletID: walletID, origin: origin) != nil else {
                 throw PrivacyError("Site not connected. Call window.earth.connect() first.")
             }
-            return try await handleExecuteContractPrivate(params: params, origin: origin, siteTitle: siteTitle)
+            return try await handleExecuteContractPrivate(
+                params: params,
+                walletID: walletID,
+                origin: origin,
+                siteTitle: siteTitle,
+                expectedEpoch: expectedEpoch
+            )
 
         default:
             throw PrivacyError("Unsupported Earth Wallet method '\(method)'.")
@@ -357,8 +493,10 @@ final class WebAppBridgeHandler: NSObject, WKScriptMessageHandler {
 
     private func handleExecuteContractPrivate(
         params: [String: Any],
+        walletID: String,
         origin: String,
-        siteTitle: String
+        siteTitle: String,
+        expectedEpoch: UInt64
     ) async throws -> [String: Any] {
         guard let contract = (params["contract"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
               EarthKey.isValidContractAddress(contract) else {
@@ -384,31 +522,41 @@ final class WebAppBridgeHandler: NSObject, WKScriptMessageHandler {
             $0.isEmpty ? nil : String($0.prefix(64))
         } ?? "Private Contract Call"
 
-        let denom = ((params["denom"] as? String) ?? "uanml").trimmingCharacters(in: .whitespacesAndNewlines)
-        let amount: UInt64 = {
-            if let u = params["amount"] as? UInt64 { return u }
-            if let i = params["amount"] as? Int, i >= 0 { return UInt64(i) }
-            if let s = params["amount"] as? String, let u = UInt64(s) { return u }
-            return 0
-        }()
-        guard amount <= UInt64(Int64.max), amount == 0 || Denoms.valid(denom) else {
-            throw PrivacyError("Invalid shielded deposit amount or denom.")
+        // M-2: strictly validate amount, denom, wasmGasLimit, maxActivation, maxPredecessor.
+        let amount: UInt64
+        if let rawAmount = params["amount"], !(rawAmount is NSNull) {
+            guard let parsed = Self.parseStrictUInt64(rawAmount), parsed <= UInt64(Int64.max) else {
+                throw PrivacyError("Invalid shielded deposit amount.")
+            }
+            amount = parsed
+        } else {
+            amount = 0
         }
 
-        let wasmGasLimit: UInt64 = {
-            if let u = params["wasmGasLimit"] as? UInt64 { return u }
-            if let i = params["wasmGasLimit"] as? Int, i > 0 { return UInt64(i) }
-            if let s = params["wasmGasLimit"] as? String, let u = UInt64(s) { return u }
-            return 1_500_000
-        }()
-        guard (1 ... WalletLinkBridge.maxWasmGasLimit).contains(wasmGasLimit) else {
-            throw PrivacyError("Invalid wasmGasLimit.")
+        let rawDenom = (params["denom"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let denom = (rawDenom?.isEmpty == false ? rawDenom! : "uanml")
+        if amount > 0 || (rawDenom?.isEmpty == false) {
+            guard Denoms.valid(denom) else {
+                throw PrivacyError("Invalid shielded deposit denom.")
+            }
+        }
+
+        let wasmGasLimit: UInt64
+        if let rawGas = params["wasmGasLimit"], !(rawGas is NSNull) {
+            guard let parsed = Self.parseStrictUInt64(rawGas),
+                  (1 ... WalletLinkBridge.maxWasmGasLimit).contains(parsed) else {
+                throw PrivacyError("Invalid wasmGasLimit.")
+            }
+            wasmGasLimit = parsed
+        } else {
+            wasmGasLimit = 1_500_000
         }
 
         var membershipRequests: [PrivacyWallet.AppMembershipRequest] = []
-        if let rawProofs = params["membershipProofs"] as? [[String: Any]] {
-            guard rawProofs.count <= WalletLinkBridge.maxMembershipRequests else {
-                throw PrivacyError("Too many membership proof requests.")
+        if let rawProofsAny = params["membershipProofs"], !(rawProofsAny is NSNull) {
+            guard let rawProofs = rawProofsAny as? [[String: Any]],
+                  rawProofs.count <= WalletLinkBridge.maxMembershipRequests else {
+                throw PrivacyError("Invalid or too many membership proof requests.")
             }
             for item in rawProofs {
                 let scopeB64 = (item["appScopeB64"] as? String) ?? (item["app_scope_b64"] as? String) ?? ""
@@ -417,8 +565,8 @@ final class WebAppBridgeHandler: NSObject, WKScriptMessageHandler {
                       let signal = Data(base64Encoded: signalB64), signal.count <= 4096 else {
                     throw PrivacyError("Invalid membership proof request bytes.")
                 }
-                let maxAct = Self.parseUInt64(item["maxActivation"] ?? item["max_activation"]) ?? 0
-                let maxPred = Self.parseUInt64(item["maxPredecessor"] ?? item["max_predecessor"]) ?? 0
+                let maxAct = try Self.parseOptionalStrictUInt64(item, camelKey: "maxActivation", snakeKey: "max_activation")
+                let maxPred = try Self.parseOptionalStrictUInt64(item, camelKey: "maxPredecessor", snakeKey: "max_predecessor")
                 membershipRequests.append(PrivacyWallet.AppMembershipRequest(
                     appScope: scope,
                     signal: signal,
@@ -428,12 +576,18 @@ final class WebAppBridgeHandler: NSObject, WKScriptMessageHandler {
             }
         }
 
+        try ensureStillActive(walletID: walletID, origin: origin, epoch: expectedEpoch)
+
         let host = URL(string: origin)?.host ?? siteTitle
         let token = Token.named(denom)
+        let methodSummary = WalletLinkBridge.contractMethodSummary(msgJSON)
+        // M-6: include wasmGasLimit in gas estimate (`base + wasmGasLimit`) and show parsed method + full contract address.
+        let estimatedGas = PrivacyWallet.privateGasEstimate + wasmGasLimit
         var rows: [(String, String)] = [
             ("Site", host),
             ("Action", title),
-            ("Contract", "\(contract.prefix(12))…\(contract.suffix(6))"),
+            ("Method", methodSummary),
+            ("Contract", contract),
         ]
         if amount > 0 {
             rows.append(("Shielded Deposit", "\(token?.format(BigInt(amount)) ?? String(amount)) \(PrivateActivity.symbol(denom))"))
@@ -444,9 +598,10 @@ final class WebAppBridgeHandler: NSObject, WKScriptMessageHandler {
             let n = membershipRequests.count
             rows.append(("Identity Proof", "\(n) Anonymous ZK Proof\(n == 1 ? "" : "s")"))
         }
+        rows.append(("Fee (estimate)", "\(Token.erth.format(Fees.forGas(estimatedGas))) ERTH, shielded"))
         rows.append(("Privacy", "Anonymous (Zero-Knowledge)"))
 
-        let details = TxController.Details.private(action: "\(host) · \(title)", rows: rows)
+        let details = TxController.Details.private(action: "\(host) · \(title)", rows: rows, gas: estimatedGas)
         let funds: [String: UInt64] = amount > 0 ? [denom: amount] : [:]
 
         let txHash = try await tx.requestPrivateAwait(details) { privacy in
@@ -474,27 +629,51 @@ final class WebAppBridgeHandler: NSObject, WKScriptMessageHandler {
             "txHash": txHash,
             "shieldedErthUerth": String(model.shieldedErth),
             "shieldedAnmlUanml": String(model.shielded["uanml"] ?? 0),
+            "shieldedBalances": shieldedBalancesDict(),
         ]
     }
 
+    private func shieldedBalancesDict() -> [String: String] {
+        var out: [String: String] = [
+            "uerth": String(model.shieldedErth),
+            "uanml": String(model.shielded["uanml"] ?? 0),
+        ]
+        for (k, v) in model.shielded {
+            out[k] = String(v)
+        }
+        return out
+    }
+
+    /// H-12: unified superset payload (extension camelCase + mobile fields), strictly respecting scopes.
     private func accountPayload(scope: WalletLinkBridge.Scope) -> [String: Any] {
         var out: [String: Any] = [
             "chainId": Constants.chainID,
             "scope": scope.rawValue,
             "handle": model.handle,
             "registered": model.isRegistered,
+            "isRegistered": model.isRegistered,
             "address": model.address,
             "shieldedAddress": model.shieldedAddress,
             "shieldedErthUerth": String(model.shieldedErth),
             "shieldedAnmlUanml": String(model.shielded["uanml"] ?? 0),
+            "shieldedBalances": shieldedBalancesDict(),
         ]
         if let privacy = model.privacy {
             switch scope {
             case .fvk:
-                out["fvk"] = privacy.fullViewingKey.encode()
-                out["ivk"] = privacy.incomingViewingKey.encode()
+                let fvk = privacy.fullViewingKey.encode()
+                let ivk = privacy.incomingViewingKey.encode()
+                let ovk = privacy.outgoingViewingKey.encode()
+                out["fvk"] = fvk
+                out["fullViewingKey"] = fvk
+                out["ivk"] = ivk
+                out["incomingViewingKey"] = ivk
+                out["ovk"] = ovk
+                out["outgoingViewingKey"] = ovk
             case .ivk:
-                out["ivk"] = privacy.incomingViewingKey.encode()
+                let ivk = privacy.incomingViewingKey.encode()
+                out["ivk"] = ivk
+                out["incomingViewingKey"] = ivk
             case .identity:
                 break
             }
@@ -502,7 +681,21 @@ final class WebAppBridgeHandler: NSObject, WKScriptMessageHandler {
         return out
     }
 
-    private func resolve(_ id: Int, _ value: Any) {
+    /// H-1: drop reply unless navigationEpoch, origin, wallet, and unlocked state still match.
+    private func canDeliverReply(expectedOrigin: String?, expectedEpoch: UInt64, expectedWalletID: String) -> Bool {
+        guard navigationEpoch == expectedEpoch else { return false }
+        if !expectedWalletID.isEmpty, currentWalletID() != expectedWalletID { return false }
+        if let expectedOrigin {
+            guard let curURL = webView?.url, Self.safeOrigin(of: curURL) == expectedOrigin else { return false }
+        }
+        return true
+    }
+
+    private func resolve(_ id: Int, _ value: Any, expectedOrigin: String, expectedEpoch: UInt64, expectedWalletID: String) {
+        guard model.phase == .ready,
+              canDeliverReply(expectedOrigin: expectedOrigin, expectedEpoch: expectedEpoch, expectedWalletID: expectedWalletID) else {
+            return
+        }
         let jsonString: String
         if value is NSNull {
             jsonString = "null"
@@ -516,7 +709,10 @@ final class WebAppBridgeHandler: NSObject, WKScriptMessageHandler {
         webView?.evaluateJavaScript("window.__earthBridgeResolve(\(id), \(jsonString));", completionHandler: nil)
     }
 
-    private func reject(_ id: Int, _ message: String) {
+    private func reject(_ id: Int, _ message: String, expectedOrigin: String?, expectedEpoch: UInt64, expectedWalletID: String) {
+        guard canDeliverReply(expectedOrigin: expectedOrigin, expectedEpoch: expectedEpoch, expectedWalletID: expectedWalletID) else {
+            return
+        }
         let escaped = (try? JSONSerialization.data(withJSONObject: [message]))
             .flatMap { String(data: $0, encoding: .utf8) } ?? "[\"Request rejected\"]"
         webView?.evaluateJavaScript("window.__earthBridgeReject(\(id), (\(escaped))[0]);", completionHandler: nil)
@@ -538,14 +734,36 @@ final class WebAppBridgeHandler: NSObject, WKScriptMessageHandler {
         return "\(scheme)://\(host)"
     }
 
-    private static func parseUInt64(_ val: Any?) -> UInt64? {
-        if let u = val as? UInt64 { return u }
-        if let i = val as? Int, i >= 0 { return UInt64(i) }
-        if let n = val as? NSNumber {
-            let v = n.int64Value
-            return v >= 0 ? UInt64(v) : nil
+    private static func parseOptionalStrictUInt64(_ dict: [String: Any], camelKey: String, snakeKey: String) throws -> UInt64 {
+        let raw: Any?
+        let name: String
+        if let v = dict[camelKey], !(v is NSNull) {
+            raw = v; name = camelKey
+        } else if let v = dict[snakeKey], !(v is NSNull) {
+            raw = v; name = snakeKey
+        } else {
+            return 0
         }
-        if let s = val as? String { return UInt64(s) }
+        guard let parsed = parseStrictUInt64(raw), parsed <= UInt64(Int64.max) else {
+            throw PrivacyError("Invalid \(name).")
+        }
+        return parsed
+    }
+
+    private static func parseStrictUInt64(_ val: Any?) -> UInt64? {
+        guard let val else { return nil }
+        if val is Bool { return nil }
+        if let n = val as? NSNumber {
+            if CFGetTypeID(n) == CFBooleanGetTypeID() { return nil }
+            let d = n.doubleValue
+            if !d.isFinite || d < 0 || d > Double(Int64.max) || d != floor(d) { return nil }
+            return UInt64(n.uint64Value)
+        }
+        if let s = val as? String {
+            let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, trimmed.allSatisfy({ $0.isASCII && $0.isNumber }) else { return nil }
+            return UInt64(trimmed)
+        }
         return nil
     }
 }

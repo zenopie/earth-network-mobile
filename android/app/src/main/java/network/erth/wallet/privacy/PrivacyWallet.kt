@@ -786,8 +786,9 @@ class PrivacyWallet(
         /** For a retired vintage, its pro-rata uerth value from VintageBooks (null when live, retiring, or unread). */
         val retiredValue: Long? = null,
     ) {
-        /** Its check-in is due: within [Vintages.CHECK_IN_LEAD_SECONDS] of its retirement (and not retired, nor the current month's). */
-        fun checkInDue(now: Long): Boolean = !retired && retiresAt > 0 && now >= retiresAt - Vintages.CHECK_IN_LEAD_SECONDS
+        /** Its check-in is due: within [Vintages.CHECK_IN_LEAD_SECONDS] of its retirement (and not retired/retiring). */
+        fun checkInDue(now: Long): Boolean =
+            !retired && !retiring && retiresAt > 0 && now < retiresAt && now >= retiresAt - Vintages.CHECK_IN_LEAD_SECONDS
     }
     fun stakeHoldings(d: DebtView? = null): List<StakeHolding> = stakeHoldingsImpl(d)
 

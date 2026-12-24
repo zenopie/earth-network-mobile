@@ -96,6 +96,7 @@ internal class EarthRouteEnv(
     val version: String,
     val balancesVisible: Boolean,
     val onOpenUrl: (String) -> Unit,
+    val onCloseWebApp: () -> Unit,
     val onRefresh: () -> Unit,
     val refreshVersion: Int,
     val unreachable: Boolean,
@@ -233,6 +234,7 @@ internal fun EarthContent(
         version = version,
         balancesVisible = balancesVisible,
         onOpenUrl = onOpenUrl,
+        onCloseWebApp = onCloseWebApp,
         onRefresh = onRefresh,
         refreshVersion = refreshVersion,
         unreachable = unreachable,
@@ -283,6 +285,7 @@ internal fun EarthContent(
         -> EarthIdentityRoute(route, env)
 
         EarthRoute.Apps -> network.erth.wallet.ui.apps.AppsScreen(
+            walletId = loaded.address,
             activeUrl = activeWebAppUrl,
             activeTitle = activeWebAppTitle,
             onResumeActive = onResumeWebApp,

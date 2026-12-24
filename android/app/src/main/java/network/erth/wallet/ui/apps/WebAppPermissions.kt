@@ -2,6 +2,8 @@ package network.erth.wallet.ui.apps
 
 import android.content.Context
 import android.net.Uri
+import android.webkit.CookieManager
+import android.webkit.WebStorage
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -21,6 +23,7 @@ enum class WebScope(val rawValue: String, val label: String, val detail: String)
 }
 
 data class SiteGrant(
+    val walletId: String,
     val origin: String,
     val title: String,
     val scope: WebScope,
@@ -37,10 +40,11 @@ data class RecentSite(
     val host: String get() = runCatching { Uri.parse(urlString).host }.getOrNull() ?: urlString
 }
 
-/** Origin-scoped permission & recent-site persistence for Earth Wallet's in-wallet dApp browser. */
+/** Wallet- and origin-scoped permission & recent-site persistence for Earth Wallet's in-wallet dApp browser. */
 object WebAppPermissions {
     private const val PREFS = "earth_wallet_webapp_v1"
-    private const val KEY_GRANTS = "grants"
+    // v2 keys grants by (walletId, origin); legacy v1 unscoped grants are intentionally not migrated.
+    private const val KEY_GRANTS = "grants_v2"
     private const val KEY_RECENTS = "recents"
 
     private var loaded = false
@@ -51,16 +55,22 @@ object WebAppPermissions {
     var recents: List<RecentSite> by mutableStateOf(emptyList())
         private set
 
+    private fun normalizeWalletId(walletId: String): String = walletId.trim().lowercase()
+
     fun init(context: Context) {
         if (loaded) return
         loaded = true
         val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         grants = runCatching {
             val arr = JSONArray(prefs.getString(KEY_GRANTS, "[]") ?: "[]")
-            (0 until arr.length()).map { i ->
+            (0 until arr.length()).mapNotNull { i ->
                 val o = arr.getJSONObject(i)
+                val wid = normalizeWalletId(o.optString("walletId", ""))
+                val origin = o.optString("origin", "")
+                if (wid.isEmpty() || origin.isEmpty()) return@mapNotNull null
                 SiteGrant(
-                    origin = o.getString("origin"),
+                    walletId = wid,
+                    origin = origin,
                     title = o.optString("title", ""),
                     scope = WebScope.fromRaw(o.optString("scope", "fvk")),
                     grantedAt = o.optLong("grantedAt", 0L),
@@ -81,10 +91,20 @@ object WebAppPermissions {
         }.getOrDefault(emptyList())
     }
 
-    fun grant(origin: String): SiteGrant? = grants.firstOrNull { it.origin == origin }
+    fun grantsFor(walletId: String): List<SiteGrant> {
+        val wid = normalizeWalletId(walletId)
+        if (wid.isEmpty()) return emptyList()
+        return grants.filter { it.walletId == wid }
+    }
 
-    fun isCovered(origin: String, requested: WebScope): Boolean {
-        val existing = grant(origin) ?: return false
+    fun grant(walletId: String, origin: String): SiteGrant? {
+        val wid = normalizeWalletId(walletId)
+        if (wid.isEmpty()) return null
+        return grants.firstOrNull { it.walletId == wid && it.origin == origin }
+    }
+
+    fun isCovered(walletId: String, origin: String, requested: WebScope): Boolean {
+        val existing = grant(walletId, origin) ?: return false
         return when (existing.scope) {
             WebScope.FVK -> true
             WebScope.IVK -> requested == WebScope.IVK || requested == WebScope.IDENTITY
@@ -92,24 +112,54 @@ object WebAppPermissions {
         }
     }
 
-    fun approve(context: Context, origin: String, title: String, scope: WebScope) {
+    fun approve(context: Context, walletId: String, origin: String, title: String, scope: WebScope) {
         init(context)
+        val wid = normalizeWalletId(walletId)
+        if (wid.isEmpty()) return
         val now = System.currentTimeMillis()
         val updated = grants.toMutableList()
-        val idx = updated.indexOfFirst { it.origin == origin }
+        val idx = updated.indexOfFirst { it.walletId == wid && it.origin == origin }
         if (idx >= 0) {
             updated[idx] = updated[idx].copy(title = title, scope = scope)
         } else {
-            updated.add(0, SiteGrant(origin = origin, title = title, scope = scope, grantedAt = now))
+            updated.add(0, SiteGrant(walletId = wid, origin = origin, title = title, scope = scope, grantedAt = now))
         }
         grants = updated
         saveGrants(context)
     }
 
-    fun revoke(context: Context, origin: String) {
+    fun revoke(context: Context, walletId: String, origin: String) {
         init(context)
-        grants = grants.filterNot { it.origin == origin }
+        val wid = normalizeWalletId(walletId)
+        if (wid.isEmpty()) return
+        grants = grants.filterNot { it.walletId == wid && it.origin == origin }
         saveGrants(context)
+    }
+
+    fun revokeWallet(context: Context, walletId: String) {
+        init(context)
+        val wid = normalizeWalletId(walletId)
+        if (wid.isEmpty()) return
+        grants = grants.filterNot { it.walletId == wid }
+        saveGrants(context)
+    }
+
+    fun revokeAll(context: Context) {
+        init(context)
+        grants = emptyList()
+        saveGrants(context)
+    }
+
+    /** Clears WebView cookies and HTML5 storage (localStorage / IndexedDB) on wallet deletion or forget. */
+    fun clearWebViewData() {
+        runCatching {
+            val cm = CookieManager.getInstance()
+            cm.removeAllCookies(null)
+            cm.flush()
+        }
+        runCatching {
+            WebStorage.getInstance().deleteAllData()
+        }
     }
 
     fun recordVisit(context: Context, urlString: String, title: String?) {
@@ -144,21 +194,25 @@ object WebAppPermissions {
 
     fun normalizeUrl(raw: String): String? {
         val trimmed = raw.trim()
-        if (trimmed.isEmpty() || trimmed.contains(' ')) return null
+        if (trimmed.isEmpty() || trimmed.any { it.isWhitespace() }) return null
         val lower = trimmed.lowercase()
         val candidate = when {
             lower.startsWith("https://") -> trimmed
             lower.startsWith("http://") -> {
-                if (BuildConfig.DEBUG && (lower.startsWith("http://localhost") || lower.startsWith("http://127.0.0.1"))) {
+                val parsed = runCatching { Uri.parse(trimmed) }.getOrNull() ?: return null
+                val host = parsed.host?.lowercase() ?: return null
+                if (BuildConfig.DEBUG && (host == "localhost" || host == "127.0.0.1")) {
                     trimmed
                 } else {
                     "https://" + trimmed.removeRange(0, "http://".length)
                 }
             }
+            trimmed.contains("://") -> return null
             else -> "https://$trimmed"
         }
         val uri = runCatching { Uri.parse(candidate) }.getOrNull() ?: return null
-        val host = uri.host ?: return null
+        val host = uri.host?.lowercase() ?: return null
+        if (safeOrigin(candidate) == null) return null
         if (!host.contains('.') && host != "localhost") return null
         return candidate
     }
@@ -168,6 +222,7 @@ object WebAppPermissions {
         grants.forEach { g ->
             arr.put(
                 JSONObject()
+                    .put("walletId", g.walletId)
                     .put("origin", g.origin)
                     .put("title", g.title)
                     .put("scope", g.scope.rawValue)

@@ -48,6 +48,8 @@ public final class AppModel {
     public internal(set) var isWebAppPresented: Bool = false
     public var webAppPrefersDarkChrome: Bool = false
     public internal(set) var webAppSessionID: UUID = UUID()
+    /// Bumped whenever the active wallet switches so RootView cancels stale TxController sheets (H-4).
+    public internal(set) var walletSwitchCount: Int = 0
 
     private static let persistedWebAppURLKey = "earth.activeWebAppURL.v1"
     private static let persistedWebAppPresentedKey = "earth.activeWebAppPresented.v1"

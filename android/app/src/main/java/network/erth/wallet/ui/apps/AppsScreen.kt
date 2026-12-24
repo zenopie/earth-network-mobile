@@ -72,6 +72,7 @@ private val ECOSYSTEM_APPS = listOf(
  */
 @Composable
 fun AppsScreen(
+    walletId: String,
     activeUrl: String?,
     activeTitle: String?,
     onResumeActive: () -> Unit,
@@ -327,8 +328,8 @@ fun AppsScreen(
             }
         }
 
-        // Connected Sites
-        val grants = WebAppPermissions.grants
+        // Connected Sites (scoped to the active wallet)
+        val grants = WebAppPermissions.grantsFor(walletId)
         if (grants.isNotEmpty()) {
             Spacer(Modifier.height(20.dp))
             SectionHeader("CONNECTED SITES")
@@ -366,7 +367,7 @@ fun AppsScreen(
                             color = EarthColors.Text.textError,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
-                                .clickable { WebAppPermissions.revoke(context, grant.origin) }
+                                .clickable { WebAppPermissions.revoke(context, walletId, grant.origin) }
                                 .padding(horizontal = 6.dp, vertical = 4.dp),
                         )
                     }

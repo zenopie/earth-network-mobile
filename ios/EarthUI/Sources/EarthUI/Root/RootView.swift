@@ -46,6 +46,17 @@ public struct RootView: View {
         // Here rather than in the App, which EarthUI cannot see: the root
         // view's scene phase is the window's, and the model is here.
         .onChange(of: scenePhase) { _, phase in model.scenePhaseChanged(to: phase) }
+        // H-4: cancel stale confirmation sheets on lock or wallet switch.
+        .onChange(of: model.phase) { _, phase in
+            if phase != .ready {
+                tx.cancel()
+                tx.dismissOutcome()
+            }
+        }
+        .onChange(of: model.walletSwitchCount) { _, _ in
+            tx.cancel()
+            tx.dismissOutcome()
+        }
         #if targetEnvironment(simulator)
         // `-demoConfirm 1` raises a confirmation over whatever is open, to
         // look at it without the funds to make a real one. Never sent: its run throws.
@@ -225,8 +236,10 @@ struct TabsView: View {
         .sheet(isPresented: $handleOpen) { HandleScreen().earthThemed() }
         .sheet(item: Binding<WalletLinkBridge.Request?>(
             get: {
-                guard let req = WalletLinkBridge.shared.pending,
-                      WalletLinkBridge.shared.requiresSheet(req) else { return nil }
+                guard model.phase == .ready,
+                      !model.address.isEmpty,
+                      let req = WalletLinkBridge.shared.pending,
+                      WalletLinkBridge.shared.requiresSheet(req, walletID: model.address) else { return nil }
                 return req
             },
             set: { newValue in if newValue == nil { WalletLinkBridge.shared.pending = nil } }
@@ -238,23 +251,28 @@ struct TabsView: View {
         }
         // Auto-respond silently for already-approved apps (`sync` or re-`connect` within granted scope).
         .task(id: WalletLinkBridge.shared.pending?.id) {
-            guard let req = WalletLinkBridge.shared.pending,
-                  !WalletLinkBridge.shared.requiresSheet(req) else { return }
+            guard model.phase == .ready,
+                  !model.address.isEmpty,
+                  let req = WalletLinkBridge.shared.pending,
+                  !WalletLinkBridge.shared.requiresSheet(req, walletID: model.address) else { return }
             let bridge = WalletLinkBridge.shared
+            let walletID = model.address
             switch req.action {
             case .sync:
-                guard let existing = bridge.connection(for: req.callbackBase) else {
+                guard let existing = bridge.connection(walletID: walletID, for: req.callbackBase) else {
                     bridge.pending = nil
                     bridge.respond(to: req, query: ["status": "revoked", "action": "sync"])
                     return
                 }
                 await model.refresh()
-                bridge.recordSync(for: req.callbackBase)
+                guard model.phase == .ready, model.address == walletID else { return }
+                bridge.recordSync(walletID: walletID, for: req.callbackBase)
                 bridge.pending = nil
                 bridge.respond(to: req, query: bridge.connectQuery(model: model, action: "sync", scope: existing.scope))
             case let .connect(scope):
                 await model.refresh()
-                bridge.recordSync(for: req.callbackBase)
+                guard model.phase == .ready, model.address == walletID else { return }
+                bridge.recordSync(walletID: walletID, for: req.callbackBase)
                 bridge.pending = nil
                 bridge.respond(to: req, query: bridge.connectQuery(model: model, action: "connect", scope: scope))
             default:
@@ -274,10 +292,12 @@ struct TabsView: View {
             switch outcome {
             case let .succeeded(action, hash) where action == active.actionTitle:
                 WalletLinkBridge.shared.activeTxCallback = nil
-                let scope = WalletLinkBridge.shared.connection(for: active.request.callbackBase)?.scope ?? .identity
+                let walletID = model.address
+                let scope = WalletLinkBridge.shared.connection(walletID: walletID, for: active.request.callbackBase)?.scope ?? .identity
                 Task {
                     await model.refresh()
-                    WalletLinkBridge.shared.recordSync(for: active.request.callbackBase)
+                    guard model.phase == .ready, model.address == walletID else { return }
+                    WalletLinkBridge.shared.recordSync(walletID: walletID, for: active.request.callbackBase)
                     let query = WalletLinkBridge.shared.connectQuery(model: model, action: actionName, scope: scope, extra: ["txhash": hash])
                     WalletLinkBridge.shared.respond(to: active.request, query: query)
                 }

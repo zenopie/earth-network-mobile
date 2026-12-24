@@ -270,9 +270,8 @@ internal fun EarthEarnSheets(env: EarthRouteEnv) {
             },
             capFor = { v ->
                 if (stake) {
-                    // A reserve, not one fee: staking everything-but-the-fee
-                    // leaves no shielded ERTH to pay for unstaking.
-                    (loaded.shieldedErthUerth - TxController.GAS_RESERVE_UERTH).coerceAtLeast(0)
+                    // M-3: reserve the private gas estimate (50,000 uerth) so Max fits the confirmation sheet.
+                    (loaded.shieldedErthUerth - TxController.feeFor(TxController.PRIVATE_GAS_ESTIMATE)).coerceAtLeast(0)
                 } else {
                     v.amountUerth
                 }
@@ -346,8 +345,11 @@ internal fun EarthEarnSheets(env: EarthRouteEnv) {
             // the fee come from shielded balances there, in one bundle, and
             // its LP shares are share notes.
             erthAvailable = (
-                (if (pool.tokenDenom == Dex.SHIELDED_ONLY) loaded.shieldedErthUerth else loaded.balanceUerth) -
-                    TxController.GAS_RESERVE_UERTH
+                if (pool.tokenDenom == Dex.SHIELDED_ONLY) {
+                    loaded.shieldedErthUerth - TxController.feeFor(TxController.PRIVATE_GAS_ESTIMATE)
+                } else {
+                    loaded.balanceUerth - TxController.GAS_RESERVE_UERTH
+                }
                 ).coerceAtLeast(0),
             tokenAvailable = if (pool.tokenDenom == Dex.SHIELDED_ONLY) {
                 loaded.shielded[pool.tokenDenom] ?: 0L

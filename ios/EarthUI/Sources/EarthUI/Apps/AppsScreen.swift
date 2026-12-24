@@ -39,8 +39,9 @@ struct AppsScreen: View {
                 if !perms.recents.isEmpty {
                     recentsSection(perms.recents)
                 }
-                if !perms.grants.isEmpty {
-                    connectedSitesSection(perms.grants)
+                let walletGrants = perms.grants(for: model.address)
+                if !walletGrants.isEmpty {
+                    connectedSitesSection(walletGrants)
                 }
             }
             .padding(.horizontal, theme.space.gutter)
@@ -216,7 +217,7 @@ struct AppsScreen: View {
                         }
                         Spacer()
                         Button("Disconnect") {
-                            WebAppPermissions.shared.revoke(origin: grant.origin)
+                            WebAppPermissions.shared.revoke(walletID: model.address, origin: grant.origin)
                         }
                         .font(.system(size: 12.5, weight: .medium))
                         .foregroundStyle(theme.colors.textError)
@@ -244,13 +245,16 @@ struct AppsScreen: View {
 
     static func normalizeURL(_ raw: String) -> URL? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !trimmed.contains(" ") else { return nil }
+        guard !trimmed.isEmpty, !trimmed.contains(where: \.isWhitespace) else { return nil }
+        let lower = trimmed.lowercased()
         let candidate: String
-        if trimmed.lowercased().hasPrefix("https://") {
+        if lower.hasPrefix("https://") {
             candidate = trimmed
-        } else if trimmed.lowercased().hasPrefix("http://") {
+        } else if lower.hasPrefix("http://") {
             #if DEBUG
-            if trimmed.lowercased().hasPrefix("http://localhost") || trimmed.lowercased().hasPrefix("http://127.0.0.1") {
+            if let parsed = URL(string: trimmed),
+               let parsedHost = parsed.host?.lowercased(),
+               parsedHost == "localhost" || parsedHost == "127.0.0.1" {
                 candidate = trimmed
             } else {
                 candidate = "https://" + trimmed.dropFirst("http://".count)
@@ -258,13 +262,19 @@ struct AppsScreen: View {
             #else
             candidate = "https://" + trimmed.dropFirst("http://".count)
             #endif
+        } else if trimmed.contains("://") {
+            return nil
         } else {
             candidate = "https://" + trimmed
         }
         guard let url = URL(string: candidate),
-              let host = url.host, !host.isEmpty, host.contains(".") || host == "localhost" else {
+              let host = url.host?.lowercased(), !host.isEmpty,
+              host.contains(".") || host == "localhost" else {
             return nil
         }
+        #if os(iOS)
+        guard WebAppBridgeHandler.safeOrigin(of: url) != nil else { return nil }
+        #endif
         return url
     }
 }

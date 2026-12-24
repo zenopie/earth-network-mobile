@@ -74,6 +74,7 @@ fun SwapScreen(
         amountIn: BigInteger,
         denomOut: String,
         minOut: BigInteger,
+        onSuccess: () -> Unit,
     ) -> Unit,
     modifier: Modifier = Modifier,
     simulate: (denomIn: String, amountIn: BigInteger, denomOut: String) -> Dex.Simulated? =
@@ -103,16 +104,17 @@ fun SwapScreen(
     val fee = swapFeePercent?.let { runCatching { BigDecimal(it) }.getOrNull() }
     val anmlPool = remember(pools) { pools?.firstOrNull { it.tokenDenom == "uanml" } }
 
-    val localQuote = remember(amount, erthIn, pools, fee) {
+    val localQuote = remember(amount, erthIn, anmlPool, fee) {
         val input = amount.toBaseUnits() ?: return@remember null
         if (input.signum() <= 0) return@remember null
         val f = fee ?: return@remember null
-        val reserves = pools.orEmpty().mapNotNull { p ->
-            val e = p.erthReserve.toBigIntegerOrNull() ?: return@mapNotNull null
-            val t = p.tokenReserve.toBigIntegerOrNull() ?: return@mapNotNull null
-            p.tokenDenom to SwapMath.Reserves(e, t)
-        }.toMap()
-        SwapMath.route(reserves, "uerth", fromDenom, input, toDenom, f)
+        val p = anmlPool ?: return@remember null
+        val e = p.erthReserve.toBigIntegerOrNull() ?: return@remember null
+        val t = p.tokenReserve.toBigIntegerOrNull() ?: return@remember null
+        // Use single-hop AMM math directly (matching iOS SwapScreen) so dust
+        // inputs return a 0-output SwapQuote rather than null, keeping the
+        // "Amount too small for current pool rate." warning reachable.
+        if (erthIn) SwapMath.hubForToken(e, t, input, f) else SwapMath.tokenForHub(e, t, input, f)
     }
 
     var chainQuote by remember { mutableStateOf<Pair<String, Dex.Simulated>?>(null) }
@@ -378,7 +380,10 @@ fun SwapScreen(
                     val input = inputUnits ?: return@clickable
                     val q = quote ?: return@clickable
                     val minOut = SwapMath.withSlippage(q.amountOut, slippageBps)
-                    onSwap(fromDenom, input, toDenom, minOut)
+                    onSwap(fromDenom, input, toDenom, minOut) {
+                        amount = ""
+                        chainQuote = null
+                    }
                 },
             contentAlignment = Alignment.Center,
         ) {

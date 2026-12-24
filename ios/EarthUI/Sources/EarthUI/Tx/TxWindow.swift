@@ -18,11 +18,13 @@ struct TxWindow: View {
         #if os(iOS)
         SceneProbe { scene in TxWindowHost.install(in: scene, model: model, tx: tx) }
             .frame(width: 0, height: 0)
-            // Observe `tx.phase` (not just the Bool `isPresenting`) so every
-            // phase transition (`confirming` -> `submitting` -> `outcome`)
-            // re-asserts window visibility and cancels any queued hide.
+            // Observe both `tx.phase` and `model.phase` so `TxWindow` is hidden
+            // immediately whenever the wallet locks (H-4).
             .onChange(of: tx.phase, initial: true) { _, phase in
-                TxWindowHost.sync(phase: phase, tx: tx)
+                TxWindowHost.sync(phase: phase, isReady: model.phase == .ready, tx: tx)
+            }
+            .onChange(of: model.phase, initial: true) { _, appPhase in
+                TxWindowHost.sync(phase: tx.phase, isReady: appPhase == .ready, tx: tx)
             }
         #else
         EmptyView()
@@ -75,13 +77,18 @@ private enum TxWindowHost {
         )
         host.view.backgroundColor = .clear
         w.rootViewController = host
-        w.isHidden = !tx.isPresenting
+        w.isHidden = !(model.phase == .ready && tx.isPresenting)
         window = w
     }
 
-    static func sync(phase: TxController.PresentationPhase, tx: TxController) {
+    static func sync(phase: TxController.PresentationPhase, isReady: Bool, tx: TxController) {
         generation += 1
         guard let window else { return }
+        // H-4: immediately hide TxWindow whenever the app is locked or not ready.
+        guard isReady else {
+            window.isHidden = true
+            return
+        }
         if phase != .idle {
             // A field focused in a sheet underneath keeps the keyboard up,
             // and the keyboard's window is above this one.
