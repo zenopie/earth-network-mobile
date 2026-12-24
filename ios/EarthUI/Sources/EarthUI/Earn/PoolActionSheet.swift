@@ -318,7 +318,8 @@ struct PoolActionSheet: View {
             activityCounterparty: "ERTH / \(symbol)",
             isPrivate: false
         )
-        tx.request(.init(
+        let tx = self.tx
+        let details = TxController.Details(
             action: "Add liquidity",
             rows: [
                 ("Deposit", "\(Figures.balance(erthIn)) ERTH + \(Figures.balance(tokenIn, token))"),
@@ -326,18 +327,22 @@ struct PoolActionSheet: View {
                 ("Fee", "\(Token.erth.format(TransactionSigner.defaultFeeUerth)) ERTH"),
             ],
             optimistic: pubOpt
-        )) { key in
-            // The same bound as the shielded deposit's, from fresh reads at confirm.
-            let minShares = try await Self.minShares(client: client, poolID: poolID, erthIn: erthIn, tokenIn: tokenIn)
-            return [client.msgAddLiquidity(
-                creator: key.address,
-                poolID: poolID,
-                denomA: Constants.gasDenom, amountA: String(erthIn),
-                denomB: tokenDenom, amountB: String(tokenIn),
-                minShares: minShares
-            )]
-        }
+        )
         dismiss()
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(260))
+            tx.request(details) { key in
+                // The same bound as the shielded deposit's, from fresh reads at confirm.
+                let minShares = try await Self.minShares(client: client, poolID: poolID, erthIn: erthIn, tokenIn: tokenIn)
+                return [client.msgAddLiquidity(
+                    creator: key.address,
+                    poolID: poolID,
+                    denomA: Constants.gasDenom, amountA: String(erthIn),
+                    denomB: tokenDenom, amountB: String(tokenIn),
+                    minShares: minShares
+                )]
+            }
+        }
     }
 
     /// Pool 1 from notes, in one bundle: the LP shares are private, minted
@@ -356,7 +361,8 @@ struct PoolActionSheet: View {
             activityCounterparty: "ERTH / \(token.symbol)",
             isPrivate: true
         )
-        tx.requestPrivate(.private(
+        let tx = self.tx
+        let details = TxController.Details.private(
             action: "Add liquidity",
             rows: [
                 ("Deposit", "\(Figures.balance(erthUnits)) ERTH + \(Figures.balance(tokenUnits, token)) from shielded"),
@@ -364,12 +370,16 @@ struct PoolActionSheet: View {
                 ("Fee (estimate)", "\(Token.erth.format(Fees.forGas(PrivacyWallet.privateGasEstimate))) ERTH, shielded"),
             ],
             optimistic: privOpt
-        )) { w in
-            let minShares = try await Self.minShares(client: client, poolID: poolID, erthIn: BigInt(erthIn), tokenIn: BigInt(tokenIn))
-            return try await w.addLiquidityShielded(poolID: poolID, token: tokenDenom, tokenAmount: tokenIn, erthAmount: erthIn,
-                                                    minShares: minShares)
-        }
+        )
         dismiss()
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(260))
+            tx.requestPrivate(details) { w in
+                let minShares = try await Self.minShares(client: client, poolID: poolID, erthIn: BigInt(erthIn), tokenIn: BigInt(tokenIn))
+                return try await w.addLiquidityShielded(poolID: poolID, token: tokenDenom, tokenAmount: tokenIn, erthAmount: erthIn,
+                                                        minShares: minShares)
+            }
+        }
     }
 
     /// The fewest LP shares a pool deposit accepts (public and shielded
@@ -402,7 +412,11 @@ struct PoolActionSheet: View {
         guard let shares = UInt64(sharesUnits.description) else { return }
         let poolID = pool.id
         let tokenDenom = pool.tokenDenom
-        tx.requestPrivate(.private(
+        let tx = self.tx
+        let rest = model.client.rest
+        let erthReserve = pool.erthReserve
+        let tokenReserve = pool.tokenReserve
+        let details = TxController.Details.private(
             action: "Withdraw liquidity",
             rows: [
                 ("Shares", Figures.balance(sharesUnits)),
@@ -411,21 +425,27 @@ struct PoolActionSheet: View {
                 ("Paid to", "your private balance"),
                 ("Fee (estimate)", "\(Token.erth.format(Fees.forGas(PrivacyWallet.privateGasEstimate))) ERTH, shielded"),
             ]
-        )) { [rest = model.client.rest, erthReserve = pool.erthReserve, tokenReserve = pool.tokenReserve] w in
-            // Both legs are notes: refused here, before proving, when too large.
-            let supply = BigInt(try await PrivacyQueries(rest: rest).lpShareSupply(poolID: poolID)) ?? 0
-            try PrivacyWallet.checkWithdrawalNoteLegs(shares: BigInt(shares), totalShares: supply, reserveErth: BigInt(erthReserve) ?? 0,
-                                                      reserveToken: BigInt(tokenReserve) ?? 0, tokenDenom: tokenDenom, erthNote: true, tokenNote: true)
-            return try await w.removeLiquidityShielded(poolID: poolID, token: tokenDenom, shares: shares)
-        }
+        )
         dismiss()
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(260))
+            tx.requestPrivate(details) { w in
+                // Both legs are notes: refused here, before proving, when too large.
+                let supply = BigInt(try await PrivacyQueries(rest: rest).lpShareSupply(poolID: poolID)) ?? 0
+                try PrivacyWallet.checkWithdrawalNoteLegs(shares: BigInt(shares), totalShares: supply, reserveErth: BigInt(erthReserve) ?? 0,
+                                                          reserveToken: BigInt(tokenReserve) ?? 0, tokenDenom: tokenDenom, erthNote: true, tokenNote: true)
+                return try await w.removeLiquidityShielded(poolID: poolID, token: tokenDenom, shares: shares)
+            }
+        }
     }
 
     private func requestWithdraw(pc: Data) {
         let shares = sharesUnits
         let poolID = pool.id
         let symbol = token.symbol
-        tx.request(.init(
+        let tx = self.tx
+        let client = model.client
+        let details = TxController.Details(
             action: "Withdraw liquidity",
             rows: [
                 ("Shares", Figures.balance(shares)),
@@ -433,15 +453,19 @@ struct PoolActionSheet: View {
                 ("Wait", waitDescription),
                 ("Fee", "\(Token.erth.format(TransactionSigner.defaultFeeUerth)) ERTH"),
             ]
-        )) { key in
-            [model.client.msgRemoveLiquidity(
-                creator: key.address,
-                poolID: poolID,
-                sharesDenom: Dex.shareDenom(poolID: poolID),
-                sharesAmount: String(shares),
-                pc: pc
-            )]
-        }
+        )
         dismiss()
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(260))
+            tx.request(details) { key in
+                [client.msgRemoveLiquidity(
+                    creator: key.address,
+                    poolID: poolID,
+                    sharesDenom: Dex.shareDenom(poolID: poolID),
+                    sharesAmount: String(shares),
+                    pc: pc
+                )]
+            }
+        }
     }
 }

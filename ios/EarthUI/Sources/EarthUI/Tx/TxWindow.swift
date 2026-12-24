@@ -18,7 +18,12 @@ struct TxWindow: View {
         #if os(iOS)
         SceneProbe { scene in TxWindowHost.install(in: scene, model: model, tx: tx) }
             .frame(width: 0, height: 0)
-            .onChange(of: tx.isPresenting, initial: true) { _, shown in TxWindowHost.setVisible(shown) }
+            // Observe `tx.phase` (not just the Bool `isPresenting`) so every
+            // phase transition (`confirming` -> `submitting` -> `outcome`)
+            // re-asserts window visibility and cancels any queued hide.
+            .onChange(of: tx.phase, initial: true) { _, phase in
+                TxWindowHost.sync(phase: phase, tx: tx)
+            }
         #else
         EmptyView()
         #endif
@@ -53,7 +58,7 @@ private struct SceneProbe: UIViewRepresentable {
 @MainActor
 private enum TxWindowHost {
     private static var window: UIWindow?
-    /// Bumped on every show, so a hide queued behind an earlier one is dropped.
+    /// Bumped on every phase change so a hide queued behind an earlier one is dropped.
     private static var generation = 0
 
     static func install(in scene: UIWindowScene, model: AppModel, tx: TxController) {
@@ -70,26 +75,30 @@ private enum TxWindowHost {
         )
         host.view.backgroundColor = .clear
         w.rootViewController = host
-        w.isHidden = true
+        w.isHidden = !tx.isPresenting
         window = w
     }
 
-    static func setVisible(_ shown: Bool) {
+    static func sync(phase: TxController.PresentationPhase, tx: TxController) {
         generation += 1
         guard let window else { return }
-        if shown {
-            // A field focused in the sheet underneath keeps the keyboard up,
+        if phase != .idle {
+            // A field focused in a sheet underneath keeps the keyboard up,
             // and the keyboard's window is above this one.
             UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+            window.windowLevel = .alert
             window.isHidden = false
             return
         }
         // Hidden once the card has slid away, not at once: hiding now would
-        // cut the exit animation off mid-frame.
+        // cut the exit animation off mid-frame. Re-check `tx.isPresenting`
+        // when waking up so a new phase can never be hidden by a stale timer.
         let g = generation
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(450))
-            if g == generation { window.isHidden = true }
+            if g == generation, !tx.isPresenting {
+                window.isHidden = true
+            }
         }
     }
 }

@@ -114,8 +114,24 @@ public final class TxController {
     public private(set) var outcome: Outcome?
     public private(set) var submitting = false
 
+    /// Single atomic presentation phase so `TxOverlay` and `TxWindow` never
+    /// observe a gap between `pending -> submitting -> outcome`.
+    public enum PresentationPhase: Equatable {
+        case idle
+        case confirming(UUID)
+        case submitting
+        case outcome(String)
+    }
+
+    public var phase: PresentationPhase {
+        if let pending { return .confirming(pending.id) }
+        if submitting { return .submitting }
+        if let outcome { return .outcome(outcome.id) }
+        return .idle
+    }
+
     /// Whether a sheet is up: confirm, in flight, or result.
-    public var isPresenting: Bool { pending != nil || submitting || outcome != nil }
+    public var isPresenting: Bool { phase != .idle }
 
     /// True while the grant is being asked for and the backend has not
     /// answered. Keeps a second tap from spending a second grant.
@@ -166,6 +182,7 @@ public final class TxController {
     ) {
         guard gate.present(details.id) else { return }
         endGasWait()
+        outcome = nil
         self.build = build
         self.runPrivate = nil
         self.onSuccess = onSuccess
@@ -182,6 +199,7 @@ public final class TxController {
     ) {
         guard gate.present(details.id) else { return }
         endGasWait()
+        outcome = nil
         var d = details
         d.shielded = true
         self.build = nil
@@ -338,11 +356,13 @@ public final class TxController {
         // cleared when this one finishes.
         let onSuccess = self.onSuccess
         self.build = nil; self.runPrivate = nil; self.onSuccess = nil
-        pending = nil
-        endGasWait()
         lastAction = details.action
         progressText = nil
+        // Flip `submitting = true` BEFORE clearing `pending` so `isPresenting`
+        // never transiently drops to `false` between confirm and sending.
         submitting = true
+        pending = nil
+        endGasWait()
         defer { submitting = false; progressText = nil }
 
         // Whether the tx may have landed: then the form is cleared, after the

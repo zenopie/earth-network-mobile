@@ -27,28 +27,27 @@ struct TxOverlay: View {
                 Color.black.opacity(0.35)
                     .ignoresSafeArea()
                     .transition(.opacity)
+                    .zIndex(0)
             }
 
             if let details = tx.pending {
                 TxConfirmSheet(details: details)
                     .transition(.move(edge: .bottom))
+                    .zIndex(1)
             } else if tx.submitting {
                 TxSubmittingOverlay()
                     .transition(.move(edge: .bottom))
+                    .zIndex(2)
             } else if let outcome = tx.outcome {
                 TxResultSheet(outcome: outcome)
                     .transition(.move(edge: .bottom))
+                    .zIndex(3)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-        // Rises rather than fades, matching Android's ModalBottomSheet. A
-        // spring rather than easeInOut because a card that travels the height
-        // of a sheet reads as sticky on a linear curve; the low bounce is what
-        // Material's own sheet does.
-        .animation(.spring(response: 0.34, dampingFraction: 0.86), value: presenting)
-        .animation(.spring(response: 0.34, dampingFraction: 0.86), value: tx.pending?.id)
-        .animation(.spring(response: 0.34, dampingFraction: 0.86), value: tx.submitting)
-        .animation(.spring(response: 0.34, dampingFraction: 0.86), value: tx.outcome?.id)
+        // One unified animation keyed off `tx.phase` so transitions between
+        // confirm -> submitting -> result never collide across multiple drivers.
+        .animation(.spring(response: 0.34, dampingFraction: 0.86), value: tx.phase)
     }
 }
 
