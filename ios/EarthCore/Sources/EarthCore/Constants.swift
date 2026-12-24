@@ -32,7 +32,7 @@ public enum Constants {
     /// app_name and app_version dropped), so the bytes differ from the file's.
     /// Computed from the earth-4 ceremony's genesis.json (v3.0.0) with tools/genesishash.
     /// Must equal Android's EARTH_GENESIS_SHA256.
-    public static let genesisSHA256 = "fa3dc4dce1ed4c87386cc8d369e352fd136bd851f2519aa81bb0623af46eb349"
+    public static let genesisSHA256 = "5ea7291633b08f394e52446538f6c621c68cca7be5245203edad03091f4a3c48"
     // =============================================================================
     public static let bech32Prefix = "earth"
     /// Cosmos default. Not a custom coin type — do not "fix" this to 529.

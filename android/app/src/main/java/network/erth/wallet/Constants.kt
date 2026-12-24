@@ -54,7 +54,7 @@ object Constants {
     // and app_version dropped), so the bytes differ from the file's. Compute
     // Computed from the earth-4 ceremony's genesis.json (v3.0.0) with tools/genesishash.
     // Must equal iOS Constants.genesisSHA256.
-    const val EARTH_GENESIS_SHA256 = "fa3dc4dce1ed4c87386cc8d369e352fd136bd851f2519aa81bb0623af46eb349"
+    const val EARTH_GENESIS_SHA256 = "5ea7291633b08f394e52446538f6c621c68cca7be5245203edad03091f4a3c48"
     // =============================================================================
     const val EARTH_PREFIX = "earth"
     const val UERTH_DENOM = "uerth"
