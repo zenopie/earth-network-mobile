@@ -350,6 +350,12 @@ class PrivateTxEngine(
         }
     }
 
+    /** Generates and size-checks an UltraHonk membership proof (used for generalized CosmWasm app-scoped membership queries). */
+    fun proveMembership(w: MembershipWitness): ByteArray {
+        w.check()
+        return proofSized(prover.proveMembership(w))
+    }
+
     /** The chain refuses any proof that is not exactly PROOF_BYTES (bb ignored trailing bytes). */
     private fun proofSized(p: ByteArray): ByteArray {
         check(p.size == PLACEHOLDER.size) { "a proof is ${PLACEHOLDER.size} bytes, got ${p.size}" }

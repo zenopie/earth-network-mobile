@@ -1,9 +1,10 @@
 package network.erth.wallet.ui.swap
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,14 +13,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -31,441 +28,450 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.valentinilk.shimmer.shimmer
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import network.erth.wallet.R
+import network.erth.wallet.chain.Dex
 import network.erth.wallet.chain.math.SwapMath
 import network.erth.wallet.ui.components.asAmountInput
+import network.erth.wallet.ui.components.formatUerth
 import network.erth.wallet.ui.components.fromBaseUnits
 import network.erth.wallet.ui.components.toBaseUnits
-import network.erth.wallet.ui.components.EarthDetailRow
-import network.erth.wallet.ui.components.EarthLabel
-import network.erth.wallet.ui.components.brandButtonColors
-import network.erth.wallet.ui.components.dismissKeyboardOnTap
-import network.erth.wallet.ui.components.doneKeyboard
-import network.erth.wallet.ui.components.formatUerth
-import network.erth.wallet.ui.designsystem.component.EarthButton
-import network.erth.wallet.ui.designsystem.component.EarthTextField
-import network.erth.wallet.ui.designsystem.component.ShimmerRectangle
-import network.erth.wallet.ui.designsystem.component.rememberEarthShimmer
 import network.erth.wallet.ui.designsystem.theme.colors.EarthColors
-import network.erth.wallet.ui.designsystem.theme.dimensions.EarthDimensions
-import network.erth.wallet.ui.designsystem.theme.typography.EarthTypography
+import network.erth.wallet.ui.theme.EarthAccent
 import network.erth.wallet.ui.theme.EarthTheme
 import network.erth.wallet.ui.tx.TxController
+import java.math.BigDecimal
+import java.math.BigInteger
+import java.text.NumberFormat
+import java.util.Locale
 
 /**
- * Swap, against the chain's pools.
+ * Swap A — Cash App-inspired full-stage numpad swap against Earth's shielded ERTH/ANML pool.
  *
- * Their swap screen quotes across chains through a provider, with a route, a
- * slippage setting and a quote that expires. Earth's pool is on the same chain
- * and prices itself, so what survives is the composition: two stacked panels
- * for what goes in and what comes out, with a circular flip button straddling
- * the seam. The flip button is the reason the panels are stacked rather than
- * side by side — it has to sit on the boundary to read as reversing it.
+ * Mirrors iOS SwapScreen:
+ * - Single direction toggle pill (`ERTH ⇄ ANML`) + always-visible live exchange rate
+ * - Giant centered amount with live converted output and available balance beneath
+ * - Quick percentage + slippage cycle pills (`25% · 50% · Max · 1% slip`)
+ * - Built-in tactile keypad right above a full-width vibrant Earth green CTA
  */
 @Composable
 fun SwapScreen(
-    /**
-     * Base units, null while the wallet is still loading — a zero would be a
-     * lie. Base units rather than display strings because the amount shortcuts
-     * below have to do arithmetic on them, and parsing a formatted number back
-     * is how a thousands separator ends up in a transaction.
-     */
     erthUerth: Long?,
     anmlUnits: Long?,
-    /**
-     * Every pool, for the quote: routed the way x/dex routes it (through the
-     * ERTH hub). Null while loading.
-     */
-    pools: List<network.erth.wallet.chain.Dex.Pool>?,
+    pools: List<Dex.Pool>?,
     swapFeePercent: String?,
-    /**
-     * Denoms and amounts in base units, plus the minimum to accept.
-     *
-     * The screen passes the quote's floor rather than letting the caller
-     * recompute it: the quote and the slippage guard have to come from the same
-     * numbers, or the guard protects against the wrong price.
-     */
-    onSwap: (denomIn: String, amountIn: java.math.BigInteger,
-             denomOut: String, minOut: java.math.BigInteger) -> Unit,
+    onSwap: (
+        denomIn: String,
+        amountIn: BigInteger,
+        denomOut: String,
+        minOut: BigInteger,
+    ) -> Unit,
     modifier: Modifier = Modifier,
-    /** The chain's price for a swap (blocking; run off the main thread), null to use local maths. */
-    simulate: (denomIn: String, amountIn: java.math.BigInteger, denomOut: String) -> network.erth.wallet.chain.Dex.Simulated? =
-        network.erth.wallet.chain.Dex::simulateSwapExactIn,
+    simulate: (denomIn: String, amountIn: BigInteger, denomOut: String) -> Dex.Simulated? =
+        Dex::simulateSwapExactIn,
 ) {
     val dimens = EarthTheme.dimens
-    val amountKeys = doneKeyboard(keyboardType = KeyboardType.Decimal)
-    val shape = RoundedCornerShape(EarthDimensions.Radius.radius3xl)
 
     var erthIn by remember { mutableStateOf(true) }
     var amount by remember { mutableStateOf("") }
     var slippageBps by remember { mutableIntStateOf(DEFAULT_SLIPPAGE_BPS) }
 
-    val fromDenom = if (erthIn) "ERTH" else "ANML"
-    val toDenom = if (erthIn) "ANML" else "ERTH"
+    val fromSymbol = if (erthIn) "ERTH" else "ANML"
+    val toSymbol = if (erthIn) "ANML" else "ERTH"
+    val fromDenom = if (erthIn) "uerth" else "uanml"
+    val toDenom = if (erthIn) "uanml" else "uerth"
     val fromUnits = if (erthIn) erthUerth else anmlUnits
-    val toUnits = if (erthIn) anmlUnits else erthUerth
-    val fromBalance = fromUnits?.let { formatUerth(it) }
-    val toBalance = toUnits?.let { formatUerth(it) }
+    val fromBalance = fromUnits?.let { formatUerth(it) } ?: "—"
 
-    /**
-     * What can actually be swapped, in base units (shielded balances: a note
-     * swap spends notes).
-     *
-     * Selling ERTH, the fee comes out of the same ERTH notes, so the fee's
-     * worth stays behind. Selling ANML for ERTH, the whole ANML balance is
-     * available, but the fee is paid from an ERTH note (the chain's one fee
-     * rule: the fee is the bundle's ERTH balance).
-     */
+    val feeReserve = TxController.feeFor(TxController.PRIVATE_GAS_ESTIMATE)
     val spendable = when {
-        fromUnits == null -> null
-        erthIn -> (fromUnits - TxController.GAS_RESERVE_UERTH).coerceAtLeast(0)
-        else -> fromUnits
+        fromUnits == null -> 0L
+        erthIn -> (fromUnits - feeReserve).coerceAtLeast(0L)
+        else -> fromUnits.coerceAtLeast(0L)
     }
+    val noErthForFee = !erthIn && erthUerth != null && erthUerth < feeReserve
 
-    val fee = swapFeePercent?.let { runCatching { java.math.BigDecimal(it) }.getOrNull() }
+    val fee = swapFeePercent?.let { runCatching { BigDecimal(it) }.getOrNull() }
+    val anmlPool = remember(pools) { pools?.firstOrNull { it.tokenDenom == "uanml" } }
 
     val localQuote = remember(amount, erthIn, pools, fee) {
         val input = amount.toBaseUnits() ?: return@remember null
+        if (input.signum() <= 0) return@remember null
         val f = fee ?: return@remember null
         val reserves = pools.orEmpty().mapNotNull { p ->
             val e = p.erthReserve.toBigIntegerOrNull() ?: return@mapNotNull null
             val t = p.tokenReserve.toBigIntegerOrNull() ?: return@mapNotNull null
             p.tokenDenom to SwapMath.Reserves(e, t)
         }.toMap()
-        SwapMath.route(reserves, "uerth", if (erthIn) "uerth" else "uanml", input, if (erthIn) "uanml" else "uerth", f)
+        SwapMath.route(reserves, "uerth", fromDenom, input, toDenom, f)
     }
-    // The chain's own figure (pending LP rewards included) replaces the local
-    // one once the node answers; until then, or on a node without the query,
-    // the local maths stands.
-    var chainQuote by remember { mutableStateOf<Pair<String, network.erth.wallet.chain.Dex.Simulated>?>(null) }
+
+    var chainQuote by remember { mutableStateOf<Pair<String, Dex.Simulated>?>(null) }
     val quoteKey = "$erthIn:$amount:${pools?.hashCode()}"
     LaunchedEffect(quoteKey) {
         val input = amount.toBaseUnits() ?: return@LaunchedEffect
         if (input.signum() <= 0) return@LaunchedEffect
         delay(QUOTE_DEBOUNCE_MS)
         val sim = withContext(Dispatchers.IO) {
-            runCatching { simulate(if (erthIn) "uerth" else "uanml", input, if (erthIn) "uanml" else "uerth") }.getOrNull()
+            runCatching { simulate(fromDenom, input, toDenom) }.getOrNull()
         }
         chainQuote = sim?.let { quoteKey to it }
     }
     val quote = chainQuote?.takeIf { it.first == quoteKey }?.second
         .let { SwapMath.withChain(localQuote, it?.amountOut, it?.feeErth) }
 
+    val inputUnits = amount.toBaseUnits()
+    val liveRateLine = remember(anmlPool, fee) {
+        val p = anmlPool ?: return@remember null
+        val erth = p.erthReserve.toBigIntegerOrNull()?.takeIf { it > BigInteger.ZERO } ?: return@remember null
+        val token = p.tokenReserve.toBigIntegerOrNull()?.takeIf { it > BigInteger.ZERO } ?: return@remember null
+        val wholeErth = (erth + token / BigInteger.TWO) / token
+        val rateStr = if (wholeErth > BigInteger.ZERO) {
+            NumberFormat.getIntegerInstance(Locale.US).format(wholeErth)
+        } else {
+            (erth * BigInteger.valueOf(1_000_000L) / token).fromBaseUnits()
+        }
+        val feeStr = String.format(Locale.US, "%.1f%%", fee?.toDouble() ?: 0.0)
+        "1 ANML ≈ $rateStr ERTH · $feeStr fee"
+    }
+
+    val warningMessage: String? = when {
+        noErthForFee && quote != null ->
+            "Network fee is paid in private ERTH — insufficient ERTH balance."
+        inputUnits != null && fromUnits != null && inputUnits > BigInteger.valueOf(spendable) ->
+            "Exceeds spendable $fromSymbol balance."
+        inputUnits != null && inputUnits > BigInteger.ZERO && quote != null && quote.amountOut <= BigInteger.ZERO ->
+            "Amount too small for current pool rate."
+        quote != null && quote.priceImpact >= 0.05 ->
+            String.format(Locale.US, "High price impact (%.1f%%) relative to pool depth.", quote.priceImpact * 100)
+        else -> null
+    }
+
+    val canSubmit = inputUnits != null &&
+        inputUnits > BigInteger.ZERO &&
+        quote != null &&
+        quote.amountOut > BigInteger.ZERO &&
+        !noErthForFee &&
+        (fromUnits == null || inputUnits <= BigInteger.valueOf(spendable))
+
+    val slippageLabel = if (slippageBps % 100 == 0) {
+        "${slippageBps / 100}%"
+    } else {
+        String.format(Locale.US, "%.1f%%", slippageBps / 100.0)
+    }
+
+    fun appendKey(key: String) {
+        if (key == ".") {
+            if (amount.contains('.')) return
+            amount = if (amount.isEmpty()) "0." else "$amount."
+            return
+        }
+        if (amount == "0") {
+            amount = key
+            return
+        }
+        val dotIdx = amount.indexOf('.')
+        if (dotIdx >= 0 && amount.length - dotIdx - 1 >= 6) return
+        if (amount.length >= 14) return
+        amount = (amount + key).asAmountInput(amount)
+    }
+
+    fun backspaceKey() {
+        if (amount.isNotEmpty()) amount = amount.dropLast(1)
+    }
+
+    fun fillFraction(numerator: Long, denominator: Long) {
+        val units = spendable * numerator / denominator
+        amount = if (units > 0L) units.fromBaseUnits() else ""
+    }
+
+    fun cycleSlippage() {
+        val idx = SLIPPAGE_CHOICES.indexOf(slippageBps)
+        slippageBps = if (idx >= 0) SLIPPAGE_CHOICES[(idx + 1) % SLIPPAGE_CHOICES.size] else DEFAULT_SLIPPAGE_BPS
+    }
+
+    val formattedDisplayAmount = remember(amount) {
+        if (amount.isEmpty()) return@remember "0"
+        val parts = amount.split('.', limit = 2)
+        val wholeRaw = parts[0].ifEmpty { "0" }
+        val wholeFormatted = wholeRaw.toLongOrNull()?.let { NumberFormat.getIntegerInstance(Locale.US).format(it) } ?: wholeRaw
+        if (parts.size > 1) "$wholeFormatted.${parts[1]}" else wholeFormatted
+    }
+
     Column(
         modifier
             .fillMaxSize()
             .background(EarthColors.Surfaces.bgPrimary)
-            .dismissKeyboardOnTap()
-            .verticalScroll(rememberScrollState())
             .padding(horizontal = dimens.gutter),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Spacer(Modifier.height(dimens.space16))
-
-        // The reverse button sits on the seam between the panels, so its
-        // position is the paying panel's height — not the midpoint of the two.
-        // Centring it only looked right while both panels happened to be the
-        // same height, and the amount chips made the top one taller.
-        var payHeightPx by remember { mutableIntStateOf(0) }
-
-        Box {
-            Column {
-                SwapPanel(
-                    modifier = Modifier.onSizeChanged { payHeightPx = it.height },
-                    label = "You pay",
-                    denom = fromDenom,
-                    icon = if (erthIn) R.drawable.ic_erth_logo else R.drawable.anml,
-                    balance = fromBalance,
-                    shape = shape,
-                    value = amount,
-                    onValueChange = { amount = it.asAmountInput(amount) },
-                    spendable = spendable,
-                    onFraction = { numerator, denominator ->
-                        val units = (spendable ?: 0) * numerator / denominator
-                        amount = if (units > 0) units.fromBaseUnits() else ""
-                    },
-                )
-                Spacer(Modifier.height(dimens.space8))
-                SwapPanel(
-                    label = "You receive",
-                    denom = toDenom,
-                    icon = if (erthIn) R.drawable.anml else R.drawable.ic_erth_logo,
-                    balance = toBalance,
-                    shape = shape,
-                    value = quote?.amountOut?.fromBaseUnits().orEmpty(),
-                    onValueChange = {},
-                    readOnly = true,
-                )
-            }
-
-            // Straddles the seam: half its height in each panel, which is what
-            // makes it read as reversing them rather than as an action on the
-            // panel above. The ring is the page colour, so it punches a hole
-            // through the seam instead of sitting on top of it.
-            val seamOffset = with(LocalDensity.current) {
-                payHeightPx.toDp() + dimens.space8 / 2 - REVERSE_BUTTON_SIZE / 2
-            }
-            Box(
-                Modifier
-                    .align(Alignment.TopCenter)
-                    .offset(y = seamOffset)
-                    .size(REVERSE_BUTTON_SIZE)
-                    .background(EarthColors.Surfaces.bgPrimary, CircleShape)
-                    .padding(3.dp)
-                    .clip(CircleShape)
-                    .background(EarthColors.Surfaces.bgSecondary)
-                    .border(1.dp, EarthColors.Surfaces.strokeSecondary, CircleShape)
-                    .clickable { erthIn = !erthIn },
-                contentAlignment = Alignment.Center,
-            ) {
+        // Direction toggle pill + live pool rate
+        Spacer(Modifier.height(10.dp))
+        Row(
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(EarthColors.Surfaces.bgSecondary)
+                .clickable {
+                    erthIn = !erthIn
+                    amount = ""
+                    chainQuote = null
+                }
+                .padding(horizontal = 18.dp)
+                .height(42.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Image(
-                    modifier = Modifier.size(18.dp),
-                    painter = painterResource(network.erth.wallet.R.drawable.ic_swap_vertical),
-                    colorFilter = ColorFilter.tint(EarthColors.Text.textPrimary),
-                    contentDescription = "Reverse the swap",
+                    painter = painterResource(if (erthIn) R.drawable.ic_erth_logo else R.drawable.anml),
+                    contentDescription = null,
+                    modifier = Modifier.size(21.dp),
                 )
-            }
-        }
-
-        if (quote != null) {
-            Spacer(Modifier.height(dimens.space16))
-            EarthDetailRow("Fee", "${quote.feeErth.fromBaseUnits()} ERTH")
-            EarthDetailRow("Price impact", "%.2f%%".format(quote.priceImpact * 100))
-            // The number that actually goes on chain. The quote above is what
-            // the pool would pay right now; this is the floor the transaction
-            // refuses to go below, and it is the only one of the two that is
-            // enforced — so it is worth showing rather than leaving implied by
-            // a tolerance setting.
-            EarthDetailRow(
-                "Minimum received",
-                "${SwapMath.withSlippage(quote.amountOut, slippageBps).fromBaseUnits()} $toDenom",
-            )
-
-            Spacer(Modifier.height(dimens.space12))
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = "Max slippage",
-                    style = EarthTypography.textSm,
-                    color = EarthColors.Text.textTertiary,
-                    modifier = Modifier.weight(1f),
-                )
-                SLIPPAGE_CHOICES.forEach { bps ->
-                    Spacer(Modifier.width(dimens.space8))
-                    SlippageChip(
-                        bps = bps,
-                        selected = bps == slippageBps,
-                        onClick = { slippageBps = bps },
-                    )
-                }
-            }
-
-            // Small pools move a long way on an ordinary trade, so a tolerance
-            // under the impact the quote already shows will simply fail. Said
-            // here rather than left to the chain, which reports it as a
-            // rejected transaction after the fee is spent.
-            if (quote.priceImpact * 10_000 > slippageBps) {
-                Spacer(Modifier.height(dimens.space8))
-                Text(
-                    text = "This trade moves the price more than your tolerance " +
-                        "allows, so it will be rejected. Raise the tolerance or " +
-                        "trade a smaller amount.",
-                    style = EarthTypography.textXs,
-                    color = EarthColors.Utility.ErrorRed.utilityError700,
+                    text = fromSymbol,
+                    fontSize = 14.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = EarthColors.Text.textPrimary,
                 )
             }
-        }
-
-        // The fee is paid from private ERTH whichever way the swap goes.
-        val noErthForFee = !erthIn && erthUerth != null && erthUerth < TxController.GAS_RESERVE_UERTH
-        if (quote != null && !erthIn) {
-            Spacer(Modifier.height(dimens.space8))
             Text(
-                text = if (noErthForFee) "The network fee is paid in ERTH, and you hold too little private ERTH to pay it."
-                else "The network fee is paid from your private ERTH.",
-                style = EarthTypography.textXs,
-                color = if (noErthForFee) EarthColors.Utility.ErrorRed.utilityError700 else EarthColors.Text.textTertiary,
+                text = "⇄",
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                color = EarthAccent.ink,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Image(
+                    painter = painterResource(if (erthIn) R.drawable.anml else R.drawable.ic_erth_logo),
+                    contentDescription = null,
+                    modifier = Modifier.size(21.dp),
+                )
+                Text(
+                    text = toSymbol,
+                    fontSize = 14.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = EarthColors.Text.textPrimary,
+                )
+            }
+        }
+
+        if (liveRateLine != null) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = liveRateLine,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = EarthColors.Text.textTertiary,
             )
         }
-        Spacer(Modifier.height(dimens.space24))
-        EarthButton(
-            text = "Review swap",
-            onClick = {
-                val input = amount.toBaseUnits()
-                val out = quote?.amountOut
-                if (input != null && out != null) {
-                    onSwap(
-                        if (erthIn) "uerth" else "uanml",
-                        input,
-                        if (erthIn) "uanml" else "uerth",
-                        SwapMath.withSlippage(out, slippageBps),
-                    )
-                }
-            },
-            enabled = quote != null && quote.amountOut.signum() > 0 && !noErthForFee,
-            modifier = Modifier.fillMaxWidth(),
-            colors = brandButtonColors(),
+
+        Spacer(Modifier.weight(1f))
+
+        // Hero centered amount + converted output + available balance
+        Row(
+            verticalAlignment = Alignment.Bottom,
+            horizontalArrangement = Arrangement.Center,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+        ) {
+            val fontSize = when {
+                formattedDisplayAmount.length > 12 -> 34.sp
+                formattedDisplayAmount.length > 9 -> 42.sp
+                formattedDisplayAmount.length > 6 -> 48.sp
+                else -> 56.sp
+            }
+            Text(
+                text = formattedDisplayAmount,
+                fontSize = fontSize,
+                fontWeight = FontWeight.Bold,
+                color = if (amount.isEmpty()) EarthColors.Text.textDisabled else EarthColors.Text.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = fromSymbol,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = EarthColors.Text.textTertiary,
+                modifier = Modifier.padding(bottom = 8.dp),
+            )
+        }
+
+        Spacer(Modifier.height(8.dp))
+        if (quote != null && quote.amountOut > BigInteger.ZERO) {
+            Text(
+                text = "≈ ${quote.amountOut.fromBaseUnits()} $toSymbol",
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Bold,
+                color = EarthAccent.ink,
+            )
+        } else {
+            Text(
+                text = "≈ 0 $toSymbol",
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = EarthColors.Text.textDisabled,
+            )
+        }
+
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = "Available: $fromBalance $fromSymbol",
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.Medium,
+            color = EarthColors.Text.textTertiary,
         )
 
-        // No pool list here. Reserves and LP shares are what a liquidity
-        // provider needs; someone swapping needs the rate, the fee and what
-        // they get, all of which are above. Pools are under Earn, one tap away
-        // in the bar.
-        Spacer(Modifier.height(dimens.space32))
-    }
-}
-
-@Composable
-private fun SwapPanel(
-    modifier: Modifier = Modifier,
-    label: String,
-    denom: String,
-    /** The token's own mark, in its own colours — never tinted. */
-    icon: Int,
-    balance: String?,
-    /** Non-null on the paying side, with the fee already set aside. */
-    spendable: Long? = null,
-    onFraction: (numerator: Long, denominator: Long) -> Unit = { _, _ -> },
-    shape: androidx.compose.ui.graphics.Shape,
-    value: String,
-    onValueChange: (String) -> Unit,
-    readOnly: Boolean = false,
-) {
-    val dimens = EarthTheme.dimens
-    val amountKeys = doneKeyboard(keyboardType = KeyboardType.Decimal)
-    Column(
-        modifier
-            .fillMaxWidth()
-            .background(EarthColors.Surfaces.bgSecondary, shape)
-            .padding(dimens.space16),
-    ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            EarthLabel(label)
-            Spacer(Modifier.weight(1f))
-            if (balance == null) {
-                Box(Modifier.shimmer(rememberEarthShimmer())) {
-                    ShimmerRectangle(width = 64.dp, height = 12.dp)
-                }
-            } else {
-                Text(
-                    text = "Balance $balance",
-                    style = EarthTypography.textXs,
-                    color = EarthColors.Text.textTertiary,
-                )
-            }
-        }
-        Spacer(Modifier.height(dimens.space8))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f)) {
-                if (readOnly) {
-                    Text(
-                        text = value.ifEmpty { "0" },
-                        style = EarthTypography.header5,
-                        color = EarthColors.Text.textTertiary,
-                    )
-                } else {
-                    EarthTextField(
-                        value = value,
-                        onValueChange = onValueChange,
-                        placeholder = { Text("0") },
-                        keyboardOptions = amountKeys.first,
-                        keyboardActions = amountKeys.second,
-                    )
-                }
-            }
-            Spacer(Modifier.width(dimens.space12))
-            Image(
-                modifier = Modifier.size(dimens.space24),
-                painter = painterResource(icon),
-                contentDescription = null,
-            )
-            Spacer(Modifier.width(dimens.space8))
+        if (warningMessage != null) {
+            Spacer(Modifier.height(6.dp))
             Text(
-                text = denom,
-                style = EarthTypography.textMd,
-                fontWeight = FontWeight.SemiBold,
-                color = EarthColors.Text.textPrimary,
+                text = warningMessage,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = EarthColors.Text.textError,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(horizontal = 12.dp),
             )
         }
 
-        // Only on the side being spent, and only when there is something to
-        // spend. Shortcuts over a zero balance are two controls that do
-        // nothing, on the screen where a new wallet spends most of its time.
-        if (spendable != null && spendable > 0) {
-            Spacer(Modifier.height(dimens.space12))
-            Row(horizontalArrangement = Arrangement.spacedBy(dimens.space8)) {
-                AmountChip("50%") { onFraction(1, 2) }
-                AmountChip("Max") { onFraction(1, 1) }
+        Spacer(Modifier.weight(1f))
+
+        // Quick fraction + slippage cycle chips
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            SwapQuickChip("25%", enabled = spendable > 0L, modifier = Modifier.weight(1f)) { fillFraction(1, 4) }
+            SwapQuickChip("50%", enabled = spendable > 0L, modifier = Modifier.weight(1f)) { fillFraction(1, 2) }
+            SwapQuickChip("Max", enabled = spendable > 0L, modifier = Modifier.weight(1f)) { fillFraction(1, 1) }
+            SwapQuickChip("$slippageLabel slip", enabled = true, modifier = Modifier.weight(1f)) { cycleSlippage() }
+        }
+
+        Spacer(Modifier.height(14.dp))
+
+        // Built-in Cash App tactile numpad
+        SwapKeypad(
+            onDigit = ::appendKey,
+            onBackspace = ::backspaceKey,
+            onClear = { amount = "" },
+        )
+
+        Spacer(Modifier.height(14.dp))
+
+        // Full-width vibrant green CTA capsule
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(54.dp)
+                .clip(CircleShape)
+                .background(if (canSubmit) EarthAccent.green else EarthColors.Surfaces.bgSecondary)
+                .clickable(enabled = canSubmit) {
+                    val input = inputUnits ?: return@clickable
+                    val q = quote ?: return@clickable
+                    val minOut = SwapMath.withSlippage(q.amountOut, slippageBps)
+                    onSwap(fromDenom, input, toDenom, minOut)
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = "Review Swap",
+                fontSize = 17.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (canSubmit) Color.White else EarthColors.Text.textDisabled,
+            )
+        }
+
+        Spacer(Modifier.height(16.dp))
+    }
+}
+
+@Composable
+private fun SwapQuickChip(
+    label: String,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = modifier
+            .height(34.dp)
+            .clip(CircleShape)
+            .background(EarthColors.Surfaces.bgSecondary)
+            .clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = if (enabled) EarthColors.Text.textPrimary else EarthColors.Text.textDisabled,
+            maxLines = 1,
+        )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun SwapKeypad(
+    onDigit: (String) -> Unit,
+    onBackspace: () -> Unit,
+    onClear: () -> Unit,
+) {
+    val rows = listOf(
+        listOf("1", "2", "3"),
+        listOf("4", "5", "6"),
+        listOf("7", "8", "9"),
+        listOf(".", "0", "⌫"),
+    )
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        rows.forEach { row ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                row.forEach { key ->
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(54.dp)
+                            .clip(CircleShape)
+                            .then(
+                                if (key == "⌫") {
+                                    Modifier.combinedClickable(
+                                        onClick = onBackspace,
+                                        onLongClick = onClear,
+                                    )
+                                } else {
+                                    Modifier.clickable { onDigit(key) }
+                                }
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = key,
+                            fontSize = if (key == "⌫") 22.sp else 26.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = EarthColors.Text.textPrimary,
+                        )
+                    }
+                }
             }
         }
     }
 }
 
-@Composable
-private fun AmountChip(label: String, onClick: () -> Unit) {
-    val dimens = EarthTheme.dimens
-    Text(
-        text = label,
-        style = EarthTypography.textXs,
-        fontWeight = FontWeight.SemiBold,
-        color = EarthColors.Btns.Secondary.btnSecondaryFg,
-        modifier = Modifier
-            .clip(RoundedCornerShape(dimens.space20))
-            .background(EarthColors.Btns.Secondary.btnSecondaryBg)
-            .clickable(onClick = onClick)
-            .padding(horizontal = dimens.space12, vertical = dimens.space4),
-    )
-}
-
-/** The reverse button's diameter, needed to centre it on the seam. */
-private val REVERSE_BUTTON_SIZE = 48.dp
-
-
-/**
- * Tolerances offered, in basis points.
- *
- * A short list rather than a free-text field. The useful range is narrow, the
- * failure modes at each end are opposite — too tight and it never fills, too
- * loose and a reordering takes the difference — and neither is obvious from a
- * number typed into a box.
- */
-private val SLIPPAGE_CHOICES = listOf(50, 100, 300)
 private const val DEFAULT_SLIPPAGE_BPS = 100
-
-/** How long the amount must sit still before the chain is asked for a quote. */
-private const val QUOTE_DEBOUNCE_MS = 300L
-
-@Composable
-private fun SlippageChip(bps: Int, selected: Boolean, onClick: () -> Unit) {
-    val dimens = EarthTheme.dimens
-    Text(
-        text = if (bps % 100 == 0) "${bps / 100}%" else "%.1f%%".format(bps / 100f),
-        style = EarthTypography.textXs,
-        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-        color = if (selected) {
-            EarthColors.Btns.Secondary.btnSecondaryFg
-        } else {
-            EarthColors.Text.textTertiary
-        },
-        modifier = Modifier
-            .clip(RoundedCornerShape(dimens.space20))
-            .background(
-                if (selected) {
-                    EarthColors.Btns.Secondary.btnSecondaryBg
-                } else {
-                    EarthColors.Surfaces.bgSecondary
-                },
-            )
-            .clickable(onClick = onClick)
-            .padding(horizontal = dimens.space12, vertical = dimens.space4),
-    )
-}
+private val SLIPPAGE_CHOICES = listOf(50, 100, 300)
+private const val QUOTE_DEBOUNCE_MS = 350L

@@ -63,6 +63,12 @@
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile
 
+# --- WebView window.earth JS bridge -----------------------------------------
+# WebView looks up @JavascriptInterface methods reflectively by exact name.
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
+
 # --- Logging ----------------------------------------------------------------
 # Release builds carry no debug/info logging: whatever a library or a future
 # change logs at these levels (a passport field in an exception message,

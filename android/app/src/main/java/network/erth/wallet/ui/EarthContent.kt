@@ -160,6 +160,11 @@ internal fun EarthContent(
     version: String,
     balancesVisible: Boolean,
     onOpenUrl: (String) -> Unit,
+    onOpenWebApp: (String) -> Unit,
+    activeWebAppUrl: String?,
+    activeWebAppTitle: String?,
+    onResumeWebApp: () -> Unit,
+    onCloseWebApp: () -> Unit,
     onRefresh: () -> Unit,
     /** AppRefresh.version: bumped after each post-tx re-read, for reads kept here. */
     refreshVersion: Int,
@@ -276,6 +281,15 @@ internal fun EarthContent(
         EarthRoute.SwitchIdentity,
         EarthRoute.Notes,
         -> EarthIdentityRoute(route, env)
+
+        EarthRoute.Apps -> network.erth.wallet.ui.apps.AppsScreen(
+            activeUrl = activeWebAppUrl,
+            activeTitle = activeWebAppTitle,
+            onResumeActive = onResumeWebApp,
+            onCloseActive = onCloseWebApp,
+            onOpenUrl = onOpenWebApp,
+            modifier = inset,
+        )
     }
 
     EarthActivitySheet(env)

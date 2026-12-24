@@ -76,6 +76,9 @@ fun EarthApp(
     val context = LocalContext.current
     val nav = rememberEarthNavController()
     var balancesVisible by remember { mutableStateOf(true) }
+    var activeWebAppUrl by remember { mutableStateOf<String?>(null) }
+    var activeWebAppTitle by remember { mutableStateOf<String?>(null) }
+    var webAppVisible by remember { mutableStateOf(false) }
 
     /**
      * Bumped whenever the selected wallet changes.
@@ -280,8 +283,9 @@ fun EarthApp(
         }
     }
 
+    Box(modifier = modifier.fillMaxSize()) {
     BlankBgScaffold(
-        modifier = modifier,
+        modifier = Modifier.fillMaxSize(),
         topBar = {
             when (val route = nav.current) {
                 is EarthRoute.Tab -> EarthMainTopBar(
@@ -332,7 +336,7 @@ fun EarthApp(
         // keep their own modifiers and nothing about the layout moves as you
         // navigate.
         val route = nav.current
-        val pullable = route is EarthRoute.Tab ||
+        val pullable = (route is EarthRoute.Tab && route != EarthRoute.Apps) ||
             route == EarthRoute.Activity ||
             route == EarthRoute.Explore
 
@@ -392,6 +396,19 @@ fun EarthApp(
                 version = version,
                 balancesVisible = balancesVisible,
                 onOpenUrl = onOpenUrl,
+                onOpenWebApp = { url ->
+                    activeWebAppUrl = url
+                    activeWebAppTitle = null
+                    webAppVisible = true
+                },
+                activeWebAppUrl = activeWebAppUrl,
+                activeWebAppTitle = activeWebAppTitle,
+                onResumeWebApp = { webAppVisible = true },
+                onCloseWebApp = {
+                    webAppVisible = false
+                    activeWebAppUrl = null
+                    activeWebAppTitle = null
+                },
                 onRefresh = refreshAll,
                 refreshVersion = refresh.version,
                 unreachable = unreachable,
@@ -414,13 +431,40 @@ fun EarthApp(
         }
     }
 
-    // The sheets for every transaction. A fee the balance cannot cover is
-    // explained there (free gas comes with the registration alone).
+    // Persistent in-wallet web app browser (kept alive across Wallet tab switches & backgrounding)
+    activeWebAppUrl?.let { url ->
+        network.erth.wallet.ui.apps.InWalletBrowserOverlay(
+            initialUrl = url,
+            isVisible = webAppVisible,
+            tx = tx,
+            walletState = { state },
+            personalState = { personal },
+            onRefreshWallet = { refresh.loaded() },
+            onPageChanged = { newUrl, title ->
+                if (title.isNotBlank()) activeWebAppTitle = title
+            },
+            onVoteCaretaker = {
+                webAppVisible = false
+                nav.selectTab(EarthRoute.Govern)
+                nav.push(EarthRoute.Stream(true))
+            },
+            onMinimize = { webAppVisible = false },
+            onClose = {
+                webAppVisible = false
+                activeWebAppUrl = null
+                activeWebAppTitle = null
+            },
+        )
+    }
+
+    // The sheets for every transaction. Rendered after the browser overlay so
+    // window.earth transaction confirmations always appear cleanly on top.
     TxSheets(
         controller = tx,
         balanceUerth = state?.balanceUerth ?: 0L,
         context = context,
     )
+    }
 
     // Re-read whenever the app comes back to the foreground.
     //
@@ -450,6 +494,7 @@ internal fun walletAddress(ctx: Context): String =
  */
 private fun EarthRoute.title(): String = when (this) {
     is EarthRoute.Tab -> label
+    EarthRoute.Swap -> "Swap"
     EarthRoute.Send -> "Send"
     EarthRoute.Receive -> "Receive"
     EarthRoute.Activity -> "Activity"

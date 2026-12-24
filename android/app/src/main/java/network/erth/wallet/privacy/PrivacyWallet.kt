@@ -535,6 +535,33 @@ class PrivacyWallet(
 
     fun shieldOutput(denom: String, amount: Long): NoteOut = shieldOutputImpl(denom, amount)
 
+    /** A generalized, caller-isolated CosmWasm app membership proof request. */
+    data class AppMembershipRequest(
+        val appScope: ByteArray,
+        val signal: ByteArray,
+        val maxActivation: Long = 0L,
+        val maxPredecessor: Long = 0L,
+    )
+
+    /** Output of [proveAppMembership]: 32-byte identity root, 32-byte scoped nullifier, and 14,656-byte UltraHonk proof. */
+    data class AppMembershipProof(
+        val root: ByteArray,
+        val nullifier: ByteArray,
+        val proof: ByteArray,
+    )
+
+    fun proveAppMembership(contract: String, request: AppMembershipRequest): AppMembershipProof =
+        proveAppMembershipImpl(contract, request)
+
+    fun executeContractPrivate(
+        contract: String,
+        msgTemplate: String,
+        membershipRequests: List<AppMembershipRequest>,
+        funds: Map<String, Long> = emptyMap(),
+        wasmGasLimit: Long = 1_000_000L,
+        counterparty: String = "",
+    ): TxResult = executeContractPrivateTemplateImpl(contract, msgTemplate, membershipRequests, funds, wasmGasLimit, counterparty)
+
     fun executeContractPrivate(
         contract: String,
         msg: ByteArray,

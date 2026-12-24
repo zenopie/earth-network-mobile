@@ -152,6 +152,67 @@ internal fun PrivacyWallet.mergeableImpl(): Map<String, Int> =
 @Suppress("UNUSED_PARAMETER")
 internal fun PrivacyWallet.shieldOutputImpl(denom: String, amount: Long): NoteOut = mint(denom).also { expect(PrivateActivityKind.SHIELD, it) }
 
+internal fun PrivacyWallet.proveAppMembershipImpl(
+    contract: String,
+    request: AppMembershipRequest,
+): AppMembershipProof {
+    require(network.erth.wallet.crypto.EarthWallet.isValidContractAddress(contract)) { "invalid contract address" }
+    require(request.appScope.size in 1..256) { "app_scope must be 1..256 bytes" }
+    require(request.signal.size <= 4096) { "signal exceeds 4096 bytes" }
+    val scope = Privacy.appScope(contract, request.appScope)
+    val sig = Privacy.appSignal(chainId, contract, request.signal)
+    val maxAct = if (request.maxActivation == 0L) Privacy.NO_BOUND else request.maxActivation
+    val maxPred = if (request.maxPredecessor == 0L) Privacy.NO_BOUND else request.maxPredecessor
+    val witness = synchronized(this) {
+        val spec = membership(
+            scope = scope,
+            excludedDsc = Fr.ZERO,
+            excludedCountry = Fr.ZERO,
+            maxActivation = maxAct,
+            maxPredecessor = maxPred,
+        )
+        spec.witness(sig)
+    }
+    val proof = engine.proveMembership(witness)
+    return AppMembershipProof(
+        root = witness.root.toBytes(),
+        nullifier = witness.nullifier.toBytes(),
+        proof = proof,
+    )
+}
+
+internal fun PrivacyWallet.executeContractPrivateTemplateImpl(
+    contract: String,
+    msgTemplate: String,
+    membershipRequests: List<AppMembershipRequest>,
+    funds: Map<String, Long> = emptyMap(),
+    wasmGasLimit: Long = 1_000_000L,
+    counterparty: String = "",
+): TxResult {
+    if (membershipRequests.isNotEmpty()) {
+        sync()
+    }
+    var resolved = msgTemplate
+    for ((idx, req) in membershipRequests.withIndex()) {
+        val proof = proveAppMembership(contract, req)
+        resolved = resolved
+            .replace("{{PROOF_${idx}_ROOT}}", android.util.Base64.encodeToString(proof.root, android.util.Base64.NO_WRAP))
+            .replace("{{PROOF_${idx}_NULLIFIER}}", android.util.Base64.encodeToString(proof.nullifier, android.util.Base64.NO_WRAP))
+            .replace("{{PROOF_${idx}_PROOF}}", android.util.Base64.encodeToString(proof.proof, android.util.Base64.NO_WRAP))
+    }
+    val payload = resolved.toByteArray(Charsets.UTF_8)
+    require(payload.size <= 64 * 1024) { "resolved contract payload exceeds 64 KB" }
+    // Validate JSON object shape
+    org.json.JSONObject(resolved)
+    return executeContractPrivate(
+        contract = contract,
+        msg = payload,
+        funds = funds,
+        wasmGasLimit = wasmGasLimit,
+        counterparty = counterparty,
+    )
+}
+
 /**
  * Executes a CosmWasm contract anonymously via `MsgExecuteContractPrivate`,
  * optionally depositing shielded funds into the contract's shielded vault
@@ -164,6 +225,7 @@ internal fun PrivacyWallet.executeContractPrivateImpl(
     wasmGasLimit: Long = 1_000_000L,
     counterparty: String = "",
 ): TxResult {
+    require(network.erth.wallet.crypto.EarthWallet.isValidContractAddress(contract)) { "invalid contract address" }
     funds.keys.forEach { requireTransferable(it) }
     val hasFunds = funds.values.any { it > 0L }
     val refund = if (hasFunds) mint(funds.entries.firstOrNull { it.value > 0L }?.key ?: "uanml") else null

@@ -59,11 +59,11 @@ class AppRefresh(
         when (tab) {
             // The portfolio values private stake at the live rates and lists
             // unbonding, both from the earn read.
-            EarthRoute.Wallet -> { add(earn.refresh()); add(privacy.refreshPersonal()) }
+            EarthRoute.Wallet -> { add(earn.refresh()); add(markets.refresh()); add(privacy.refreshPersonal()) }
             // Earn shows pools now, so it needs the market data too.
             EarthRoute.Earn -> { add(earn.refresh()); add(markets.refresh()); add(privacy.refresh()) }
-            EarthRoute.Swap -> add(markets.refresh())
             EarthRoute.Govern -> { add(allocation.refresh()); add(privacy.refresh()) }
+            EarthRoute.Apps -> Unit
         }
     }
 

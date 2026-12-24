@@ -36,7 +36,7 @@ object Vintages {
     const val GRACE_SECONDS = 3_600L
 
     /** How long before a vintage retires its check-in is due (the reminder, the row's warning). */
-    const val CHECK_IN_LEAD_SECONDS = 30L * 86_400
+    const val CHECK_IN_LEAD_SECONDS = 90L * 86_400
 
     /** Whether [m] is a YYYYMM month in range (the chain's ValidateVintage). */
     fun valid(m: Int): Boolean {

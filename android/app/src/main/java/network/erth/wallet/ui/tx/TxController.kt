@@ -75,6 +75,7 @@ class TxController : ViewModel() {
     private var gasLimit: Long = DEFAULT_GAS_LIMIT
     private var feeUerth: Long = DEFAULT_FEE_UERTH
     private var onDone: (() -> Unit)? = null
+    private var awaitContinuation: kotlinx.coroutines.CompletableDeferred<String>? = null
 
     /**
      * Every send that may have changed the wallet, as its hash (null when
@@ -119,6 +120,8 @@ class TxController : ViewModel() {
         this.gasLimit = gasLimit
         this.feeUerth = fee
         this.onDone = onSuccess
+        this.awaitContinuation = null
+        outcome = null
         pending = null
         preparing = details.copy(feeUerth = fee)
     }
@@ -171,7 +174,38 @@ class TxController : ViewModel() {
         this.private = run
         this.feeUerth = estimatedFee
         this.onDone = onSuccess
+        this.awaitContinuation = null
+        outcome = null
         pending = details.copy(feeUerth = estimatedFee, balanceUerth = shieldedErth, shielded = true)
+    }
+
+    /**
+     * Suspending variant of [requestPrivate] for `window.earth` web bridge calls:
+     * shows the standard confirmation sheet, awaits proving & broadcast, and returns
+     * the committed tx hash (or throws if declined or failed).
+     */
+    suspend fun requestPrivateAwait(
+        details: TxConfirmDetails,
+        estimatedFee: Long = feeFor(PRIVATE_GAS_ESTIMATE),
+        shieldedErth: Long,
+        run: (Context) -> String,
+    ): String {
+        val deferred = kotlinx.coroutines.CompletableDeferred<String>()
+        val id = Any()
+        if (!gate.present(id)) {
+            throw IllegalStateException("Another transaction is already in progress.")
+        }
+        requestId = id
+        this.build = null
+        this.signed = null
+        this.preparing = null
+        this.private = run
+        this.feeUerth = estimatedFee
+        this.onDone = null
+        this.awaitContinuation = deferred
+        outcome = null
+        pending = details.copy(feeUerth = estimatedFee, balanceUerth = shieldedErth, shielded = true)
+        return deferred.await()
     }
 
     fun confirm(context: Context) {
@@ -189,12 +223,15 @@ class TxController : ViewModel() {
         progressText = null
         submitting = true
         val done = onDone
+        val waiter = awaitContinuation
+        awaitContinuation = null
 
         viewModelScope.launch {
             // Whether the tx may have landed: then onDone clears the form,
             // after the outcome is on screen.
             var settled = true
             var hash: String? = null
+            var failure: Throwable? = null
             val result: TxOutcome? = try {
                 val sent = withContext(Dispatchers.IO) {
                     if (privateRun != null) {
@@ -225,6 +262,7 @@ class TxController : ViewModel() {
                 // chain's fee, saying so. The same request, so the gate allows it.
                 if (privateRun != null && gate.reask(id)) {
                     private = privateRun
+                    awaitContinuation = waiter
                     feeUerth = e.fee
                     pending = details.copy(feeUerth = e.fee, reask = TxGate.reaskNote(e.fee, e.shown))
                     progressText = null
@@ -232,9 +270,11 @@ class TxController : ViewModel() {
                     return@launch
                 }
                 settled = false
+                failure = e
                 TxOutcome.Failure(details.action, e)
             } catch (e: Exception) {
                 settled = false
+                failure = e
                 TxOutcome.Failure(details.action, e)
             } finally {
                 gate.finish(id)
@@ -243,6 +283,11 @@ class TxController : ViewModel() {
             }
             outcome = result
             if (settled) done?.invoke()
+            if (waiter != null) {
+                val h = hash
+                if (h != null) waiter.complete(h)
+                else waiter.completeExceptionally(failure ?: IllegalStateException("Transaction failed."))
+            }
             _settled.tryEmit(hash)
         }
     }
@@ -261,6 +306,8 @@ class TxController : ViewModel() {
         build = null
         signed = null
         private = null
+        awaitContinuation?.completeExceptionally(IllegalStateException("Transaction cancelled."))
+        awaitContinuation = null
     }
 
     fun dismissResult() {

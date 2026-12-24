@@ -53,6 +53,7 @@ fun PoolList(
     unbondings: List<Dex.Unbonding>,
     shares: Map<Long, Long>?,
     modifier: Modifier = Modifier,
+    showHeader: Boolean = true,
     onAdd: (Dex.Pool) -> Unit = {},
     onRemove: (Dex.Pool) -> Unit = {},
 ) {
@@ -65,66 +66,68 @@ fun PoolList(
     } else null
 
     Column(modifier.fillMaxWidth()) {
-        Column(
-            Modifier.fillMaxWidth().padding(top = 24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            if (shares == null || pools == null) {
-                Box(Modifier.shimmer(shimmer)) { ShimmerRectangle(width = 120.dp, height = 44.dp) }
-            } else {
+        if (showHeader) {
+            Column(
+                Modifier.fillMaxWidth().padding(top = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                if (shares == null || pools == null) {
+                    Box(Modifier.shimmer(shimmer)) { ShimmerRectangle(width = 120.dp, height = 44.dp) }
+                } else {
+                    Text(
+                        text = formatUerth(totalShares),
+                        style = EarthTypography.header2.copy(fontWeight = FontWeight.Bold),
+                        color = EarthColors.Text.textPrimary,
+                    )
+                }
+                Text("LP shares", style = EarthTypography.textMd, color = EarthColors.Text.textTertiary)
+                if (bestApr != null) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = if (totalShares > 0L) "Earning up to ${bestApr.asPercent()} APR" else "Earn up to ${bestApr.asPercent()} APR",
+                        style = EarthTypography.textMd.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold),
+                        color = EarthAccent.ink,
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
                 Text(
-                    text = formatUerth(totalShares),
-                    style = EarthTypography.header2.copy(fontWeight = FontWeight.Bold),
-                    color = EarthColors.Text.textPrimary,
+                    text = "Swap fees + daily ERTH emissions",
+                    style = EarthTypography.textXs.copy(fontSize = 13.sp),
+                    color = EarthColors.Text.textDisabled,
                 )
             }
-            Text("LP shares", style = EarthTypography.textMd, color = EarthColors.Text.textTertiary)
-            if (bestApr != null) {
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    text = if (totalShares > 0L) "Earning up to ${bestApr.asPercent()} APR" else "Earn up to ${bestApr.asPercent()} APR",
-                    style = EarthTypography.textMd.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold),
-                    color = EarthAccent.ink,
-                )
-            }
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = "Swap fees + daily ERTH emissions",
-                style = EarthTypography.textXs.copy(fontSize = 13.sp),
-                color = EarthColors.Text.textDisabled,
-            )
-        }
 
-        Spacer(Modifier.height(28.dp))
-
-        pools?.firstOrNull()?.let { primary ->
-            EarthButton(
-                text = "Add liquidity",
-                onClick = { onAdd(primary) },
-                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
-                shape = RoundedCornerShape(50),
-                style = EarthTypography.textMd.copy(fontSize = 17.sp, fontWeight = FontWeight.SemiBold),
-                colors = brandButtonColors(),
-            )
             Spacer(Modifier.height(28.dp))
-        }
 
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "Pools",
-                style = EarthTypography.textMd.copy(fontWeight = FontWeight.SemiBold),
-                color = EarthColors.Text.textPrimary,
-                modifier = Modifier.weight(1f),
-            )
-            if (swapFeePercent != null) {
-                Text(
-                    text = "${swapFeePercent.trimEnd('0').trimEnd('.')}% swap fee",
-                    style = EarthTypography.textXs.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium),
-                    color = EarthColors.Text.textTertiary,
+            pools?.firstOrNull()?.let { primary ->
+                EarthButton(
+                    text = "Add liquidity",
+                    onClick = { onAdd(primary) },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+                    shape = RoundedCornerShape(50),
+                    style = EarthTypography.textMd.copy(fontSize = 17.sp, fontWeight = FontWeight.SemiBold),
+                    colors = brandButtonColors(),
                 )
+                Spacer(Modifier.height(28.dp))
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Pools",
+                    style = EarthTypography.textMd.copy(fontWeight = FontWeight.SemiBold),
+                    color = EarthColors.Text.textPrimary,
+                    modifier = Modifier.weight(1f),
+                )
+                if (swapFeePercent != null) {
+                    Text(
+                        text = "${swapFeePercent.trimEnd('0').trimEnd('.')}% swap fee",
+                        style = EarthTypography.textXs.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium),
+                        color = EarthColors.Text.textTertiary,
+                    )
+                }
             }
         }
 

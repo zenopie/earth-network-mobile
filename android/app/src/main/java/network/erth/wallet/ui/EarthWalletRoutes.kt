@@ -134,6 +134,10 @@ internal fun EarthWalletRoute(route: EarthRoute, env: EarthRouteEnv) {
             onActivity = { host.openActivity = it.id },
             onReceive = { nav.push(EarthRoute.Receive) },
             onSend = { nav.push(EarthRoute.Send) },
+            onSwap = {
+                if (env.marketsState == null) env.markets.refresh()
+                nav.push(EarthRoute.Swap)
+            },
             onClaimAnml = env.onClaimAnml,
             onRegister = env.onRegister,
             anmlClaimableAt = state?.anmlClaimableAt,

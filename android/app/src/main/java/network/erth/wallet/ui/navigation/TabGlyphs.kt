@@ -38,8 +38,8 @@ fun tabGlyph(tab: EarthRoute.Tab, selected: Boolean): ImageVector {
         when (tab) {
             EarthRoute.Wallet -> walletGlyph(weight)
             EarthRoute.Earn -> earnGlyph(weight)
-            EarthRoute.Swap -> swapGlyph(weight)
             EarthRoute.Govern -> governGlyph(weight)
+            EarthRoute.Apps -> appsGlyph(weight)
         }
     }
 }
@@ -77,19 +77,12 @@ private fun earnGlyph(weight: Float) = glyph("earn", weight) {
     lineTo(19.6f, 12.0f)
 }
 
-/** `arrow.left.arrow.right` — two straight arrows, not one crossing pair. */
-private fun swapGlyph(weight: Float) = glyph("swap", weight) {
-    moveTo(20.0f, 8.2f)
-    lineTo(4.4f, 8.2f)
-    moveTo(7.6f, 5.0f)
-    lineTo(4.4f, 8.2f)
-    lineTo(7.6f, 11.4f)
-
-    moveTo(4.0f, 15.8f)
-    lineTo(19.6f, 15.8f)
-    moveTo(16.4f, 12.6f)
-    lineTo(19.6f, 15.8f)
-    lineTo(16.4f, 19.0f)
+/** `square.grid.2x2` — four crisp rounded squares matching iOS Apps tab. */
+private fun appsGlyph(weight: Float) = glyph("apps", weight) {
+    roundedRect(3.2f, 3.2f, 10.6f, 10.6f, 2.2f)
+    roundedRect(13.4f, 3.2f, 20.8f, 10.6f, 2.2f)
+    roundedRect(3.2f, 13.4f, 10.6f, 20.8f, 2.2f)
+    roundedRect(13.4f, 13.4f, 20.8f, 20.8f, 2.2f)
 }
 
 /**

@@ -42,17 +42,19 @@ sealed interface EarthRoute {
         override val label = "Earn"
     }
 
-    data object Swap : Tab {
-        override val label = "Swap"
-    }
-
     /** Proposals in both chambers, and the two allocation streams. */
     data object Govern : Tab {
         override val label = "Govern"
     }
 
+    /** In-wallet Earth ecosystem web apps & window.earth browser. */
+    data object Apps : Tab {
+        override val label = "Apps"
+    }
+
 
     // Pushed on top of a tab.
+    data object Swap : EarthRoute
     data object Send : EarthRoute
     data object Receive : EarthRoute
     data object Activity : EarthRoute
@@ -105,8 +107,8 @@ sealed interface EarthRoute {
 val EARTH_TABS = listOf(
     EarthRoute.Wallet,
     EarthRoute.Earn,
-    EarthRoute.Swap,
     EarthRoute.Govern,
+    EarthRoute.Apps,
 )
 
 /**

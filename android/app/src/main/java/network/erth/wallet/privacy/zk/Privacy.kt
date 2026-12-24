@@ -184,6 +184,22 @@ object Privacy {
     fun removalScope(ballotId: Long): Fr = scope("removal", u64(ballotId))
     fun proposeRemovalScope(optionId: Long, day: Long): Fr = scope("propose_removal", u64(optionId), u64(day))
 
+    /** Caller-isolated CosmWasm contract membership scope (chain `zk/privacy.AppScope`):
+     *  `Scope("app", Bytes(contractAddr), Bytes(appScope))`. */
+    fun appScope(contract: String, appScope: ByteArray): Fr =
+        scope("app", bytes(contract.toByteArray(Charsets.UTF_8)), bytes(appScope))
+
+    /** Caller- and chain-bound CosmWasm contract membership signal (chain `zk/privacy.AppSignal`):
+     *  `H(TAG_SIGNAL, Bytes("earth.app"), Bytes(chainID), Bytes(contractAddr), Bytes(payload))`. */
+    fun appSignal(chainId: String, contract: String, payload: ByteArray): Fr =
+        h(
+            TAG_SIGNAL,
+            bytes("earth.app".toByteArray(Charsets.UTF_8)),
+            bytes(chainId.toByteArray(Charsets.UTF_8)),
+            bytes(contract.toByteArray(Charsets.UTF_8)),
+            bytes(payload),
+        )
+
     /**
      * The passport proof's `address` input:
      * H(TAG_REG, Bytes(chain_id), idc, pc_anml, Bytes(ct_anml), pc_erth, Bytes(ct_erth), affiliate).

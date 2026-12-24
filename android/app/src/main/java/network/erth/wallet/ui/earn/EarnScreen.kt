@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -28,10 +27,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -39,17 +40,13 @@ import com.valentinilk.shimmer.shimmer
 import kotlinx.coroutines.delay
 import network.erth.wallet.R
 import network.erth.wallet.chain.Dex
+import network.erth.wallet.chain.math.AprMath
 import network.erth.wallet.chain.math.StakingApr
 import network.erth.wallet.privacy.Amounts
 import network.erth.wallet.privacy.StakeRound
-import network.erth.wallet.ui.components.EarthSegmented
-import network.erth.wallet.ui.components.EarthSheet
-import network.erth.wallet.ui.components.PillButton
-import network.erth.wallet.ui.components.SplitAmount
-import network.erth.wallet.ui.components.brandButtonColors
-import network.erth.wallet.ui.components.formatUerth
-import network.erth.wallet.ui.designsystem.component.EarthButton
-import network.erth.wallet.ui.designsystem.component.EarthButtonDefaults
+import network.erth.wallet.privacy.Vintages
+import network.erth.wallet.ui.designsystem.component.EarthHorizontalDivider
+import network.erth.wallet.ui.designsystem.component.ShimmerCircle
 import network.erth.wallet.ui.designsystem.component.ShimmerRectangle
 import network.erth.wallet.ui.designsystem.component.rememberEarthShimmer
 import network.erth.wallet.ui.designsystem.theme.colors.EarthColors
@@ -58,57 +55,30 @@ import network.erth.wallet.ui.swap.PoolList
 import network.erth.wallet.ui.swap.asPercent
 import network.erth.wallet.ui.theme.EarthAccent
 import network.erth.wallet.ui.theme.EarthTheme
+import java.math.BigDecimal
 
 /**
- * Earn: the two ways to put capital to work — staking, and pools.
+ * Earn — Private Yield Ledger (Option D, mirrors iOS EarnScreen).
  *
- * Pools are here rather than beside swapping: the question people arrive
- * with is "where do I earn on what I hold", which has one answer rather than
- * two places to look, so both live here, one selector apart. iOS is laid out
- * the same way.
- *
- * The daily ANML claim is on the wallet screen's action row, not here:
- * claiming ANML is a one-tap action on a balance, not a position to manage.
- *
- * The stake half is private stake only: one big number, Stake and Unstake,
- * a row per validator and vintage (its Add / Move / Unstake in its own
- * sheet), then what is on its way back. There is no claim: private stake
- * compounds into its validator's rate. A delegation bonds in its own block,
- * so stake earns from then on while its validator does; a validator
- * operator's public self-bond is not shown.
- *
- * Stake vintages (v1.3.0): stake earns for 12 to 13 months after it was
- * last checked in. Each row says until when ("check in by"); within a month
- * of it the row warns, and one Check in button checks in everything older
- * than this month (a tx per note, on one confirmation). A retired vintage
- * earns nothing: its row says since when and offers Withdraw.
+ * Unified daily-yield header, side-by-side Staking (Obsidian) and Liquidity
+ * (Soft Mist) summary tiles with one-tap entry, conditional check-in strip
+ * (shown only within 3 months of retirement), and Wallet-style inline
+ * Validators / Pools ledger rows underneath.
  */
 @Composable
 fun EarnScreen(
     state: EarnUiState?,
-    /** Open the stake sheet, for one validator or the picker. */
     onStake: (validator: String?) -> Unit,
-    /** Open the unstake sheet, for one row's stake (its denom) or (null) the picker. */
     onUnstake: (stake: String?) -> Unit,
     modifier: Modifier = Modifier,
-    /** This wallet's private stake per validator and vintage (one note each, as a rule). */
-    /** Null until the wallet's stake notes are read. */
     privateStake: List<PrivateStakeRow>? = emptyList(),
-    /** Undelegations waiting for their payout, from this wallet's own record. */
-    /** Null until the wallet's own record is read. */
     unstaking: List<UnstakingRow>? = emptyList(),
-    /** Whether a stake can be started (the private wallet is open). */
     canStake: Boolean = true,
     balancesVisible: Boolean = true,
-    /** Move a row's stake (its denom) to another validator (MsgRedelegate). */
     onMove: (stake: String) -> Unit = {},
-    /** Merge a row's notes into one (MsgRestake): only offered when it holds more than one. */
     onMerge: (stake: String) -> Unit = {},
-    /** Check in every row older than this month (MsgCheckIn, a tx per note). */
     onCheckIn: () -> Unit = {},
-    /** Withdraw a retired row's stake (its denom). */
     onWithdraw: (stake: String) -> Unit = {},
-    // --- the liquidity half ---
     pools: List<Dex.Pool>? = null,
     swapFeePercent: String? = null,
     lpOptionShare: Double = 0.0,
@@ -119,9 +89,8 @@ fun EarnScreen(
 ) {
     val dimens = EarthTheme.dimens
     var showPools by rememberSaveable { mutableStateOf(false) }
-    /** The row (its denom) whose sheet is open. */
     var opened by rememberSaveable { mutableStateOf<String?>(null) }
-    // Re-drawn each minute so a payout date that passes updates.
+
     val now by produceState(System.currentTimeMillis() / 1000) {
         while (true) {
             delay(60_000)
@@ -129,78 +98,337 @@ fun EarnScreen(
         }
     }
 
-    // The hero is the validators' rates over the stake notes: either unread
-    // and it would say "0" and "Earn by staking" to someone who has stake.
     val view = StakeView(state, now, balancesVisible, loaded = state != null && privateStake != null && unstaking != null)
-    val privateStake = privateStake.orEmpty()
-    val unstaking = unstaking.orEmpty()
+    val rows = privateStake.orEmpty()
+    val pendingUnbonds = unstaking.orEmpty()
+    val totalStaked = Amounts.satSum(rows) { it.valueUerth }
+    val dailyUerth = rows.sumOf { it.earningUerth * (view.apr(it) ?: 0.0) / 365.0 }
+    val stakeApr: Double? = if (totalStaked > 0 && dailyUerth > 0) {
+        dailyUerth * 365.0 / totalStaked.toDouble()
+    } else {
+        state?.let { StakingApr.base(it.totalBondedUerth) }
+    }
+
+    val fee = swapFeePercent?.let { runCatching { BigDecimal(it) }.getOrNull() }
+    val bestPoolApr: Double? = if (pools != null && fee != null) {
+        pools.mapNotNull { AprMath.aprFor(it, pools, lpOptionShare, fee)?.total }.maxOrNull()
+    } else {
+        null
+    }
+    val totalLpShares = lpShares?.values?.sum() ?: 0L
+    val lpLoaded = pools != null && lpShares != null
+
+    val dueCheckInAt = rows.filter { it.checkInDue(now) }.minOfOrNull { it.retiresAt } ?: 0L
+    val leaving = rows.filter { it.free > 0 && !it.retired }
+
     Column(
         modifier
             .fillMaxSize()
             .background(EarthColors.Surfaces.bgPrimary)
+            .verticalScroll(rememberScrollState())
             .padding(horizontal = dimens.gutter),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 6.dp, bottom = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(24.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            EarnModeTab("Stake", active = !showPools) { showPools = false }
-            EarnModeTab("Liquidity", active = showPools) { showPools = true }
-        }
+        Spacer(Modifier.height(6.dp))
 
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .verticalScroll(rememberScrollState()),
+        // Editorial Yield Header
+        YieldHeader(
+            totalStaked = totalStaked,
+            dailyUerth = dailyUerth,
+            stakeApr = stakeApr,
+            poolApr = bestPoolApr,
+            balancesVisible = balancesVisible,
+        )
+
+        Spacer(Modifier.height(18.dp))
+
+        // Side-by-side Staking (Obsidian) & Liquidity (Soft Mist) Yield Tiles
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(11.dp),
         ) {
-            if (showPools) {
-                PoolList(
-                    pools = pools,
-                    swapFeePercent = swapFeePercent,
-                    lpOptionShare = lpOptionShare,
-                    unbondings = lpUnbondings,
-                    shares = lpShares,
-                    onAdd = onAddLiquidity,
-                    onRemove = onRemoveLiquidity,
+            // Obsidian Staking Tile
+            val stakedDisplay = when {
+                !balancesVisible -> "••••"
+                !view.loaded -> "…"
+                else -> compactWhole(totalStaked)
+            }
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(Color(0xFF111315))
+                    .clickable { showPools = false }
+                    .padding(16.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "STAKING",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.9.sp,
+                        color = Color.White.copy(alpha = 0.54f),
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (stakeApr != null) {
+                        Text(
+                            text = stakeApr.asPercent(),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = EarthAccent.green,
+                            maxLines = 1,
+                        )
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    text = stakedDisplay,
+                    fontSize = 26.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
-                Spacer(Modifier.height(dimens.space32))
-                return@Column
+                Text(
+                    text = "ERTH staked",
+                    fontSize = 12.sp,
+                    color = Color.White.copy(alpha = 0.56f),
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+                Spacer(Modifier.height(14.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(36.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (canStake && view.loaded) EarthAccent.green else Color.White.copy(alpha = 0.12f))
+                        .clickable(enabled = canStake && view.loaded) { onStake(null) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "+ Stake",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (canStake && view.loaded) Color.Black else Color.White.copy(alpha = 0.4f),
+                    )
+                }
             }
 
-            val empty = view.loaded && privateStake.isEmpty() && unstaking.isEmpty()
-            StakeHero(view, privateStake, empty)
+            // Soft Mist Liquidity Tile
+            val lpDisplay = when {
+                !balancesVisible -> "••••"
+                !lpLoaded -> "…"
+                else -> compactWhole(totalLpShares)
+            }
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(EarthColors.Surfaces.bgSecondary)
+                    .clickable { showPools = true }
+                    .padding(16.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "LIQUIDITY",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.9.sp,
+                        color = EarthColors.Text.textTertiary,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (bestPoolApr != null) {
+                        Text(
+                            text = bestPoolApr.asPercent(),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = EarthAccent.ink,
+                            maxLines = 1,
+                        )
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    text = lpDisplay,
+                    fontSize = 26.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = EarthColors.Text.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "LP shares",
+                    fontSize = 12.sp,
+                    color = EarthColors.Text.textTertiary,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+                Spacer(Modifier.height(14.dp))
+                val hasPool = !pools.isNullOrEmpty()
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(36.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(EarthColors.Surfaces.bgPrimary)
+                        .clickable(enabled = hasPool) {
+                            pools?.firstOrNull()?.let(onAddLiquidity) ?: run { showPools = true }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "+ Add LP",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (hasPool) EarthColors.Text.textPrimary else EarthColors.Text.textDisabled,
+                    )
+                }
+            }
+        }
 
-            Spacer(Modifier.height(dimens.space32))
-            Row(horizontalArrangement = Arrangement.spacedBy(dimens.space12)) {
-                PillButton("Stake", enabled = view.loaded && canStake, modifier = Modifier.weight(1f)) { onStake(null) }
-                if (view.loaded && !empty) {
-                    // One row: straight to it. Several: pick first.
-                    val leaving = privateStake.filter { it.free > 0 && !it.retired }
-                    PillButton("Unstake", enabled = leaving.isNotEmpty(), primary = false, modifier = Modifier.weight(1f)) {
-                        onUnstake(leaving.singleOrNull()?.denom)
+        // Inline Check-In Strip (shown ONLY when within 3 months of retirement)
+        if (view.loaded && canStake && dueCheckInAt > 0L) {
+            Spacer(Modifier.height(12.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(EarthAccent.warnTint)
+                    .clickable(onClick = onCheckIn)
+                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(Modifier.size(7.dp).background(EarthAccent.warnInk, CircleShape))
+                Text(
+                    text = "Check-in due ${longDay(dueCheckInAt)}",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = EarthAccent.warnInk,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = "Check in →",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = EarthAccent.warnInk,
+                )
+            }
+        }
+
+        Spacer(Modifier.height(22.dp))
+
+        // Inline Ledger Tabs: Validators | Pools + contextual right pill
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                modifier = Modifier.weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(22.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                EarnModeTab("Validators", active = !showPools) { showPools = false }
+                EarnModeTab("Pools", active = showPools) { showPools = true }
+            }
+            if (!showPools && leaving.isNotEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(EarthColors.Surfaces.bgSecondary)
+                        .clickable { onUnstake(leaving.singleOrNull()?.denom) }
+                        .padding(horizontal = 12.dp, vertical = 5.dp),
+                ) {
+                    Text(
+                        text = "Unstake",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = EarthColors.Text.textTertiary,
+                    )
+                }
+            } else if (showPools && swapFeePercent != null) {
+                Text(
+                    text = "${swapFeePercent.trimEnd('0').trimEnd('.')}% swap fee",
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = EarthColors.Text.textTertiary,
+                )
+            }
+        }
+
+        Spacer(Modifier.height(6.dp))
+
+        if (showPools) {
+            PoolList(
+                pools = pools,
+                swapFeePercent = swapFeePercent,
+                lpOptionShare = lpOptionShare,
+                unbondings = lpUnbondings,
+                shares = lpShares,
+                showHeader = false,
+                onAdd = onAddLiquidity,
+                onRemove = onRemoveLiquidity,
+            )
+        } else {
+            val empty = view.loaded && rows.isEmpty() && pendingUnbonds.isEmpty()
+            when {
+                !view.loaded -> {
+                    val shimmer = rememberEarthShimmer()
+                    repeat(2) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(vertical = 12.dp).shimmer(shimmer),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            ShimmerCircle(size = 42.dp)
+                            Spacer(Modifier.width(12.dp))
+                            Column {
+                                ShimmerRectangle(width = 110.dp, height = 14.dp)
+                                Spacer(Modifier.height(6.dp))
+                                ShimmerRectangle(width = 150.dp, height = 12.dp)
+                            }
+                        }
+                    }
+                }
+                empty -> {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        InfoHighlight(
+                            glyph = "✓",
+                            title = "Private staking",
+                            detail = "Your stake and rewards stay shielded on-chain.",
+                        )
+                        InfoHighlight(
+                            glyph = "↻",
+                            title = "Auto-compounding",
+                            detail = "Rewards compound into your validator rate each epoch.",
+                        )
+                    }
+                }
+                else -> {
+                    rows.forEachIndexed { idx, p ->
+                        if (idx > 0) EarthHorizontalDivider()
+                        StakeListRow(p, view) {
+                            if (p.retiring) Unit else if (p.retired) onWithdraw(p.denom) else opened = p.denom
+                        }
+                    }
+                    pendingUnbonds.forEachIndexed { idx, u ->
+                        if (rows.isNotEmpty() || idx > 0) EarthHorizontalDivider()
+                        UnstakingListRow(u, view)
                     }
                 }
             }
-            // One button for every check-in due: shown from a month before the oldest vintage retires.
-            if (view.loaded && canStake && privateStake.any { it.checkInDue(view.now) }) {
-                Spacer(Modifier.height(dimens.space12))
-                PillButton("Check in", onClick = onCheckIn)
-            }
-
-            Spacer(Modifier.height(dimens.space24))
-            privateStake.forEach { p ->
-                // A retiring row waits for the epoch end: nothing to tap.
-                StakeListRow(p, view) { if (p.retiring) Unit else if (p.retired) onWithdraw(p.denom) else opened = p.denom }
-            }
-            unstaking.forEach { u -> UnstakingListRow(u, view) }
-            Spacer(Modifier.height(dimens.space32))
         }
+
+        Spacer(Modifier.height(32.dp))
     }
 
-    privateStake.firstOrNull { it.denom == opened && !it.retired }?.let { p ->
+    rows.firstOrNull { it.denom == opened && !it.retired }?.let { p ->
         ValidatorStakeSheet(
             p = p,
             view = view,
@@ -215,6 +443,125 @@ fun EarnScreen(
 }
 
 @Composable
+private fun YieldHeader(
+    totalStaked: Long,
+    dailyUerth: Double,
+    stakeApr: Double?,
+    poolApr: Double?,
+    balancesVisible: Boolean,
+) {
+    val maxApr = listOfNotNull(stakeApr, poolApr).maxOrNull()
+    val aprParts = buildList {
+        if (stakeApr != null) add("${stakeApr.asPercent()} stake")
+        if (poolApr != null) add("${poolApr.asPercent()} LP")
+    }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            text = if (totalStaked > 0L && dailyUerth > 0.0) "ESTIMATED DAILY YIELD" else "EARN ON EARTH",
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 1.0.sp,
+            color = EarthColors.Text.textTertiary,
+        )
+        Spacer(Modifier.height(6.dp))
+        when {
+            totalStaked > 0L && dailyUerth > 0.0 -> {
+                Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = if (balancesVisible) "+${dailyText(dailyUerth)}" else "••••",
+                        fontSize = 40.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = EarthColors.Text.textPrimary,
+                        maxLines = 1,
+                    )
+                    Text(
+                        text = "ERTH / day",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = EarthColors.Text.textTertiary,
+                        modifier = Modifier.padding(bottom = 6.dp),
+                    )
+                }
+            }
+            maxApr != null -> {
+                Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Up to ${maxApr.asPercent()}",
+                        fontSize = 36.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = EarthColors.Text.textPrimary,
+                        maxLines = 1,
+                    )
+                    Text(
+                        text = "APR",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = EarthColors.Text.textTertiary,
+                        modifier = Modifier.padding(bottom = 5.dp),
+                    )
+                }
+            }
+            else -> {
+                Text(
+                    text = "Put capital to work",
+                    fontSize = 30.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = EarthColors.Text.textPrimary,
+                )
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (aprParts.isNotEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(EarthAccent.tint)
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                ) {
+                    Text(
+                        text = aprParts.joinToString(" · "),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = EarthAccent.ink,
+                    )
+                }
+            }
+            Text(
+                text = "Private",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = EarthColors.Text.textDisabled,
+            )
+        }
+    }
+}
+
+@Composable
+private fun InfoHighlight(glyph: String, title: String, detail: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Box(
+            modifier = Modifier.size(40.dp).background(EarthAccent.tint, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(text = glyph, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = EarthAccent.ink)
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(text = title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = EarthColors.Text.textPrimary)
+            Text(text = detail, fontSize = 13.sp, color = EarthColors.Text.textTertiary)
+        }
+    }
+}
+
+@Composable
 private fun EarnModeTab(title: String, active: Boolean, onClick: () -> Unit) {
     Column(
         modifier = Modifier
@@ -224,7 +571,8 @@ private fun EarnModeTab(title: String, active: Boolean, onClick: () -> Unit) {
     ) {
         Text(
             text = title,
-            style = EarthTypography.textMd.copy(fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold),
+            fontSize = 15.5.sp,
+            fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
             color = if (active) EarthColors.Text.textPrimary else EarthColors.Text.textDisabled,
         )
         Spacer(Modifier.height(6.dp))
@@ -242,33 +590,24 @@ data class PrivateStakeRow(
     val validator: String,
     val moniker: String,
     val derth: Long,
-    /** Its ERTH value at the live rate. */
     val valueUerth: Long,
-    /** The part of it bonded in x/staking, in uerth: what earns (StakingApr.earningPart). */
     val earningUerth: Double = valueUerth.toDouble(),
-    /** derth that may leave now. */
     val free: Long,
     val locked: Long,
-    /** The locked part's ERTH value. */
     val lockedUerth: Long = 0,
     val lockedUntil: Long?,
     val notes: Int,
     val mergeable: Boolean,
-    /** Its validator's standing; null when the list lacks it. */
     val standing: StakeRound.Standing? = null,
     val commission: Double = 0.0,
-    /** The stake denom (derth/<validator>[/<YYYYMM>]): the row's key. */
     val denom: String = network.erth.wallet.privacy.PrivacyWallet.derthDenom(validator),
-    /** When its vintage retires (or retired), unix seconds; 0 unknown (no vintages yet). */
     val retiresAt: Long = 0,
-    /** Its vintage has retired: it earns nothing and is only withdrawn. */
     val retired: Boolean = false,
-    /** Retired, not booked yet: nothing to do until [withdrawFrom] (the next epoch end; 0 unknown). */
     val retiring: Boolean = false,
     val withdrawFrom: Long = 0,
 ) {
-    /** Within a month of its retirement: the row warns and Check in shows. */
-    fun checkInDue(now: Long): Boolean = !retired && retiresAt > 0 && now >= retiresAt - network.erth.wallet.privacy.Vintages.CHECK_IN_LEAD_SECONDS
+    /** Within 3 months of its retirement: the row warns and the check-in strip shows. */
+    fun checkInDue(now: Long): Boolean = !retired && retiresAt > 0 && now >= retiresAt - Vintages.CHECK_IN_LEAD_SECONDS
 }
 
 /** An undelegation on its way back: the chain pays it, nothing to do. */
@@ -277,7 +616,6 @@ data class UnstakingRow(
     val validator: String,
     val moniker: String,
     val valueUerth: Long,
-    /** About when it is paid (unix seconds); null when unknown. */
     val dueBy: Long?,
 )
 
@@ -285,15 +623,9 @@ data class UnstakingRow(
 internal class StakeView(val state: EarnUiState?, val now: Long, val visible: Boolean, val loaded: Boolean) {
     fun amount(uerth: Long): String = if (visible) stakeAmount(uerth) else "••••"
 
-    /** The validator's rate after its commission; null when unknown or it earns nothing now. */
     fun apr(p: PrivateStakeRow): Double? =
         if (p.retired || p.standing?.earns == false) null else state?.let { StakingApr.forValidator(it.totalBondedUerth, p.commission) }
 
-    /**
-     * What the whole stake earns over its value: idle stake counts at zero,
-     * so a jailed validator pulls the figure down as it does the daily one,
-     * and only the bonded part earns. Null without earning stake.
-     */
     fun blendedApr(rows: List<PrivateStakeRow>): Double? {
         val total = rows.sumOf { it.valueUerth.toDouble() }
         if (total <= 0) return null
@@ -302,7 +634,6 @@ internal class StakeView(val state: EarnUiState?, val now: Long, val visible: Bo
     }
 }
 
-/** A picker row's line: the validator's rate after its commission, then the commission. */
 internal fun validatorDetail(totalBondedUerth: Long, commission: Double): String {
     val cut = "${"%.0f".format(commission * 100)}% commission"
     return StakingApr.forValidator(totalBondedUerth, commission)?.let { "${it.asPercent()} APR · $cut" } ?: cut
@@ -310,72 +641,21 @@ internal fun validatorDetail(totalBondedUerth: Long, commission: Double): String
 
 internal enum class StakeStatus { EARNING, IDLE }
 
-/** The row's dot. */
 internal val PrivateStakeRow.status: StakeStatus
     get() = if (retired || standing?.earns == false) StakeStatus.IDLE else StakeStatus.EARNING
 
-/**
- * The row's one line: "Earning · check in by Oct 31, 2027"; within a month
- * of it, "Check in by Oct 31, 2027" (warning); retiring (past it, until the
- * epoch end books it), "Retiring · withdraw from Nov 2, 2026"; retired, "Not
- * earning since Nov 1, 2026 · Withdraw". Null before vintages (nothing to say).
- */
-private fun PrivateStakeRow.vintageLine(now: Long): Pair<String, Boolean>? = when {
-    retiresAt <= 0 -> null
+/** Row subtitle: shows check-in warning ONLY within 3 months of retirement; otherwise shows live APR or standing. */
+private fun PrivateStakeRow.ledgerDetail(view: StakeView): Pair<String, Boolean> = when {
     retiring -> (if (withdrawFrom > 0) "Retiring · withdraw from ${longDay(withdrawFrom)}" else "Retiring · withdraw soon") to false
     retired -> "Not earning since ${longDay(retiresAt)} · Withdraw" to false
-    checkInDue(now) -> "Check in by ${longDay(retiresAt)}" to true
-    standing?.earns == false -> "${standing.label} · check in by ${longDay(retiresAt)}" to false
-    else -> "Earning · check in by ${longDay(retiresAt)}" to false
-}
-
-/** The big number, "ERTH" under it, and at most one short line. */
-@Composable
-private fun StakeHero(view: StakeView, rows: List<PrivateStakeRow>, empty: Boolean) {
-    val total = Amounts.satSum(rows) { it.valueUerth }
-    Column(Modifier.fillMaxWidth().padding(top = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        when {
-            !view.loaded -> Box(Modifier.shimmer(rememberEarthShimmer())) { ShimmerRectangle(width = 160.dp, height = 48.dp) }
-            !view.visible -> Text("-----", style = EarthTypography.header2.copy(fontWeight = FontWeight.SemiBold), color = EarthColors.Text.textPrimary)
-            else -> SplitAmount(
-                formatUerth(total),
-                wholeWeight = FontWeight.SemiBold,
-                fracStyle = EarthTypography.textXs.copy(fontWeight = FontWeight.SemiBold),
-                fracColor = EarthColors.Text.textPrimary,
-            )
-        }
-        Text("ERTH staked", style = EarthTypography.textMd, color = EarthColors.Text.textTertiary)
-        if (view.loaded) heroLine(view, rows, total, empty)?.let { (text, color) ->
-            Spacer(Modifier.height(10.dp))
-            Text(text, style = EarthTypography.textMd.copy(fontSize = 15.sp), fontWeight = FontWeight.SemiBold, color = color)
-        }
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = "Auto-compounding · private rewards",
-            style = EarthTypography.textXs.copy(fontSize = 13.sp),
-            color = EarthColors.Text.textDisabled,
-        )
+    checkInDue(view.now) -> "Check in by ${longDay(retiresAt)}" to true
+    standing?.earns == false -> standing.label to false
+    else -> {
+        val rate = view.apr(this)
+        (if (rate != null) "Earning · ${rate.asPercent()} APR" else "Earning") to false
     }
 }
 
-/** What it earns a day, and at what rate. A rate is not private, so it stays with balances hidden. */
-@Composable
-private fun heroLine(view: StakeView, rows: List<PrivateStakeRow>, total: Long, empty: Boolean): Pair<String, Color>? {
-    if (total == 0L) {
-        if (!empty) return null
-        val base = view.state?.let { StakingApr.base(it.totalBondedUerth) }
-            ?: return "Earn by staking ERTH" to EarthColors.Text.textTertiary
-        return "Earn up to ${base.asPercent()} APR" to EarthAccent.ink
-    }
-    // On the bonded part only: the rewards in the value earn nothing.
-    val daily = rows.sumOf { it.earningUerth * (view.apr(it) ?: 0.0) / 365 }
-    val apr = view.blendedApr(rows)
-    if (daily <= 0 || apr == null) return "Not earning" to EarthColors.Text.textTertiary
-    val rate = "${apr.asPercent()} APR"
-    return (if (view.visible) "+${dailyText(daily)} ERTH / day · $rate" else rate) to EarthAccent.ink
-}
-
-/** Green earning, grey not earning. */
 @Composable
 internal fun StatusDot(status: StakeStatus, size: Dp = 8.dp) {
     Box(
@@ -389,9 +669,8 @@ internal fun StatusDot(status: StakeStatus, size: Dp = 8.dp) {
     )
 }
 
-/** A validator's initial on the accent: validators have no logos. */
 @Composable
-internal fun ValidatorMark(moniker: String, muted: Boolean = false, size: Dp = 44.dp) {
+internal fun ValidatorMark(moniker: String, muted: Boolean = false, size: Dp = 42.dp) {
     Box(
         Modifier
             .size(size)
@@ -407,9 +686,9 @@ internal fun ValidatorMark(moniker: String, muted: Boolean = false, size: Dp = 4
     }
 }
 
-/** A validator you are staked with (one vintage): initial, name and dot, its vintage line, amount. Tapping opens its sheet, or a retired row's withdrawal. */
 @Composable
 private fun StakeListRow(p: PrivateStakeRow, view: StakeView, onClick: () -> Unit) {
+    val (detailText, warn) = p.ledgerDetail(view)
     Row(
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -418,28 +697,49 @@ private fun StakeListRow(p: PrivateStakeRow, view: StakeView, onClick: () -> Uni
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(p.moniker, style = EarthTypography.textMd, fontWeight = FontWeight.SemiBold, color = EarthColors.Text.textPrimary, maxLines = 1,
-                    modifier = Modifier.weight(1f, fill = false))
+                Text(
+                    p.moniker,
+                    fontSize = 15.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = EarthColors.Text.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
                 Spacer(Modifier.width(6.dp))
                 StatusDot(p.status)
             }
-            p.vintageLine(view.now)?.let { (text, warn) ->
-                Text(text, style = EarthTypography.textSm, maxLines = 1,
-                    fontWeight = if (warn || p.retired) FontWeight.SemiBold else FontWeight.Normal,
-                    color = when {
-                        warn -> EarthAccent.warnInk
-                        p.retired -> EarthAccent.ink
-                        else -> EarthColors.Text.textTertiary
-                    })
-            }
+            Text(
+                detailText,
+                fontSize = 13.sp,
+                maxLines = 1,
+                fontWeight = if (warn || p.retired) FontWeight.SemiBold else FontWeight.Normal,
+                color = when {
+                    warn -> EarthAccent.warnInk
+                    p.retired -> EarthAccent.ink
+                    else -> EarthColors.Text.textTertiary
+                },
+            )
         }
         Spacer(Modifier.width(8.dp))
-        Text(view.amount(p.valueUerth), style = EarthTypography.textMd.copy(fontSize = 17.sp), fontWeight = FontWeight.SemiBold,
-            color = EarthColors.Text.textPrimary, maxLines = 1)
+        Column(horizontalAlignment = Alignment.End) {
+            Text(
+                view.amount(p.valueUerth),
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (p.retired) EarthColors.Text.textTertiary else EarthColors.Text.textPrimary,
+                maxLines = 1,
+            )
+            Text(
+                "ERTH",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = EarthColors.Text.textDisabled,
+            )
+        }
     }
 }
 
-/** "Unstaking · Oct 28" and the amount: the chain pays it, nothing to do. */
 @Composable
 private fun UnstakingListRow(u: UnstakingRow, view: StakeView) {
     val unbonding = view.state?.unbondingSeconds
@@ -449,7 +749,7 @@ private fun UnstakingListRow(u: UnstakingRow, view: StakeView) {
         else -> "Soon"
     }
     Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(44.dp).background(EarthColors.Surfaces.bgTertiary, CircleShape), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(42.dp).background(EarthColors.Surfaces.bgSecondary, CircleShape), contentAlignment = Alignment.Center) {
             Image(
                 painter = painterResource(R.drawable.ic_clock),
                 contentDescription = null,
@@ -458,14 +758,51 @@ private fun UnstakingListRow(u: UnstakingRow, view: StakeView) {
             )
         }
         Spacer(Modifier.width(12.dp))
-        Text("Unstaking · $whenText", style = EarthTypography.textMd, fontWeight = FontWeight.Medium,
-            color = EarthColors.Text.textSecondary, maxLines = 1, modifier = Modifier.weight(1f))
-        Text(view.amount(u.valueUerth), style = EarthTypography.textMd.copy(fontSize = 17.sp), fontWeight = FontWeight.SemiBold,
-            color = EarthColors.Text.textTertiary, maxLines = 1)
+        Column(Modifier.weight(1f)) {
+            Text(
+                "Unstaking · $whenText",
+                fontSize = 15.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = EarthColors.Text.textSecondary,
+                maxLines = 1,
+            )
+            Text(
+                "Arrives automatically",
+                fontSize = 13.sp,
+                color = EarthColors.Text.textTertiary,
+                maxLines = 1,
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        Column(horizontalAlignment = Alignment.End) {
+            Text(
+                view.amount(u.valueUerth),
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = EarthColors.Text.textTertiary,
+                maxLines = 1,
+            )
+            Text(
+                "ERTH",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = EarthColors.Text.textDisabled,
+            )
+        }
     }
 }
 
-/** ERTH to at most three decimals, as the cards show it. */
+private fun compactWhole(units: Long): String {
+    val whole = units / 1_000_000.0
+    return when {
+        whole >= 1_000_000_000 -> "%.1fB".format(whole / 1_000_000_000)
+        whole >= 10_000_000 -> "%.1fM".format(whole / 1_000_000)
+        whole >= 1000 -> "%,.0f".format(whole)
+        whole == 0.0 -> "0"
+        else -> stakeAmount(units)
+    }
+}
+
 internal fun stakeAmount(uerth: Long): String {
     val whole = uerth / 1_000_000
     val frac = ((uerth % 1_000_000) / 1_000).toString().padStart(3, '0').trimEnd('0')
@@ -476,25 +813,22 @@ private fun dailyText(uerth: Double): String {
     val erth = uerth / 1_000_000
     return when {
         erth >= 100 -> "%,.0f".format(erth)
-        erth >= 1 -> "%.1f".format(erth)
+        erth >= 1 -> "%.2f".format(erth)
         erth >= 0.001 -> "%.3f".format(erth)
         else -> "<0.001"
     }
 }
 
-/** A payout or window date: "Oct 28, 6:00 AM". */
 internal fun day(unix: Long): String {
     val pattern = android.text.format.DateFormat.getBestDateTimePattern(java.util.Locale.getDefault(), "MMMdjmm")
     return java.text.SimpleDateFormat(pattern, java.util.Locale.getDefault()).format(java.util.Date(unix * 1000))
 }
 
-/** A vintage date: "Oct 31, 2027". */
 internal fun longDay(unix: Long): String {
     val pattern = android.text.format.DateFormat.getBestDateTimePattern(java.util.Locale.getDefault(), "MMMdyyyy")
     return java.text.SimpleDateFormat(pattern, java.util.Locale.getDefault()).format(java.util.Date(unix * 1000))
 }
 
-/** A payout date: "Oct 28". */
 internal fun shortDay(unix: Long): String {
     val pattern = android.text.format.DateFormat.getBestDateTimePattern(java.util.Locale.getDefault(), "MMMd")
     return java.text.SimpleDateFormat(pattern, java.util.Locale.getDefault()).format(java.util.Date(unix * 1000))

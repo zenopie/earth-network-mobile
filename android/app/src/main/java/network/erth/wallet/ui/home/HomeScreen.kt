@@ -105,6 +105,7 @@ fun HomeScreen(
     onActivity: (ActivityEntry) -> Unit,
     onReceive: () -> Unit,
     onSend: () -> Unit,
+    onSwap: () -> Unit,
     onClaimAnml: () -> Unit,
     /** Starts the passport scan, for a wallet with no registration yet. */
     onRegister: () -> Unit,
@@ -164,6 +165,7 @@ fun HomeScreen(
             modifier = Modifier.padding(horizontal = 20.dp),
             onReceive = onReceive,
             onSend = onSend,
+            onSwap = onSwap,
             onClaimAnml = onClaimAnml,
             onRegister = onRegister,
             anmlClaimableAt = anmlClaimableAt,
@@ -301,6 +303,7 @@ enum class HomePanel { Activity, Portfolio }
 private fun HomeActions(
     onReceive: () -> Unit,
     onSend: () -> Unit,
+    onSwap: () -> Unit,
     onClaimAnml: () -> Unit,
     onRegister: () -> Unit,
     anmlClaimableAt: Long?,
@@ -332,16 +335,86 @@ private fun HomeActions(
                 ),
             )
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            EarthBigIconButton(
+        // Wallet Option D — Tactile Squircle Actions: Send (Obsidian), Receive (White Hairline), Swap (Mist Emerald).
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            WalletActionTile(
+                label = "Send",
+                symbol = "↑",
+                style = WalletTileStyle.Obsidian,
+                onClick = onSend,
                 modifier = Modifier.weight(1f),
-                state = BigIconButtonState(stringRes("Receive"), onClick = onReceive),
             )
-            EarthBigIconButton(
+            WalletActionTile(
+                label = "Receive",
+                symbol = "↓",
+                style = WalletTileStyle.WhiteHairline,
+                onClick = onReceive,
                 modifier = Modifier.weight(1f),
-                state = BigIconButtonState(stringRes("Send"), onClick = onSend, dark = true),
+            )
+            WalletActionTile(
+                label = "Swap",
+                symbol = "⇄",
+                style = WalletTileStyle.MistEmerald,
+                onClick = onSwap,
+                modifier = Modifier.weight(1f),
             )
         }
+    }
+}
+
+private enum class WalletTileStyle { Obsidian, WhiteHairline, MistEmerald }
+
+@Composable
+private fun WalletActionTile(
+    label: String,
+    symbol: String,
+    style: WalletTileStyle,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val shape = RoundedCornerShape(20.dp)
+    val bg = when (style) {
+        WalletTileStyle.Obsidian -> Color(0xFF111315)
+        WalletTileStyle.WhiteHairline -> EarthColors.Surfaces.bgPrimary
+        WalletTileStyle.MistEmerald -> EarthColors.Surfaces.bgSecondary
+    }
+    val iconColor = when (style) {
+        WalletTileStyle.Obsidian -> Color.White
+        WalletTileStyle.WhiteHairline -> EarthColors.Text.textPrimary
+        WalletTileStyle.MistEmerald -> EarthAccent.ink
+    }
+    val labelColor = when (style) {
+        WalletTileStyle.Obsidian -> Color.White
+        WalletTileStyle.WhiteHairline, WalletTileStyle.MistEmerald -> EarthColors.Text.textPrimary
+    }
+
+    Column(
+        modifier = modifier
+            .height(74.dp)
+            .clip(shape)
+            .background(bg, shape)
+            .then(
+                if (style == WalletTileStyle.WhiteHairline) {
+                    Modifier.border(1.dp, EarthColors.Surfaces.strokeSecondary, shape)
+                } else {
+                    Modifier
+                }
+            )
+            .clickable(onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Text(
+            text = symbol,
+            style = EarthTypography.textLg.copy(fontWeight = FontWeight.Bold),
+            color = iconColor,
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = label,
+            style = EarthTypography.textXs.copy(fontWeight = FontWeight.SemiBold),
+            color = labelColor,
+        )
     }
 }
 
