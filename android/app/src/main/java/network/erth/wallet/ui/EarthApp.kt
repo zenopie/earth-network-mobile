@@ -103,6 +103,7 @@ fun EarthApp(
     val nav = rememberEarthNavController()
     var balancesVisible by remember { mutableStateOf(true) }
     var activeWebAppUrl by remember { mutableStateOf<String?>(null) }
+    var activeWebAppCurrentUrl by remember { mutableStateOf<String?>(null) }
     var activeWebAppTitle by remember { mutableStateOf<String?>(null) }
     var webAppVisible by remember { mutableStateOf(false) }
     var webAppSessionId by remember { mutableIntStateOf(0) }
@@ -228,6 +229,7 @@ fun EarthApp(
         tx.dismissResult()
         webAppVisible = false
         activeWebAppUrl = null
+        activeWebAppCurrentUrl = null
         activeWebAppTitle = null
         webAppSessionId++
         receiveShownAddress = ""
@@ -236,10 +238,11 @@ fun EarthApp(
     }
 
     val revokeWebAppOrigin: (String?) -> Unit = { revokedOrigin ->
-        val activeUrl = activeWebAppUrl
+        val activeUrl = activeWebAppCurrentUrl ?: activeWebAppUrl
         if (activeUrl != null && (revokedOrigin == null || WebAppPermissions.safeOrigin(activeUrl) == revokedOrigin)) {
             webAppVisible = false
             activeWebAppUrl = null
+            activeWebAppCurrentUrl = null
             activeWebAppTitle = null
             webAppSessionId++
         }
@@ -269,6 +272,7 @@ fun EarthApp(
         tx.dismissResult()
         webAppVisible = false
         activeWebAppUrl = null
+        activeWebAppCurrentUrl = null
         activeWebAppTitle = null
         webAppSessionId++
         receiveShownAddress = ""
@@ -427,7 +431,7 @@ fun EarthApp(
             // half-entered on the screen above it.
             if (nav.current is EarthRoute.Tab) {
                 Column(modifier = Modifier.fillMaxWidth().background(EarthColors.Surfaces.bgPrimary)) {
-                    val minimizedUrl = activeWebAppUrl
+                    val minimizedUrl = activeWebAppCurrentUrl ?: activeWebAppUrl
                     if (minimizedUrl != null && !webAppVisible) {
                         val host = (runCatching { Uri.parse(minimizedUrl).host }.getOrNull() ?: minimizedUrl)
                             .removePrefix("www.")
@@ -438,6 +442,7 @@ fun EarthApp(
                             onClose = {
                                 webAppVisible = false
                                 activeWebAppUrl = null
+                                activeWebAppCurrentUrl = null
                                 activeWebAppTitle = null
                                 webAppSessionId++
                             },
@@ -521,16 +526,18 @@ fun EarthApp(
                     if (activeWebAppUrl != url) {
                         webAppSessionId++
                         activeWebAppUrl = url
+                        activeWebAppCurrentUrl = url
                         activeWebAppTitle = null
                     }
                     webAppVisible = true
                 },
-                activeWebAppUrl = activeWebAppUrl,
+                activeWebAppUrl = activeWebAppCurrentUrl ?: activeWebAppUrl,
                 activeWebAppTitle = activeWebAppTitle,
                 onResumeWebApp = { webAppVisible = true },
                 onCloseWebApp = {
                     webAppVisible = false
                     activeWebAppUrl = null
+                    activeWebAppCurrentUrl = null
                     activeWebAppTitle = null
                     webAppSessionId++
                 },
@@ -573,6 +580,7 @@ fun EarthApp(
                 personalState = { personal },
                 onRefreshWallet = { refresh.loaded() },
                 onPageChanged = { newUrl, title ->
+                    if (newUrl.isNotBlank()) activeWebAppCurrentUrl = newUrl
                     if (title.isNotBlank()) activeWebAppTitle = title
                 },
                 onVoteCaretaker = {
@@ -584,6 +592,7 @@ fun EarthApp(
                 onClose = {
                     webAppVisible = false
                     activeWebAppUrl = null
+                    activeWebAppCurrentUrl = null
                     activeWebAppTitle = null
                     webAppSessionId++
                 },
