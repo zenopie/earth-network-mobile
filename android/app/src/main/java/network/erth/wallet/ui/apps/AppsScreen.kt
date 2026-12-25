@@ -74,6 +74,7 @@ fun AppsScreen(
     walletId: String,
     onOpenUrl: (String) -> Unit,
     modifier: Modifier = Modifier,
+    onRevoked: (origin: String) -> Unit = {},
 ) {
     val context = LocalContext.current
     val keyboard = LocalSoftwareKeyboardController.current
@@ -318,7 +319,10 @@ fun AppsScreen(
                             color = EarthColors.Text.textError,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
-                                .clickable { WebAppPermissions.revoke(context, walletId, grant.origin) }
+                                .clickable {
+                                    WebAppPermissions.revoke(context, walletId, grant.origin)
+                                    onRevoked(grant.origin)
+                                }
                                 .padding(horizontal = 6.dp, vertical = 4.dp),
                         )
                     }

@@ -713,7 +713,7 @@ fun InWalletBrowserOverlay(
                     DeckCircleAction(
                         iconRes = R.drawable.ic_public,
                         label = "Browser",
-                        enabled = true,
+                        enabled = origin != null,
                         destructive = false,
                         bg = pillBg,
                         redBg = sheetRedBg,
@@ -723,8 +723,10 @@ fun InWalletBrowserOverlay(
                         modifier = Modifier.weight(1f),
                     ) {
                         showMenuSheet = false
-                        runCatching {
-                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(currentUrl)))
+                        if (WebAppPermissions.safeOrigin(currentUrl) != null) {
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(currentUrl)))
+                            }
                         }
                     }
                     DeckCircleAction(
@@ -757,6 +759,7 @@ fun InWalletBrowserOverlay(
                             modifier = Modifier.weight(1f),
                         ) {
                             WebAppPermissions.revoke(context, walletId, origin)
+                            bridge.emitAccountsChanged(null)
                             showMenuSheet = false
                         }
                     } else {

@@ -380,7 +380,7 @@ fun UnlockGate(
     error: String?,
     lockoutMessage: String?,
     modifier: Modifier = Modifier,
-    onForgetVault: () -> Unit = {},
+    onForgetVault: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val activity = context as? FragmentActivity
@@ -389,7 +389,7 @@ fun UnlockGate(
     }
     var confirmingRestore by remember { mutableStateOf(false) }
 
-    if (confirmingRestore) {
+    if (confirmingRestore && onForgetVault != null) {
         AlertDialog(
             onDismissRequest = { confirmingRestore = false },
             title = { Text("Remove this wallet from the device?") },
@@ -449,7 +449,7 @@ fun UnlockGate(
             lockoutMessage = lockoutMessage,
             prompt = "Enter your PIN, then confirm",
             biometricsInvalidated = biometricsInvalidated,
-            onRestoreFromPhrase = { confirmingRestore = true },
+            onRestoreFromPhrase = onForgetVault?.let { { confirmingRestore = true } },
             modifier = modifier,
         )
 
@@ -458,7 +458,7 @@ fun UnlockGate(
             error = error,
             lockoutMessage = lockoutMessage,
             biometricsInvalidated = biometricsInvalidated,
-            onRestoreFromPhrase = { confirmingRestore = true },
+            onRestoreFromPhrase = onForgetVault?.let { { confirmingRestore = true } },
             modifier = modifier,
         )
     }
@@ -477,7 +477,7 @@ private fun BiometricUnlockScreen(
     error: String?,
     lockoutMessage: String?,
     biometricsInvalidated: Boolean = false,
-    onRestoreFromPhrase: () -> Unit = {},
+    onRestoreFromPhrase: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val dimens = EarthTheme.dimens
@@ -525,7 +525,7 @@ private fun BiometricUnlockScreen(
         )
 
         Spacer(Modifier.weight(1f))
-        if (biometricsInvalidated) {
+        if (biometricsInvalidated && onRestoreFromPhrase != null) {
             Text(
                 text = "Restore from recovery phrase",
                 style = EarthTypography.textMd,
@@ -535,7 +535,7 @@ private fun BiometricUnlockScreen(
                     .clickable(onClick = onRestoreFromPhrase)
                     .padding(vertical = 8.dp, horizontal = 12.dp),
             )
-        } else {
+        } else if (!biometricsInvalidated) {
             EarthButton(
                 onClick = onUnlock,
                 enabled = !locked,

@@ -107,6 +107,7 @@ internal fun PrivacyWallet.unshieldImpl(receiver: String, denom: String, amount:
     PrivateMsgs.moduleAccountOf(network.erth.wallet.crypto.Bech32.decode(receiver))?.let {
         throw IllegalArgumentException("$receiver is the $it module account; it cannot receive an unshield")
     }
+    require(denom != "uanml") { "ANML is shielded-only and cannot be unshielded." }
     require(!denom.startsWith(LP_PREFIX)) { "LP shares leave the pool only by a withdrawal" }
     require(!feeFromAmount || denom == FEE) { "only an ERTH unshield pays its fee from the amount" }
     // The memo (an exchange's deposit tag) is bound by the sighash.

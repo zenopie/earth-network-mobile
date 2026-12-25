@@ -246,6 +246,8 @@ class WalletFlowTest {
         assertTrue("the unused ERTH is refunded: spent $spent", spent in 800_000..810_000)
         // Shares cannot be unshielded, only withdrawn.
         assertThrows(IllegalArgumentException::class.java) { a.unshield(receiver, "dexlp/1", shares) }
+        // ANML is shielded-only and cannot be unshielded.
+        assertThrows(IllegalArgumentException::class.java) { a.unshield(receiver, "uanml", 100_000) }
         // Withdraw half; both legs are notes at maturity.
         val e0 = bal(a, "uerth"); val t0 = bal(a, "uanml")
         a.removeLiquidityShielded(1, "uanml", shares / 2)

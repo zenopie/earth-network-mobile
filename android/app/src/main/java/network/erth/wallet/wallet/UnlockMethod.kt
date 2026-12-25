@@ -38,7 +38,7 @@ enum class UnlockMethod {
             }.getOrDefault(PIN)
 
         fun set(context: Context, method: UnlockMethod) {
-            prefs(context).edit().putString(KEY, method.name).apply()
+            prefs(context).edit().putString(KEY, method.name).commit()
         }
 
         /**

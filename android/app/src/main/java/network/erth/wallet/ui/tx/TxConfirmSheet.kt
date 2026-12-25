@@ -149,10 +149,7 @@ fun TxConfirmSheet(
                 modifier = Modifier.fillMaxWidth().padding(vertical = dimens.space4),
             )
         }
-        val hasNetworkFeeRow = details.rows.any { it.first.startsWith("Network fee", ignoreCase = true) }
-        if (!hasNetworkFeeRow) {
-            EarthDetailRow(if (details.shielded) "Network fee (about)" else "Network fee", formatErth(details.feeUerth))
-        }
+        EarthDetailRow(if (details.shielded) "Network fee (about)" else "Network fee", formatErth(details.feeUerth))
         EarthDetailRow(if (details.shielded) "Shielded balance" else "Balance", formatErth(details.balanceUerth))
 
         if (!funded) {

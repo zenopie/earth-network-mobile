@@ -50,6 +50,7 @@ import network.erth.wallet.ui.theme.EarthTheme
 fun ConnectionsScreen(
     walletId: String,
     modifier: Modifier = Modifier,
+    onRevoked: (origin: String?) -> Unit = {},
 ) {
     val context = LocalContext.current
     val dimens = EarthTheme.dimens
@@ -115,7 +116,10 @@ fun ConnectionsScreen(
                 }
                 ConnectionRow(
                     grant = grant,
-                    onDisconnect = { WebAppPermissions.revoke(context, walletId, grant.origin) },
+                    onDisconnect = {
+                        WebAppPermissions.revoke(context, walletId, grant.origin)
+                        onRevoked(grant.origin)
+                    },
                 )
             }
         }
@@ -128,7 +132,10 @@ fun ConnectionsScreen(
             ) {
                 EarthButton(
                     text = "Disconnect all",
-                    onClick = { WebAppPermissions.revokeWallet(context, walletId) },
+                    onClick = {
+                        WebAppPermissions.revokeWallet(context, walletId)
+                        onRevoked(null)
+                    },
                     modifier = Modifier.fillMaxWidth(),
                     colors = EarthButtonDefaults.secondaryColors(borderColor = Color.Unspecified),
                 )

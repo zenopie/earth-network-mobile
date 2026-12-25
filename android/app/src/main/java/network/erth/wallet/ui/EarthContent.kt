@@ -97,6 +97,7 @@ internal class EarthRouteEnv(
     val balancesVisible: Boolean,
     val onOpenUrl: (String) -> Unit,
     val onCloseWebApp: () -> Unit,
+    val onRevokeWebApp: (String?) -> Unit,
     val onLock: () -> Unit,
     val scannedSendRecipient: String?,
     val onScannedSendConsumed: () -> Unit,
@@ -170,6 +171,7 @@ internal fun EarthContent(
     activeWebAppTitle: String?,
     onResumeWebApp: () -> Unit,
     onCloseWebApp: () -> Unit,
+    onRevokeWebApp: (String?) -> Unit,
     onLock: () -> Unit,
     scannedSendRecipient: String?,
     onScannedSendConsumed: () -> Unit,
@@ -243,6 +245,7 @@ internal fun EarthContent(
         balancesVisible = balancesVisible,
         onOpenUrl = onOpenUrl,
         onCloseWebApp = onCloseWebApp,
+        onRevokeWebApp = onRevokeWebApp,
         onLock = onLock,
         scannedSendRecipient = scannedSendRecipient,
         onScannedSendConsumed = onScannedSendConsumed,
@@ -301,6 +304,7 @@ internal fun EarthContent(
         EarthRoute.Apps -> network.erth.wallet.ui.apps.AppsScreen(
             walletId = loaded.address,
             onOpenUrl = onOpenWebApp,
+            onRevoked = onRevokeWebApp,
             modifier = inset,
         )
     }

@@ -230,7 +230,19 @@ fun EarthApp(
         activeWebAppUrl = null
         activeWebAppTitle = null
         webAppSessionId++
+        receiveShownAddress = ""
+        scannedSendRecipient = null
         SessionManager.endSession()
+    }
+
+    val revokeWebAppOrigin: (String?) -> Unit = { revokedOrigin ->
+        val activeUrl = activeWebAppUrl
+        if (activeUrl != null && (revokedOrigin == null || WebAppPermissions.safeOrigin(activeUrl) == revokedOrigin)) {
+            webAppVisible = false
+            activeWebAppUrl = null
+            activeWebAppTitle = null
+            webAppSessionId++
+        }
     }
 
     /**
@@ -259,6 +271,8 @@ fun EarthApp(
         activeWebAppUrl = null
         activeWebAppTitle = null
         webAppSessionId++
+        receiveShownAddress = ""
+        scannedSendRecipient = null
         wallet.clear()
         earn.clear()
         allocation.clear()
@@ -385,9 +399,10 @@ fun EarthApp(
                             icon = R.drawable.ic_share,
                             label = "Share address",
                             onClick = {
-                                val text = receiveShownAddress.ifEmpty {
-                                    state?.shieldedAddress?.ifEmpty { state?.address } ?: ""
-                                }
+                                val s = state ?: return@TabAction
+                                val text = receiveShownAddress
+                                    .takeIf { it == s.shieldedAddress || it == s.address }
+                                    ?: s.shieldedAddress.ifEmpty { s.address }
                                 if (text.isNotEmpty()) {
                                     val send = Intent(Intent.ACTION_SEND)
                                         .setType("text/plain")
@@ -519,6 +534,7 @@ fun EarthApp(
                     activeWebAppTitle = null
                     webAppSessionId++
                 },
+                onRevokeWebApp = revokeWebAppOrigin,
                 onLock = lockSession,
                 scannedSendRecipient = scannedSendRecipient,
                 onScannedSendConsumed = { scannedSendRecipient = null },

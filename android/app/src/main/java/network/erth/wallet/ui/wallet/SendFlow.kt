@@ -132,6 +132,8 @@ fun SendFlow(
         toShielded && !ShieldedAddress.isShielded(recipient) -> "Not a valid shielded address."
         toShielded && recipient == state.shieldedAddress -> "That is this wallet's own shielded address."
         toShielded -> null
+        fromNotes && !toShielded && !toHandle && selected.denom == "uanml" ->
+            "ANML is private-only. Send to a shielded address (erthz1…) or @handle."
         !recipient.startsWith("earth1") -> "Not a valid earth address."
         recipient.length < 39 -> "Not a valid earth address."
         runCatching { Bech32.decodeWithHrp(recipient) }.getOrNull()?.takeIf { it.hrp == "earth" }?.data?.size != 20 ->

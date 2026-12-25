@@ -130,4 +130,12 @@ class UnlockViewModel(app: Application) : AndroidViewModel(app) {
     fun reportFailure(message: String) {
         _error.value = message
     }
+
+    /** Clears transient error/lockout state (e.g. after wiping an unopenable vault). */
+    fun reset() {
+        ticker?.cancel()
+        ticker = null
+        _error.value = null
+        _lockout.value = null
+    }
 }

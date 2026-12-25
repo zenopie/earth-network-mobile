@@ -229,7 +229,6 @@ internal fun EarthWalletRoute(route: EarthRoute, env: EarthRouteEnv) {
             onSwap = { sub, onSuccess ->
                 val inSym = sub.denomIn.removePrefix("u").uppercase()
                 val outSym = sub.denomOut.removePrefix("u").uppercase()
-                val estFee = TxController.feeFor(TxController.PRIVATE_GAS_ESTIMATE)
                 tx.requestPrivate(
                     details = TxConfirmDetails(
                         action = "Swap",
@@ -242,7 +241,6 @@ internal fun EarthWalletRoute(route: EarthRoute, env: EarthRouteEnv) {
                             "Minimum (${sub.slippageLabel} slip)" to "${sub.minOut.fromBaseUnits()} $outSym",
                             "Price impact" to String.format(Locale.US, "%.2f%%", sub.priceImpact * 100.0),
                             "Pool fee" to "${sub.feeErth.fromBaseUnits()} ERTH",
-                            "Network fee (estimate)" to "${formatUerth(estFee)} ERTH, shielded",
                         ),
                     ),
                     shieldedErth = loaded.shieldedErthUerth,
@@ -300,6 +298,7 @@ internal fun EarthWalletRoute(route: EarthRoute, env: EarthRouteEnv) {
 
         EarthRoute.Connections -> ConnectionsScreen(
             walletId = loaded.address,
+            onRevoked = env.onRevokeWebApp,
             modifier = inset,
         )
 

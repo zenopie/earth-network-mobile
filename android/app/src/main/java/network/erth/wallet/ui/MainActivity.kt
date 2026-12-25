@@ -87,6 +87,7 @@ class MainActivity : FragmentActivity() {
                             lockoutMessage = lockout,
                             onForgetVault = {
                                 SessionManager.eraseLocked(this@MainActivity)
+                                unlock.reset()
                                 onboarding.recheckSetup()
                             },
                             modifier = inset,

@@ -187,8 +187,10 @@ internal fun EarthGovernRoute(route: EarthRoute, env: EarthRouteEnv) {
 
         is EarthRoute.ProposalDetail -> {
             val proposal = allocationState?.proposals?.firstOrNull { it.id == route.id }
-            var snapshotWeight by remember(route.id) { mutableStateOf<PrivacyWallet.VotePreview?>(null) }
-            LaunchedEffect(route.id, proposal?.isVoting, env.refreshVersion) {
+            var snapshotWeight by remember(route.id, loaded.address, env.privateStake > 0) {
+                mutableStateOf<PrivacyWallet.VotePreview?>(null)
+            }
+            LaunchedEffect(route.id, proposal?.isVoting, env.refreshVersion, loaded.address, env.privateStake > 0) {
                 snapshotWeight = if (proposal?.isVoting == true && env.privateStake > 0) {
                     withContext(Dispatchers.IO) {
                         runCatching { PrivacySession.wallet(env.context).stakeVoteWeight(route.id) }.getOrNull()

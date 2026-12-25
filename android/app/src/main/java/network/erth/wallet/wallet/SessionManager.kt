@@ -163,18 +163,27 @@ object SessionManager {
     }
 
     /**
-     * Erases an unopenable vault while locked (e.g. when OS biometrics were
-     * invalidated after enrolling a new fingerprint/face) so the user can
-     * return to setup and restore from their recovery phrase.
+     * Erases an unopenable vault and all local device-side wallet metadata
+     * while locked (e.g. when OS biometrics were invalidated after enrolling a
+     * new fingerprint/face) so the user can return to setup and restore from
+     * their recovery phrase with a completely clean slate.
      */
     @Synchronized
     fun eraseLocked(context: Context) {
-        softwarePrefs(context).edit().clear().commit()
-        BiometricVault.forget(context)
-        UnlockMethod.set(context, UnlockMethod.PIN)
-        UnlockAttempts.recordSuccess(context)
-        network.erth.wallet.ui.apps.WebAppPermissions.revokeAll(context)
+        val app = context.applicationContext
+        softwarePrefs(app).edit().clear().commit()
+        BiometricVault.forget(app)
+        UnlockMethod.set(app, UnlockMethod.PIN)
+        UnlockAttempts.recordSuccess(app)
+        runCatching { network.erth.wallet.privacy.sync.PrivacyStore.delete(app.filesDir, null) }
+        network.erth.wallet.ui.apps.WebAppPermissions.revokeAll(app)
+        network.erth.wallet.ui.apps.WebAppPermissions.clearRecents(app)
         network.erth.wallet.ui.apps.WebAppPermissions.clearWebViewData()
+        app.getSharedPreferences("sent_txs", Context.MODE_PRIVATE).edit().clear().commit()
+        network.erth.wallet.ui.session.ChainCache.clear(app)
+        network.erth.wallet.ui.session.OptimisticLedger.clear()
+        runCatching { network.erth.wallet.notify.Notifications.syncAnml(app, null) }
+        network.erth.wallet.chain.Explorer.forgetLookups()
         endSession()
     }
 

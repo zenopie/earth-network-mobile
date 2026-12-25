@@ -180,7 +180,7 @@ object BiometricVault {
 
     /** Forget everything, both slots. */
     fun forget(context: Context) {
-        prefs(context).edit().clear().apply()
+        prefs(context).edit().clear().commit()
         slots.forEach(::deleteKey)
     }
 
