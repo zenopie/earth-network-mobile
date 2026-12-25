@@ -289,42 +289,84 @@ fun AppsScreen(
             AppsCard {
                 grants.forEachIndexed { idx, grant ->
                     if (idx > 0) EarthHorizontalDivider()
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Box(Modifier.size(7.dp).background(EarthAccent.live, CircleShape))
-                        Column(modifier = Modifier.weight(1f)) {
+                    val autoApprovals = WebAppPermissions.activeAutoApprovals(walletId, grant.origin)
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Box(Modifier.size(7.dp).background(EarthAccent.live, CircleShape))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = grant.host,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = EarthColors.Text.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = grant.scope.label,
+                                    fontSize = 12.5.sp,
+                                    color = EarthColors.Text.textTertiary,
+                                )
+                            }
                             Text(
-                                text = grant.host,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = EarthColors.Text.textPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = grant.scope.label,
+                                text = "Disconnect",
                                 fontSize = 12.5.sp,
-                                color = EarthColors.Text.textTertiary,
+                                fontWeight = FontWeight.Medium,
+                                color = EarthColors.Text.textError,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable {
+                                        WebAppPermissions.revoke(context, walletId, grant.origin)
+                                        onRevoked(grant.origin)
+                                    }
+                                    .padding(horizontal = 6.dp, vertical = 4.dp),
                             )
                         }
-                        Text(
-                            text = "Disconnect",
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = EarthColors.Text.textError,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable {
-                                    WebAppPermissions.revoke(context, walletId, grant.origin)
-                                    onRevoked(grant.origin)
-                                }
-                                .padding(horizontal = 6.dp, vertical = 4.dp),
-                        )
+                        autoApprovals.forEach { entry ->
+                            val hoursLeft = kotlin.math.max(
+                                1,
+                                kotlin.math.ceil((entry.expiresAt - System.currentTimeMillis()) / 3_600_000.0).toInt(),
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 17.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    text = "⚡ Auto-approve ${entry.shortContract} · ${hoursLeft}h left",
+                                    fontSize = 11.5.sp,
+                                    color = EarthColors.Text.textSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Text(
+                                    text = "Revoke",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = EarthColors.Text.textError,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable {
+                                            WebAppPermissions.revokeContractAutoApprove(
+                                                context,
+                                                walletId,
+                                                grant.origin,
+                                                entry.contract,
+                                            )
+                                        }
+                                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
                     }
                 }
             }

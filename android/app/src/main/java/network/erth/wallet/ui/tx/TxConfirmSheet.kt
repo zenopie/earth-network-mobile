@@ -8,10 +8,17 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import network.erth.wallet.ui.components.EarthCodeBlock
 import network.erth.wallet.ui.components.EarthDetailRow
@@ -74,6 +81,10 @@ data class TxConfirmDetails(
      * popping up a second time (iOS build 21's registration).
      */
     val reask: String? = null,
+    /** Optional 24-hour per-contract auto-approve toggle offered on dApp contract calls. */
+    val autoApproveTitle: String? = null,
+    val autoApproveSubtitle: String? = null,
+    val onEnableAutoApprove: (() -> Unit)? = null,
 )
 
 /**
@@ -107,6 +118,7 @@ fun TxConfirmSheet(
     val colors = EarthTheme.colors
     val dimens = EarthTheme.dimens
     val funded = details.balanceUerth >= details.feeUerth
+    var enableAutoApprove by remember(details) { mutableStateOf(false) }
 
     EarthSheet(onDismiss = onDismiss) {
         Text(
@@ -189,6 +201,38 @@ fun TxConfirmSheet(
             }
         }
 
+        if (funded && details.autoApproveTitle != null && details.onEnableAutoApprove != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = dimens.space12)
+                    .background(EarthColors.Surfaces.bgTertiary, RoundedCornerShape(dimens.radiusMd))
+                    .padding(horizontal = dimens.space12, vertical = dimens.space8),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(dimens.space12),
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = details.autoApproveTitle,
+                        style = EarthTypography.textSm,
+                        fontWeight = FontWeight.SemiBold,
+                        color = EarthColors.Text.textPrimary,
+                    )
+                    details.autoApproveSubtitle?.let { sub ->
+                        Text(
+                            text = sub,
+                            style = EarthTypography.textXs,
+                            color = EarthColors.Text.textTertiary,
+                        )
+                    }
+                }
+                Switch(
+                    checked = enableAutoApprove,
+                    onCheckedChange = { enableAutoApprove = it },
+                )
+            }
+        }
+
         // weight on the buttons, not on wrappers around them. A button inside a
         // weighted Box does not inherit the width — it sizes to its label and
         // sits at the box's start, which is why these looked scattered rather
@@ -207,7 +251,12 @@ fun TxConfirmSheet(
             // through would only fail in the ante handler.
             EarthButton(
                 text = "Confirm",
-                onClick = onConfirm,
+                onClick = {
+                    if (enableAutoApprove) {
+                        details.onEnableAutoApprove?.invoke()
+                    }
+                    onConfirm()
+                },
                 enabled = funded,
                 modifier = Modifier.weight(1f),
                 colors = brandButtonColors(),

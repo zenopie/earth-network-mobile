@@ -453,7 +453,34 @@ struct InWalletBrowserView: View {
             }
             .padding(.horizontal, 12)
 
-            Spacer().frame(height: 20)
+            Spacer().frame(height: 16)
+
+            if let origin = currentOrigin {
+                let activeAuto = WebAppPermissions.shared.activeAutoApprovals(for: model.address, origin: origin)
+                if !activeAuto.isEmpty {
+                    let maxHours = activeAuto.map { max(1, Int(ceil($0.expiresAt.timeIntervalSinceNow / 3600))) }.max() ?? 1
+                    HStack(spacing: 8) {
+                        Image(systemName: "bolt.fill")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(theme.colors.accentInk)
+                        Text("Auto-approve active (\(maxHours)h left)")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(sheetFg)
+                        Spacer()
+                        Button("Turn Off") {
+                            WebAppPermissions.shared.revokeContractAutoApprove(walletID: model.address, origin: origin)
+                        }
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(sheetRed)
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(sheetPillBg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 12)
+                }
+            }
 
             Rectangle()
                 .fill(sheetBorder)

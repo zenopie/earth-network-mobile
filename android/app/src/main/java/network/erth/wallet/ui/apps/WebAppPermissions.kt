@@ -40,12 +40,26 @@ data class RecentSite(
     val host: String get() = runCatching { Uri.parse(urlString).host }.getOrNull() ?: urlString
 }
 
+data class ContractAutoApprove(
+    val walletId: String,
+    val origin: String,
+    val contract: String,
+    val grantedAt: Long,
+    val expiresAt: Long,
+) {
+    val host: String get() = runCatching { Uri.parse(origin).host }.getOrNull() ?: origin
+    val shortContract: String
+        get() = if (contract.length > 16) "${contract.take(10)}…${contract.takeLast(6)}" else contract
+}
+
 /** Wallet- and origin-scoped permission & recent-site persistence for Earth Wallet's in-wallet dApp browser. */
 object WebAppPermissions {
     private const val PREFS = "earth_wallet_webapp_v1"
     // v2 keys grants by (walletId, origin); legacy v1 unscoped grants are intentionally not migrated.
     private const val KEY_GRANTS = "grants_v2"
     private const val KEY_RECENTS = "recents"
+    private const val KEY_AUTO_APPROVE = "auto_approve_v1"
+    const val AUTO_APPROVE_DURATION_MS = 24L * 60L * 60L * 1000L
 
     private var loaded = false
 
@@ -53,6 +67,9 @@ object WebAppPermissions {
         private set
 
     var recents: List<RecentSite> by mutableStateOf(emptyList())
+        private set
+
+    var contractAutoApprovals: List<ContractAutoApprove> by mutableStateOf(emptyList())
         private set
 
     private fun normalizeWalletId(walletId: String): String = walletId.trim().lowercase()
@@ -86,6 +103,28 @@ object WebAppPermissions {
                     urlString = o.getString("urlString"),
                     title = o.optString("title", ""),
                     visitedAt = o.optLong("visitedAt", 0L),
+                )
+            }
+        }.getOrDefault(emptyList())
+
+        val now = System.currentTimeMillis()
+        contractAutoApprovals = runCatching {
+            val arr = JSONArray(prefs.getString(KEY_AUTO_APPROVE, "[]") ?: "[]")
+            (0 until arr.length()).mapNotNull { i ->
+                val o = arr.getJSONObject(i)
+                val wid = normalizeWalletId(o.optString("walletId", ""))
+                val origin = o.optString("origin", "")
+                val contract = o.optString("contract", "")
+                val expiresAt = o.optLong("expiresAt", 0L)
+                if (wid.isEmpty() || origin.isEmpty() || contract.isEmpty() || expiresAt <= now) {
+                    return@mapNotNull null
+                }
+                ContractAutoApprove(
+                    walletId = wid,
+                    origin = origin,
+                    contract = contract,
+                    grantedAt = o.optLong("grantedAt", 0L),
+                    expiresAt = expiresAt,
                 )
             }
         }.getOrDefault(emptyList())
@@ -133,7 +172,9 @@ object WebAppPermissions {
         val wid = normalizeWalletId(walletId)
         if (wid.isEmpty()) return
         grants = grants.filterNot { it.walletId == wid && it.origin == origin }
+        contractAutoApprovals = contractAutoApprovals.filterNot { it.walletId == wid && it.origin == origin }
         saveGrants(context)
+        saveAutoApprovals(context)
     }
 
     fun revokeWallet(context: Context, walletId: String) {
@@ -141,13 +182,71 @@ object WebAppPermissions {
         val wid = normalizeWalletId(walletId)
         if (wid.isEmpty()) return
         grants = grants.filterNot { it.walletId == wid }
+        contractAutoApprovals = contractAutoApprovals.filterNot { it.walletId == wid }
         saveGrants(context)
+        saveAutoApprovals(context)
     }
 
     fun revokeAll(context: Context) {
         init(context)
         grants = emptyList()
+        contractAutoApprovals = emptyList()
         saveGrants(context)
+        saveAutoApprovals(context)
+    }
+
+    fun activeAutoApprovals(walletId: String, origin: String? = null): List<ContractAutoApprove> {
+        val wid = normalizeWalletId(walletId)
+        if (wid.isEmpty()) return emptyList()
+        val now = System.currentTimeMillis()
+        return contractAutoApprovals.filter { item ->
+            item.walletId == wid && item.expiresAt > now && (origin == null || item.origin == origin)
+        }
+    }
+
+    fun isContractAutoApproved(context: Context, walletId: String, origin: String, contract: String): Boolean {
+        init(context)
+        val wid = normalizeWalletId(walletId)
+        if (wid.isEmpty() || origin.isEmpty() || contract.isEmpty()) return false
+        val now = System.currentTimeMillis()
+        val pruned = contractAutoApprovals.filter { it.expiresAt > now }
+        if (pruned.size != contractAutoApprovals.size) {
+            contractAutoApprovals = pruned
+            saveAutoApprovals(context)
+        }
+        return contractAutoApprovals.any {
+            it.walletId == wid && it.origin == origin && it.contract == contract && it.expiresAt > now
+        }
+    }
+
+    fun approveContractForDay(context: Context, walletId: String, origin: String, contract: String) {
+        init(context)
+        val wid = normalizeWalletId(walletId)
+        if (wid.isEmpty() || origin.isEmpty() || contract.isEmpty()) return
+        val now = System.currentTimeMillis()
+        val entry = ContractAutoApprove(
+            walletId = wid,
+            origin = origin,
+            contract = contract,
+            grantedAt = now,
+            expiresAt = now + AUTO_APPROVE_DURATION_MS,
+        )
+        val filtered = contractAutoApprovals.filterNot {
+            it.expiresAt <= now || (it.walletId == wid && it.origin == origin && it.contract == contract)
+        }.toMutableList()
+        filtered.add(0, entry)
+        contractAutoApprovals = filtered
+        saveAutoApprovals(context)
+    }
+
+    fun revokeContractAutoApprove(context: Context, walletId: String, origin: String, contract: String? = null) {
+        init(context)
+        val wid = normalizeWalletId(walletId)
+        if (wid.isEmpty()) return
+        contractAutoApprovals = contractAutoApprovals.filterNot { item ->
+            item.walletId == wid && item.origin == origin && (contract == null || item.contract == contract)
+        }
+        saveAutoApprovals(context)
     }
 
     /** Clears WebView cookies and HTML5 storage (localStorage / IndexedDB) on wallet deletion or forget. */
@@ -253,5 +352,21 @@ object WebAppPermissions {
         }
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit().putString(KEY_RECENTS, arr.toString()).apply()
+    }
+
+    private fun saveAutoApprovals(context: Context) {
+        val arr = JSONArray()
+        contractAutoApprovals.forEach { item ->
+            arr.put(
+                JSONObject()
+                    .put("walletId", item.walletId)
+                    .put("origin", item.origin)
+                    .put("contract", item.contract)
+                    .put("grantedAt", item.grantedAt)
+                    .put("expiresAt", item.expiresAt)
+            )
+        }
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putString(KEY_AUTO_APPROVE, arr.toString()).apply()
     }
 }

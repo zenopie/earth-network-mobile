@@ -782,7 +782,50 @@ fun InWalletBrowserOverlay(
                     }
                 }
 
-                Spacer(Modifier.height(20.dp))
+                Spacer(Modifier.height(16.dp))
+
+                if (origin != null) {
+                    val activeAuto = WebAppPermissions.activeAutoApprovals(walletId, origin)
+                    if (activeAuto.isNotEmpty()) {
+                        val maxHours = activeAuto.maxOf {
+                            kotlin.math.max(
+                                1,
+                                kotlin.math.ceil((it.expiresAt - System.currentTimeMillis()) / 3_600_000.0).toInt(),
+                            )
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp)
+                                .padding(bottom = 12.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(pillBg)
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = "⚡ Auto-approve active (${maxHours}h left)",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = sheetFg,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = "Turn Off",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = sheetRed,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable {
+                                        WebAppPermissions.revokeContractAutoApprove(context, walletId, origin)
+                                    }
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
+                }
 
                 Box(
                     Modifier

@@ -32,12 +32,32 @@ final class WebAppPermissions {
         var host: String { URL(string: urlString)?.host ?? urlString }
     }
 
+    struct ContractAutoApprove: Identifiable, Codable, Equatable {
+        let walletID: String
+        let origin: String
+        let contract: String
+        let grantedAt: Date
+        let expiresAt: Date
+
+        var id: String { "\(walletID)|\(origin)|\(contract)" }
+        var host: String { URL(string: origin)?.host ?? origin }
+        var isActive: Bool { expiresAt > Date() }
+        var shortContract: String {
+            guard contract.count > 16 else { return contract }
+            return "\(contract.prefix(10))…\(contract.suffix(6))"
+        }
+    }
+
+    static let autoApproveDuration: TimeInterval = 24 * 60 * 60
+
     private(set) var grants: [SiteGrant] = []
     private(set) var recents: [RecentSite] = []
+    private(set) var contractAutoApprovals: [ContractAutoApprove] = []
 
     // v2 keys grants by (walletID, origin); legacy v1 unscoped grants are intentionally not migrated.
     private static let grantsKey = "earth.wallet.webapp.grants.v2"
     private static let recentsKey = "earth.wallet.webapp.recents.v1"
+    private static let autoApprovalsKey = "earth.wallet.webapp.autoapprove.v1"
 
     private init() {
         if let d = UserDefaults.standard.data(forKey: Self.grantsKey),
@@ -47,6 +67,13 @@ final class WebAppPermissions {
         if let d = UserDefaults.standard.data(forKey: Self.recentsKey),
            let decoded = try? JSONDecoder().decode([RecentSite].self, from: d) {
             recents = decoded
+        }
+        if let d = UserDefaults.standard.data(forKey: Self.autoApprovalsKey),
+           let decoded = try? JSONDecoder().decode([ContractAutoApprove].self, from: d) {
+            let now = Date()
+            contractAutoApprovals = decoded.filter {
+                !$0.walletID.isEmpty && !$0.origin.isEmpty && !$0.contract.isEmpty && $0.expiresAt > now
+            }
         }
     }
 
@@ -92,19 +119,73 @@ final class WebAppPermissions {
         let wid = Self.normalizeWalletID(walletID)
         guard !wid.isEmpty else { return }
         grants.removeAll { $0.walletID == wid && $0.origin == origin }
+        contractAutoApprovals.removeAll { $0.walletID == wid && $0.origin == origin }
         saveGrants()
+        saveAutoApprovals()
     }
 
     func revokeWallet(_ walletID: String) {
         let wid = Self.normalizeWalletID(walletID)
         guard !wid.isEmpty else { return }
         grants.removeAll { $0.walletID == wid }
+        contractAutoApprovals.removeAll { $0.walletID == wid }
         saveGrants()
+        saveAutoApprovals()
     }
 
     func revokeAll() {
         grants.removeAll()
+        contractAutoApprovals.removeAll()
         saveGrants()
+        saveAutoApprovals()
+    }
+
+    func activeAutoApprovals(for walletID: String, origin: String? = nil) -> [ContractAutoApprove] {
+        let wid = Self.normalizeWalletID(walletID)
+        guard !wid.isEmpty else { return [] }
+        let now = Date()
+        return contractAutoApprovals.filter { item in
+            item.walletID == wid && item.expiresAt > now && (origin == nil || item.origin == origin)
+        }
+    }
+
+    func isContractAutoApproved(walletID: String, origin: String, contract: String) -> Bool {
+        let wid = Self.normalizeWalletID(walletID)
+        guard !wid.isEmpty, !origin.isEmpty, !contract.isEmpty else { return false }
+        let now = Date()
+        let before = contractAutoApprovals.count
+        contractAutoApprovals.removeAll { $0.expiresAt <= now }
+        if contractAutoApprovals.count != before { saveAutoApprovals() }
+        return contractAutoApprovals.contains {
+            $0.walletID == wid && $0.origin == origin && $0.contract == contract && $0.expiresAt > now
+        }
+    }
+
+    func approveContractForDay(walletID: String, origin: String, contract: String) {
+        let wid = Self.normalizeWalletID(walletID)
+        guard !wid.isEmpty, !origin.isEmpty, !contract.isEmpty else { return }
+        let now = Date()
+        let entry = ContractAutoApprove(
+            walletID: wid,
+            origin: origin,
+            contract: contract,
+            grantedAt: now,
+            expiresAt: now.addingTimeInterval(Self.autoApproveDuration)
+        )
+        contractAutoApprovals.removeAll {
+            $0.expiresAt <= now || ($0.walletID == wid && $0.origin == origin && $0.contract == contract)
+        }
+        contractAutoApprovals.insert(entry, at: 0)
+        saveAutoApprovals()
+    }
+
+    func revokeContractAutoApprove(walletID: String, origin: String, contract: String? = nil) {
+        let wid = Self.normalizeWalletID(walletID)
+        guard !wid.isEmpty else { return }
+        contractAutoApprovals.removeAll { item in
+            item.walletID == wid && item.origin == origin && (contract == nil || item.contract == contract)
+        }
+        saveAutoApprovals()
     }
 
     /// Clears WKWebView cookies, caches, and site storage (localStorage / IndexedDB) on wallet deletion or forget.
@@ -145,6 +226,12 @@ final class WebAppPermissions {
     private func saveRecents() {
         if let d = try? JSONEncoder().encode(recents) {
             UserDefaults.standard.set(d, forKey: Self.recentsKey)
+        }
+    }
+
+    private func saveAutoApprovals() {
+        if let d = try? JSONEncoder().encode(contractAutoApprovals) {
+            UserDefaults.standard.set(d, forKey: Self.autoApprovalsKey)
         }
     }
 }
@@ -612,15 +699,31 @@ final class WebAppBridgeHandler: NSObject, WKScriptMessageHandler {
         rows.append(("Privacy", "Anonymous (Zero-Knowledge)"))
 
         let payloadPreview = msgJSON.count > 240 ? "\(msgJSON.prefix(240))…" : msgJSON
-        let details = TxController.Details.private(
+        let perms = WebAppPermissions.shared
+        let alreadyAutoApproved = perms.isContractAutoApproved(walletID: walletID, origin: origin, contract: contract)
+
+        var details = TxController.Details.private(
             action: "\(host) · \(title)",
             rows: rows,
             notes: ["Payload: \(payloadPreview)"],
             gas: estimatedGas
         )
+        if !alreadyAutoApproved {
+            details.autoApproveOption = TxController.Details.AutoApproveOption(
+                title: "Skip confirmation for 24 hours",
+                subtitle: "Auto-approve transactions from \(host) to this contract. Revoke anytime in Connected Sites.",
+                onEnable: {
+                    WebAppPermissions.shared.approveContractForDay(
+                        walletID: walletID,
+                        origin: origin,
+                        contract: contract
+                    )
+                }
+            )
+        }
         let funds: [String: UInt64] = amount > 0 ? [denom: amount] : [:]
 
-        let txHash = try await tx.requestPrivateAwait(details) { privacy in
+        let runContract: (PrivacyWallet) async throws -> TxResult = { privacy in
             if membershipRequests.isEmpty {
                 return try await privacy.executeContractPrivate(
                     contract: contract,
@@ -639,6 +742,13 @@ final class WebAppBridgeHandler: NSObject, WKScriptMessageHandler {
                     counterparty: host
                 )
             }
+        }
+
+        let txHash: String
+        if alreadyAutoApproved {
+            txHash = try await tx.executePrivateAutoApproved(details, in: model, run: runContract)
+        } else {
+            txHash = try await tx.requestPrivateAwait(details, run: runContract)
         }
 
         var out: [String: Any] = ["txHash": txHash]

@@ -62,6 +62,7 @@ struct TxConfirmSheet: View {
     @Environment(TxController.self) private var tx
 
     let details: TxController.Details
+    @State private var enableAutoApprove = false
 
     var body: some View {
         TxOverlayCard {
@@ -99,12 +100,34 @@ struct TxConfirmSheet: View {
                            canGrant: details.registration != nil)
             }
 
+            if let opt = details.autoApproveOption, funded {
+                Toggle(isOn: $enableAutoApprove) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(opt.title)
+                            .font(EarthType.bodySmall)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(theme.colors.textPrimary)
+                        Text(opt.subtitle)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(theme.colors.textTertiary)
+                    }
+                }
+                .tint(theme.colors.accentInk)
+                .padding(theme.space.x12)
+                .background(theme.colors.bgTertiary, in: .rect(cornerRadius: theme.space.radiusMd))
+            }
+
             HStack(spacing: theme.space.x12) {
                 EarthButton(title: "Cancel", role: .secondary) { tx.cancel() }
                 if funded {
                     // `confirm` clears `pending` itself, which is what takes
                     // this card away — there is no dismissal to coordinate.
-                    EarthButton(title: "Confirm") { Task { await tx.confirm(in: model) } }
+                    EarthButton(title: "Confirm") {
+                        if enableAutoApprove {
+                            details.autoApproveOption?.onEnable()
+                        }
+                        Task { await tx.confirm(in: model) }
+                    }
                 } else if details.registration != nil {
                     EarthButton(
                         title: tx.awaitingGas ? "Waiting for gas…"
@@ -115,6 +138,9 @@ struct TxConfirmSheet: View {
                     }
                 }
             }
+        }
+        .onChange(of: details.id) {
+            enableAutoApprove = false
         }
     }
 

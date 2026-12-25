@@ -552,6 +552,7 @@ class WebAppBridge(
         rows.add("Privacy" to "Anonymous (Zero-Knowledge)")
 
         val payloadPreview = if (msgJson.length > 240) "${msgJson.take(240)}…" else msgJson
+        val alreadyAutoApproved = WebAppPermissions.isContractAutoApproved(context, walletId, origin, contract)
         val details = TxConfirmDetails(
             action = "$host · $title",
             msgTypeUrl = PrivateMsgs.EXECUTE_CONTRACT_PRIVATE,
@@ -560,37 +561,57 @@ class WebAppBridge(
             recipientLabel = "Contract",
             rows = rows,
             notes = listOf("Payload: $payloadPreview"),
+            autoApproveTitle = if (!alreadyAutoApproved) "Skip confirmation for 24 hours" else null,
+            autoApproveSubtitle = if (!alreadyAutoApproved) {
+                "Auto-approve transactions from $host to this contract. Revoke anytime in Connected Sites."
+            } else {
+                null
+            },
+            onEnableAutoApprove = if (!alreadyAutoApproved) {
+                { WebAppPermissions.approveContractForDay(context, walletId, origin, contract) }
+            } else {
+                null
+            },
         )
         val estimatedGas = TxController.PRIVATE_GAS_ESTIMATE + wasmGasLimit
         val funds = if (amount > 0L) mapOf(denom to amount) else emptyMap()
         val shieldedErth = walletState()?.shieldedErthUerth ?: 0L
+        val runContract: (Context) -> String = { ctx ->
+            val pw = PrivacySession.wallet(ctx)
+            if (membershipRequests.isEmpty()) {
+                pw.executeContractPrivate(
+                    contract = contract,
+                    msg = msgJson.toByteArray(Charsets.UTF_8),
+                    funds = funds,
+                    wasmGasLimit = wasmGasLimit,
+                    counterparty = host,
+                ).hash
+            } else {
+                pw.executeContractPrivate(
+                    contract = contract,
+                    msgTemplate = msgJson,
+                    membershipRequests = membershipRequests,
+                    funds = funds,
+                    wasmGasLimit = wasmGasLimit,
+                    counterparty = host,
+                ).hash
+            }
+        }
 
-        val txHash = tx.requestPrivateAwait(
-            details = details,
-            estimatedFee = TxController.feeFor(estimatedGas),
-            shieldedErth = shieldedErth,
-            run = { ctx ->
-                val pw = PrivacySession.wallet(ctx)
-                if (membershipRequests.isEmpty()) {
-                    pw.executeContractPrivate(
-                        contract = contract,
-                        msg = msgJson.toByteArray(Charsets.UTF_8),
-                        funds = funds,
-                        wasmGasLimit = wasmGasLimit,
-                        counterparty = host,
-                    ).hash
-                } else {
-                    pw.executeContractPrivate(
-                        contract = contract,
-                        msgTemplate = msgJson,
-                        membershipRequests = membershipRequests,
-                        funds = funds,
-                        wasmGasLimit = wasmGasLimit,
-                        counterparty = host,
-                    ).hash
-                }
-            },
-        )
+        val txHash = if (alreadyAutoApproved) {
+            tx.executePrivateAutoApproved(
+                context = context,
+                estimatedFee = TxController.feeFor(estimatedGas),
+                run = runContract,
+            )
+        } else {
+            tx.requestPrivateAwait(
+                details = details,
+                estimatedFee = TxController.feeFor(estimatedGas),
+                shieldedErth = shieldedErth,
+                run = runContract,
+            )
+        }
 
         val ws = walletState()
         val grantScope = WebAppPermissions.grant(walletId, origin)?.scope

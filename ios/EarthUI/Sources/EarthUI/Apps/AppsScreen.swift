@@ -203,25 +203,53 @@ struct AppsScreen: View {
             EarthCard {
                 ForEach(Array(grants.enumerated()), id: \.element.id) { idx, grant in
                     if idx > 0 { Divider() }
-                    HStack(spacing: 10) {
-                        Circle()
-                            .fill(theme.colors.accentLive)
-                            .frame(width: 7, height: 7)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(grant.host)
-                                .font(EarthType.title)
-                                .foregroundStyle(theme.colors.textPrimary)
-                            Text(grant.scope.label)
-                                .font(EarthType.bodySmall)
-                                .foregroundStyle(theme.colors.textTertiary)
+                    let autoApprovals = WebAppPermissions.shared.activeAutoApprovals(for: model.address, origin: grant.origin)
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 10) {
+                            Circle()
+                                .fill(theme.colors.accentLive)
+                                .frame(width: 7, height: 7)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(grant.host)
+                                    .font(EarthType.title)
+                                    .foregroundStyle(theme.colors.textPrimary)
+                                Text(grant.scope.label)
+                                    .font(EarthType.bodySmall)
+                                    .foregroundStyle(theme.colors.textTertiary)
+                            }
+                            Spacer()
+                            Button("Disconnect") {
+                                WebAppPermissions.shared.revoke(walletID: model.address, origin: grant.origin)
+                            }
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(theme.colors.textError)
+                            .buttonStyle(.plain)
                         }
-                        Spacer()
-                        Button("Disconnect") {
-                            WebAppPermissions.shared.revoke(walletID: model.address, origin: grant.origin)
+
+                        ForEach(autoApprovals) { entry in
+                            let hoursLeft = max(1, Int(ceil(entry.expiresAt.timeIntervalSinceNow / 3600)))
+                            HStack(spacing: 6) {
+                                Image(systemName: "bolt.fill")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(theme.colors.accentInk)
+                                Text("Auto-approve \(entry.shortContract) · \(hoursLeft)h left")
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(theme.colors.textSecondary)
+                                    .lineLimit(1)
+                                Spacer()
+                                Button("Revoke") {
+                                    WebAppPermissions.shared.revokeContractAutoApprove(
+                                        walletID: model.address,
+                                        origin: grant.origin,
+                                        contract: entry.contract
+                                    )
+                                }
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(theme.colors.textError)
+                                .buttonStyle(.plain)
+                            }
+                            .padding(.leading, 17)
                         }
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(theme.colors.textError)
-                        .buttonStyle(.plain)
                     }
                 }
             }

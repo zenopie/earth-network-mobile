@@ -58,8 +58,23 @@ public final class TxController {
         /// message the way the chain will, and shields the gas to `pcGas`.
         public var registration: (msg: MsgRegisterPrivate, pcGas: Data, ciphertextGas: Data)?
 
+        public struct AutoApproveOption {
+            public let title: String
+            public let subtitle: String
+            public let onEnable: @MainActor () -> Void
+
+            public init(title: String, subtitle: String, onEnable: @escaping @MainActor () -> Void) {
+                self.title = title
+                self.subtitle = subtitle
+                self.onEnable = onEnable
+            }
+        }
+
         /// Optional optimistic UI effect applied immediately once broadcast succeeds.
         public var optimistic: OptimisticEffect?
+
+        /// Optional per-contract auto-approval toggle offered on the confirmation sheet (e.g., 24h dApp session).
+        public var autoApproveOption: AutoApproveOption?
 
         public init(
             action: String,
@@ -238,6 +253,52 @@ public final class TxController {
                 cont.resume(with: result)
             }
             self.pending = d
+        }
+    }
+
+    /// Executes a private transaction directly without showing the confirmation or
+    /// success modal when the user has explicitly enabled a time-bounded auto-approve
+    /// grant for `(wallet, origin, contract)`. Still serialized through `TxGate` and
+    /// bounded by `details.feeUerth`.
+    public func executePrivateAutoApproved(
+        _ details: Details,
+        in model: AppModel,
+        run: @escaping (PrivacyWallet) async throws -> TxResult
+    ) async throws -> String {
+        guard pending == nil, !submitting, onCompletion == nil else {
+            throw PrivacyError("Another transaction is already pending confirmation.")
+        }
+        guard let w = model.privacy else { throw WalletStore.Error.notFound }
+        guard gate.present(details.id), gate.confirm(details.id) else {
+            throw PrivacyError("Another transaction is already in progress.")
+        }
+        var sent = true
+        var landed: (hash: String?, height: UInt64?) = (nil, nil)
+        defer {
+            gate.finish(details.id)
+            if sent {
+                let h = landed.hash
+                let ht = landed.height
+                Task { @MainActor in
+                    await model.afterTx(hash: h, height: ht)
+                }
+            }
+        }
+        do {
+            let r = try await PrivacyWallet.$shownFee.withValue(UInt64(details.feeUerth)) {
+                try await run(w)
+            }
+            landed = (r.hash, r.height)
+            model.publishPrivacy()
+            return r.hash
+        } catch let EarthClient.Error.notCommitted(hash) {
+            landed = (hash, nil)
+            model.publishPrivacy()
+            return hash
+        } catch {
+            if case EarthClient.Error.executionFailed = error {} else { sent = false }
+            model.publishPrivacy()
+            throw error
         }
     }
 

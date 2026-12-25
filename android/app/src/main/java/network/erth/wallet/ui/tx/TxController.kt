@@ -225,6 +225,40 @@ class TxController : ViewModel() {
         return deferred.await()
     }
 
+    /**
+     * Executes a private transaction directly without showing the confirmation or
+     * success sheet when the user has explicitly enabled a 24-hour auto-approve
+     * grant for `(wallet, origin, contract)`. Still serialized through [gate] and
+     * bounded by [estimatedFee].
+     */
+    suspend fun executePrivateAutoApproved(
+        context: Context,
+        estimatedFee: Long = feeFor(PRIVATE_GAS_ESTIMATE),
+        run: (Context) -> String,
+    ): String {
+        if (pending != null || preparing != null || submitting || awaitContinuation != null) {
+            throw IllegalStateException("Another transaction is already pending confirmation.")
+        }
+        val id = Any()
+        if (!gate.present(id) || !gate.confirm(id)) {
+            throw IllegalStateException("Another transaction is already in progress.")
+        }
+        var hash: String? = null
+        return try {
+            val sent = withContext(Dispatchers.IO) {
+                network.erth.wallet.privacy.PrivacyWallet.withShownFee(estimatedFee) { run(context) }
+            }
+            hash = sent
+            sent
+        } catch (e: TxUnconfirmedException) {
+            hash = e.txHash
+            e.txHash
+        } finally {
+            gate.finish(id)
+            _settled.tryEmit(hash)
+        }
+    }
+
     fun confirm(context: Context) {
         val details = pending ?: return
         val msgs = signed
