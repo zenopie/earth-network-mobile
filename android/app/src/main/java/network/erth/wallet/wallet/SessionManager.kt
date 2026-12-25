@@ -163,6 +163,22 @@ object SessionManager {
     }
 
     /**
+     * Erases an unopenable vault while locked (e.g. when OS biometrics were
+     * invalidated after enrolling a new fingerprint/face) so the user can
+     * return to setup and restore from their recovery phrase.
+     */
+    @Synchronized
+    fun eraseLocked(context: Context) {
+        softwarePrefs(context).edit().clear().commit()
+        BiometricVault.forget(context)
+        UnlockMethod.set(context, UnlockMethod.PIN)
+        UnlockAttempts.recordSuccess(context)
+        network.erth.wallet.ui.apps.WebAppPermissions.revokeAll(context)
+        network.erth.wallet.ui.apps.WebAppPermissions.clearWebViewData()
+        endSession()
+    }
+
+    /**
      * Whether a wallet has been sealed on this device, i.e. whether there is
      * anything for an unlock secret to open. Reads only the blob's presence.
      */

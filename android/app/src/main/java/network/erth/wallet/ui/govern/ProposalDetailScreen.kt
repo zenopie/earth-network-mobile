@@ -63,8 +63,10 @@ fun ProposalDetailScreen(
     /** Why this wallet cannot vote with stake, or null when it can. */
     eligibility: String? = null,
     onVote: ((Gov.Proposal, Gov.Vote) -> Unit)? = null,
-    /** This wallet's private stake in ERTH, for the weight line; null when none. */
+    /** Snapshot-eligible stake weight on this proposal (e.g. "123 ERTH (2 notes)"); null while loading or none. */
     stakeWeight: String? = null,
+    /** True when stake vote buttons are disabled (no private stake or zero snapshot-eligible weight left). */
+    stakeVoteDisabled: Boolean = false,
     /** The human house's tally; null (not read) hides the section rather than showing it empty. */
     assembly: Assembly.Tally? = null,
     /** Why this wallet cannot vote as a human, or null when it can. */
@@ -163,20 +165,22 @@ fun ProposalDetailScreen(
             Spacer(Modifier.height(dimens.space12))
             if (eligibility != null) {
                 Line(eligibility)
-            } else if (onVote != null) {
-                stakeWeight?.let { Line("Your weight: $it"); Spacer(Modifier.height(dimens.space8)) }
+            } else if (stakeWeight != null) {
+                EarthDetailRow("Your weight · final", stakeWeight)
+            }
+            if (onVote != null) {
+                Spacer(Modifier.height(dimens.space8))
+                val buttonsEnabled = eligibility == null && !stakeVoteDisabled
                 Row(horizontalArrangement = Arrangement.spacedBy(dimens.space8)) {
-                    PillButton(Gov.Vote.Yes.label, modifier = Modifier.weight(1f)) { onVote(proposal, Gov.Vote.Yes) }
-                    PillButton(Gov.Vote.No.label, primary = false, modifier = Modifier.weight(1f)) { onVote(proposal, Gov.Vote.No) }
+                    PillButton(Gov.Vote.Yes.label, enabled = buttonsEnabled, modifier = Modifier.weight(1f)) { onVote(proposal, Gov.Vote.Yes) }
+                    PillButton(Gov.Vote.No.label, enabled = buttonsEnabled, primary = false, modifier = Modifier.weight(1f)) { onVote(proposal, Gov.Vote.No) }
                 }
                 // A veto is not a louder no: it burns the deposit. Quieter, on its own row.
                 Spacer(Modifier.height(dimens.space8))
                 Row(horizontalArrangement = Arrangement.spacedBy(dimens.space8)) {
-                    PillButton(Gov.Vote.Abstain.label, primary = false, modifier = Modifier.weight(1f)) { onVote(proposal, Gov.Vote.Abstain) }
-                    PillButton(Gov.Vote.Veto.label, primary = false, modifier = Modifier.weight(1f)) { onVote(proposal, Gov.Vote.Veto) }
+                    PillButton(Gov.Vote.Abstain.label, enabled = buttonsEnabled, primary = false, modifier = Modifier.weight(1f)) { onVote(proposal, Gov.Vote.Abstain) }
+                    PillButton(Gov.Vote.Veto.label, enabled = buttonsEnabled, primary = false, modifier = Modifier.weight(1f)) { onVote(proposal, Gov.Vote.Veto) }
                 }
-                Spacer(Modifier.height(dimens.space8))
-                Line("Final · each stake note votes once")
             }
         }
 

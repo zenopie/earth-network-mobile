@@ -251,9 +251,25 @@ fun ActivityDetailSheet(
 ) {
     val context = LocalContext.current
     var copied by remember { mutableStateOf<String?>(null) }
+    var paymentProof by remember(entry.hash, entry.isPrivate) { mutableStateOf<String?>(null) }
+    LaunchedEffect(entry.hash, entry.isPrivate) {
+        paymentProof = if (entry.isPrivate && !entry.hash.isNullOrEmpty()) {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching {
+                    network.erth.wallet.privacy.PrivacySession.wallet(context)
+                        .paymentDisclosures(entry.hash)
+                        .firstOrNull()
+                        ?.second
+                        ?.encode()
+                }.getOrNull()
+            }
+        } else {
+            null
+        }
+    }
     LaunchedEffect(copied) {
         if (copied != null) {
-            delay(1_500)
+            delay(if (copied == "payment_proof") 2_000 else 1_500)
             copied = null
         }
     }
@@ -333,6 +349,17 @@ fun ActivityDetailSheet(
             if (!entry.isPrivate && hash != null) {
                 Spacer(Modifier.height(24.dp))
                 PillButton("View in explorer", primary = false) { onOpenUrl(EXPLORER_TX + hash) }
+            } else if (entry.isPrivate && paymentProof != null) {
+                Spacer(Modifier.height(24.dp))
+                PillButton(
+                    text = if (copied == "payment_proof") "Payment Proof Copied" else "Copy Payment Proof (erthpay1…)",
+                    primary = false,
+                ) {
+                    paymentProof?.let { proof ->
+                        Clipboard.copy(context, "Payment Proof", proof)
+                        copied = "payment_proof"
+                    }
+                }
             }
             Spacer(Modifier.height(8.dp))
         }

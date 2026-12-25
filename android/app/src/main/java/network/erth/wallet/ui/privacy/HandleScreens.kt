@@ -144,6 +144,8 @@ fun HandleScreen(
             }
         }
         if (held && !movingOut) {
+            val context = androidx.compose.ui.platform.LocalContext.current
+            var copiedLink by remember { mutableStateOf(false) }
             if (st == HandleEntry.RENEWAL) {
                 // Past expiry, a renewal is bounded like a claim, and the handle cannot be moved.
                 val claimFrom = if (state.predecessorAt > 0) Handles.satAdd(Handles.satAdd(state.predecessorAt, state.handleLeaseSeconds), 86_400 + 3_600) else 0L
@@ -151,8 +153,28 @@ fun HandleScreen(
                 Spacer(Modifier.height(dimens.space8))
             }
             Row(horizontalArrangement = Arrangement.spacedBy(dimens.space8)) {
-                PillButton(if (e != null && e.address != state.shieldedAddress) "Renew here" else "Renew", modifier = Modifier.weight(1f), onClick = onRenew)
-                PillButton("Share", primary = false, modifier = Modifier.weight(1f)) { onShare(state.handle) }
+                PillButton(if (e != null && e.address != state.shieldedAddress) "Renew here" else "Renew 1 year", modifier = Modifier.weight(1f), onClick = onRenew)
+                PillButton(if (copiedLink) "Copied" else "Copy link", primary = false, modifier = Modifier.weight(1f)) {
+                    network.erth.wallet.ui.components.Clipboard.copy(
+                        context,
+                        "Handle link",
+                        "Pay me privately on Earth: @${state.handle} · join with https://erth.network/ref/${state.handle}",
+                    )
+                    copiedLink = true
+                }
+            }
+            if (e != null) {
+                Spacer(Modifier.height(dimens.space12))
+                EarthDetailRow(label = "Expires", value = date(e.expiresAt))
+                EarthDetailRow(label = "Renewable until", value = date(e.renewalUntil))
+                EarthDetailRow(
+                    label = "Pays",
+                    value = if (e.address == state.shieldedAddress) {
+                        "This wallet · ${Handles.truncate(e.address)}"
+                    } else {
+                        "Another address · ${Handles.truncate(e.address)}"
+                    },
+                )
             }
             Spacer(Modifier.height(dimens.space24))
         }

@@ -28,8 +28,10 @@ import kotlinx.coroutines.withContext
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.unit.dp
+import android.net.Uri
 import network.erth.wallet.R
 import network.erth.wallet.chain.NodeConfig
+import network.erth.wallet.ui.components.EarthDetailRow
 import network.erth.wallet.ui.components.HeroColumn
 import network.erth.wallet.ui.components.HeroGap
 import network.erth.wallet.ui.components.HeroIcon
@@ -40,6 +42,7 @@ import network.erth.wallet.ui.theme.EarthAccent
 import network.erth.wallet.ui.components.EarthLabel
 import network.erth.wallet.ui.designsystem.component.EarthButton
 import network.erth.wallet.ui.designsystem.component.EarthButtonDefaults
+import network.erth.wallet.ui.designsystem.component.EarthHorizontalDivider
 import network.erth.wallet.ui.designsystem.component.EarthTextField
 import network.erth.wallet.ui.designsystem.theme.colors.EarthColors
 import network.erth.wallet.ui.designsystem.theme.typography.EarthTypography
@@ -74,8 +77,8 @@ fun NetworkScreen(onChanged: () -> Unit, modifier: Modifier = Modifier) {
         val wasPaused = NodeConfig.isPaused
         status = withContext(Dispatchers.IO) {
             runCatching { NodeConfig.status(context, node) }.fold(
-                { "Connected · block %,d".format(it.height) },
-                { "Not answering" },
+                { "Connected · ${it.chainId} · %,d".format(it.height) },
+                { "Not answering: ${it.message ?: "unreachable"}" },
             )
         }
         if (wasPaused && !NodeConfig.isPaused) onChanged()
@@ -122,7 +125,11 @@ fun NetworkScreen(onChanged: () -> Unit, modifier: Modifier = Modifier) {
             Text(text = it, style = EarthTypography.textSm, color = EarthColors.Utility.ErrorRed.utilityError700)
         }
         Spacer(Modifier.height(dimens.space24))
-        EarthLabel("LCD (REST) URL")
+        val nodeHost = runCatching { Uri.parse(node.lcd).host }.getOrNull()?.takeIf { it.isNotEmpty() } ?: node.lcd
+        EarthDetailRow(label = "Node", value = nodeHost)
+        EarthHorizontalDivider()
+        Spacer(Modifier.height(dimens.space24))
+        EarthLabel("LCD URL")
         Spacer(Modifier.height(dimens.space8))
         EarthTextField(
             value = lcd,

@@ -34,8 +34,10 @@ internal fun LazyListScope.portfolio(
     rewardsUerth: Long,
     unbondingUerth: Long,
     holdings: List<Holding>,
+    balancesVisible: Boolean = true,
 ) {
     if (stakedUerth <= 0 && rewardsUerth <= 0 && unbondingUerth <= 0 && holdings.isEmpty()) return
+    fun mask(value: String): String = if (balancesVisible) value else "••••"
     item {
         Text(
             text = "Positions",
@@ -45,10 +47,13 @@ internal fun LazyListScope.portfolio(
         )
     }
     if (stakedUerth > 0) {
-        item { PositionRow("Staked", "Delegated · earning", "${formatUerth(stakedUerth)} ERTH") }
+        item { PositionRow("Staked", "Delegated · earning", mask("${formatUerth(stakedUerth)} ERTH")) }
+    }
+    items(holdings) { holding ->
+        PositionRow(holding.symbol, holding.detail ?: holding.denom, mask(holding.display))
     }
     if (rewardsUerth > 0) {
-        item { PositionRow("Rewards", "Pending", "${formatUerth(rewardsUerth)} ERTH") }
+        item { PositionRow("Rewards", "Pending", mask("${formatUerth(rewardsUerth)} ERTH")) }
     }
     if (unbondingUerth > 0) {
         // Named apart rather than folded into staked: it is neither spendable
@@ -58,12 +63,9 @@ internal fun LazyListScope.portfolio(
             PositionRow(
                 "Unbonding",
                 "Returns when the period ends",
-                "${formatUerth(unbondingUerth)} ERTH",
+                mask("${formatUerth(unbondingUerth)} ERTH"),
             )
         }
-    }
-    items(holdings) { holding ->
-        PositionRow(holding.symbol, holding.detail ?: holding.denom, holding.display)
     }
 }
 

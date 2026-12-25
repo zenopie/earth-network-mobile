@@ -246,6 +246,7 @@ internal fun EarthIdentityRoute(route: EarthRoute, env: EarthRouteEnv) {
             NotesScreen(
                 state = env.privacyState,
                 shielded = loaded.shielded,
+                syncError = state?.privacySyncError,
                 onMerge = { denom ->
                     tx.requestPrivate(
                         details = TxConfirmDetails(

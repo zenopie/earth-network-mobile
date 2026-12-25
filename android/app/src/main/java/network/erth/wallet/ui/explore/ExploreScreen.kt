@@ -20,8 +20,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.valentinilk.shimmer.shimmer
 import network.erth.wallet.chain.Explorer
+import network.erth.wallet.ui.components.EarthDetailRow
 import network.erth.wallet.ui.components.EarthLabel
 import network.erth.wallet.ui.components.EarthListRow
+import network.erth.wallet.ui.components.LOADING
 import network.erth.wallet.ui.designsystem.component.EarthHorizontalDivider
 import network.erth.wallet.ui.designsystem.component.ShimmerRectangle
 import network.erth.wallet.ui.designsystem.component.rememberEarthShimmer
@@ -68,7 +70,7 @@ fun ExploreScreen(
             .verticalScroll(rememberScrollState())
             .padding(horizontal = dimens.gutter),
     ) {
-        // The count the chain exists to keep leads; the chain running is the line under it.
+        // The count the chain exists to keep leads; height and chain follow as rows.
         network.erth.wallet.ui.components.HeroColumn {
             if (state == null) {
                 Column(Modifier.shimmer(shimmer)) { ShimmerRectangle(width = 120.dp, height = 48.dp) }
@@ -79,9 +81,18 @@ fun ExploreScreen(
                     color = EarthColors.Text.textPrimary,
                 )
             }
-            Text("verified humans", style = EarthTypography.textMd, color = EarthColors.Text.textTertiary)
-            if (state != null) network.erth.wallet.ui.components.HeroLine("Block %,d · ${state.chainId}".format(state.height))
+            Text("Verified humans", style = EarthTypography.textMd, color = EarthColors.Text.textTertiary)
         }
+        Spacer(Modifier.height(dimens.space24))
+        EarthDetailRow(
+            label = "Block height",
+            value = state?.let { "%,d".format(it.height) } ?: LOADING,
+        )
+        EarthHorizontalDivider()
+        EarthDetailRow(
+            label = "Chain",
+            value = state?.chainId ?: LOADING,
+        )
         Spacer(Modifier.height(dimens.space24))
         EarthLabel("Latest blocks")
         Spacer(Modifier.height(dimens.space8))

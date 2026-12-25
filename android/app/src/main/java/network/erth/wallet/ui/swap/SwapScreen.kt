@@ -1,5 +1,6 @@
 package network.erth.wallet.ui.swap
 
+import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -29,6 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -54,6 +56,17 @@ import java.math.BigInteger
 import java.text.NumberFormat
 import java.util.Locale
 
+data class SwapSubmission(
+    val denomIn: String,
+    val amountIn: BigInteger,
+    val denomOut: String,
+    val amountOut: BigInteger,
+    val minOut: BigInteger,
+    val slippageLabel: String,
+    val priceImpact: Double,
+    val feeErth: BigInteger,
+)
+
 /**
  * Swap A — Cash App-inspired full-stage numpad swap against Earth's shielded ERTH/ANML pool.
  *
@@ -70,17 +83,19 @@ fun SwapScreen(
     pools: List<Dex.Pool>?,
     swapFeePercent: String?,
     onSwap: (
-        denomIn: String,
-        amountIn: BigInteger,
-        denomOut: String,
-        minOut: BigInteger,
+        submission: SwapSubmission,
         onSuccess: () -> Unit,
     ) -> Unit,
     modifier: Modifier = Modifier,
+    balancesVisible: Boolean = true,
     simulate: (denomIn: String, amountIn: BigInteger, denomOut: String) -> Dex.Simulated? =
         Dex::simulateSwapExactIn,
 ) {
     val dimens = EarthTheme.dimens
+    val view = LocalView.current
+    fun tapHaptic() {
+        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+    }
 
     var erthIn by remember { mutableStateOf(true) }
     var amount by remember { mutableStateOf("") }
@@ -91,7 +106,7 @@ fun SwapScreen(
     val fromDenom = if (erthIn) "uerth" else "uanml"
     val toDenom = if (erthIn) "uanml" else "uerth"
     val fromUnits = if (erthIn) erthUerth else anmlUnits
-    val fromBalance = fromUnits?.let { formatUerth(it) } ?: "—"
+    val fromBalance = if (!balancesVisible) "---" else (fromUnits?.let { formatUerth(it) } ?: "—")
 
     val feeReserve = TxController.feeFor(TxController.PRIVATE_GAS_ESTIMATE)
     val spendable = when {
@@ -223,6 +238,7 @@ fun SwapScreen(
                 .clip(CircleShape)
                 .background(EarthColors.Surfaces.bgSecondary)
                 .clickable {
+                    tapHaptic()
                     erthIn = !erthIn
                     amount = ""
                     chainQuote = null
@@ -352,19 +368,19 @@ fun SwapScreen(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            SwapQuickChip("25%", enabled = spendable > 0L, modifier = Modifier.weight(1f)) { fillFraction(1, 4) }
-            SwapQuickChip("50%", enabled = spendable > 0L, modifier = Modifier.weight(1f)) { fillFraction(1, 2) }
-            SwapQuickChip("Max", enabled = spendable > 0L, modifier = Modifier.weight(1f)) { fillFraction(1, 1) }
-            SwapQuickChip("$slippageLabel slip", enabled = true, modifier = Modifier.weight(1f)) { cycleSlippage() }
+            SwapQuickChip("25%", enabled = spendable > 0L, modifier = Modifier.weight(1f)) { tapHaptic(); fillFraction(1, 4) }
+            SwapQuickChip("50%", enabled = spendable > 0L, modifier = Modifier.weight(1f)) { tapHaptic(); fillFraction(1, 2) }
+            SwapQuickChip("Max", enabled = spendable > 0L, modifier = Modifier.weight(1f)) { tapHaptic(); fillFraction(1, 1) }
+            SwapQuickChip("$slippageLabel slip", enabled = true, modifier = Modifier.weight(1f)) { tapHaptic(); cycleSlippage() }
         }
 
         Spacer(Modifier.height(14.dp))
 
         // Built-in Cash App tactile numpad
         SwapKeypad(
-            onDigit = ::appendKey,
-            onBackspace = ::backspaceKey,
-            onClear = { amount = "" },
+            onDigit = { tapHaptic(); appendKey(it) },
+            onBackspace = { tapHaptic(); backspaceKey() },
+            onClear = { tapHaptic(); amount = "" },
         )
 
         Spacer(Modifier.height(14.dp))
@@ -380,7 +396,18 @@ fun SwapScreen(
                     val input = inputUnits ?: return@clickable
                     val q = quote ?: return@clickable
                     val minOut = SwapMath.withSlippage(q.amountOut, slippageBps)
-                    onSwap(fromDenom, input, toDenom, minOut) {
+                    onSwap(
+                        SwapSubmission(
+                            denomIn = fromDenom,
+                            amountIn = input,
+                            denomOut = toDenom,
+                            amountOut = q.amountOut,
+                            minOut = minOut,
+                            slippageLabel = slippageLabel,
+                            priceImpact = q.priceImpact,
+                            feeErth = q.feeErth,
+                        ),
+                    ) {
                         amount = ""
                         chainQuote = null
                     }

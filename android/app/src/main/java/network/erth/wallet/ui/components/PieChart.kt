@@ -22,8 +22,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -35,28 +37,36 @@ import network.erth.wallet.ui.theme.EarthAccent
 import network.erth.wallet.ui.theme.EarthTheme
 
 /**
+ * Colorblind-safe categorical 8-color chart palette matching iOS `Palette.Series`.
+ */
+val CHART_SERIES_COLORS = listOf(
+    Color(0xFF2A78D6),
+    Color(0xFFEB6834),
+    Color(0xFF1BAF7A),
+    Color(0xFFEDA100),
+    Color(0xFFE87BA4),
+    Color(0xFF008300),
+    Color(0xFF4A3AA7),
+    Color(0xFFE34948),
+)
+
+fun chartSeriesColor(index: Int): Color = CHART_SERIES_COLORS[index % CHART_SERIES_COLORS.size]
+
+/**
  * A share of a whole, as a ring.
  *
- * A ring rather than a filled pie: the hole gives the total somewhere to live,
- * and a reader comparing two of these compares arc lengths either way — the
- * centre of a pie carries no information and is the part hardest to judge by
- * eye.
- *
- * Slices are one hue at stepped opacity rather than a palette. The chart is
- * already labelled beside itself, so a second colour per slice would encode
- * nothing the legend does not, and the screen keeps one accent.
+ * Uses the unified colorblind-safe [CHART_SERIES_COLORS] with hairline arc gaps
+ * matching iOS `PieChart.swift`.
  */
 @Composable
 fun PieChart(
     slices: List<AllocationSlice>,
     modifier: Modifier = Modifier,
-    /** Written in the hole. "100%" allocated, or "unallocated". */
+    /** Written in the hole only when empty/loading; null when populated. */
     centreLabel: String? = null,
 ) {
     val total = slices.sumOf { it.percent }.coerceAtLeast(1)
 
-    // Sweeps in rather than snapping, so switching between Actual and
-    // Preferred reads as the same chart changing rather than two charts.
     val progress by animateFloatAsState(
         targetValue = 1f,
         animationSpec = tween(500),
@@ -66,18 +76,26 @@ fun PieChart(
     Box(modifier.size(PIE_SIZE), contentAlignment = Alignment.Center) {
         Canvas(Modifier.size(PIE_SIZE)) {
             val stroke = PIE_STROKE.toPx()
-            val inset = stroke / 2
+            val inset = stroke / 2f
+            val arcSize = Size(size.width - stroke, size.height - stroke)
+            val radius = arcSize.width / 2f
+            val gapDeg = if (slices.size > 1 && radius > 0f) {
+                (2.dp.toPx() / (2.0 * Math.PI * radius) * 360.0).toFloat()
+            } else {
+                0f
+            }
             var start = -90f // twelve o'clock, where a reader starts
             slices.forEachIndexed { i, slice ->
-                val sweep = 360f * slice.percent / total * progress
+                val sweep = 360f * slice.percent / total.toFloat() * progress
+                val inner = if (sweep > gapDeg) sweep - gapDeg else sweep
                 drawArc(
-                    color = EarthAccent.ink.stepped(i),
+                    color = chartSeriesColor(i),
                     startAngle = start,
-                    sweepAngle = sweep,
+                    sweepAngle = inner,
                     useCenter = false,
-                    topLeft = androidx.compose.ui.geometry.Offset(inset, inset),
-                    size = Size(size.width - stroke, size.height - stroke),
-                    style = Stroke(width = stroke),
+                    topLeft = Offset(inset, inset),
+                    size = arcSize,
+                    style = Stroke(width = stroke, cap = StrokeCap.Butt),
                 )
                 start += sweep
             }
@@ -96,8 +114,7 @@ fun PieChart(
  * The chart's key.
  *
  * Separate from the chart so a caller can put it beside or beneath depending on
- * width. Dots reuse the chart's stepped opacity, which is the only thing tying
- * a row to its arc.
+ * width. Dots reuse [chartSeriesColor], tying each row to its arc.
  */
 @Composable
 fun PieLegend(
@@ -111,9 +128,9 @@ fun PieLegend(
     val dimens = EarthTheme.dimens
     var showUnfunded by remember { mutableStateOf(false) }
     Column(modifier) {
-        slices.forEachIndexed { i, slice -> LegendRow(slice, EarthAccent.ink.stepped(i), onOpen) }
+        slices.forEachIndexed { i, slice -> LegendRow(slice, chartSeriesColor(i), onOpen) }
         if (unfunded.isNotEmpty()) {
-            if (showUnfunded) unfunded.forEach { LegendRow(it, EarthColors.Text.textTertiary.copy(alpha = 0.4f), onOpen) }
+            if (showUnfunded) unfunded.forEach { LegendRow(it, EarthColors.Surfaces.bgTertiary, onOpen) }
             Text(
                 if (showUnfunded) "Hide options with no votes" else "Show ${unfunded.size} with no votes",
                 style = EarthTypography.textSm,

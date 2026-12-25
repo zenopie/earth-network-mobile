@@ -157,23 +157,35 @@ private fun androidx.compose.foundation.layout.RowScope.TallyPart(
 @Composable
 internal fun ProposalStatusPill(status: String) {
     val dimens = EarthTheme.dimens
-    // The chain's enum names are for the wire; these are for reading.
-    val (label, tint) = when (status) {
-        "PROPOSAL_STATUS_VOTING_PERIOD" -> "Voting" to EarthAccent.ink
-        "PROPOSAL_STATUS_PASSED" -> "Passed" to EarthAccent.ink
-        "PROPOSAL_STATUS_REJECTED" -> "Rejected" to EarthColors.Utility.ErrorRed.utilityError700
-        "PROPOSAL_STATUS_FAILED" -> "Failed" to EarthColors.Utility.ErrorRed.utilityError700
-        "PROPOSAL_STATUS_DEPOSIT_PERIOD" -> "Deposit" to EarthColors.Text.textTertiary
-        else -> status.removePrefix("PROPOSAL_STATUS_").lowercase()
-            .replaceFirstChar { it.uppercase() } to EarthColors.Text.textTertiary
+    // Semantic status colors matching iOS ProposalRow / ProposalDetailScreen:
+    // green Passed, amber Voting/Deposit, red Rejected/Failed.
+    val (label, bg, fg) = when (status) {
+        "PROPOSAL_STATUS_PASSED" -> Triple("Passed", EarthAccent.tint, EarthAccent.ink)
+        "PROPOSAL_STATUS_VOTING_PERIOD" -> Triple("Voting", EarthAccent.warnTint, EarthAccent.warnInk)
+        "PROPOSAL_STATUS_DEPOSIT_PERIOD" -> Triple("Deposit", EarthAccent.warnTint, EarthAccent.warnInk)
+        "PROPOSAL_STATUS_REJECTED" -> Triple(
+            "Rejected",
+            EarthColors.Utility.ErrorRed.utilityError50,
+            EarthColors.Utility.ErrorRed.utilityError700,
+        )
+        "PROPOSAL_STATUS_FAILED" -> Triple(
+            "Failed",
+            EarthColors.Utility.ErrorRed.utilityError50,
+            EarthColors.Utility.ErrorRed.utilityError700,
+        )
+        else -> Triple(
+            status.removePrefix("PROPOSAL_STATUS_").lowercase().replaceFirstChar { it.uppercase() },
+            EarthColors.Surfaces.bgTertiary,
+            EarthColors.Text.textTertiary,
+        )
     }
     Text(
         text = label,
         style = EarthTypography.textXs,
         fontWeight = FontWeight.SemiBold,
-        color = tint,
+        color = fg,
         modifier = Modifier
-            .background(EarthAccent.tint, RoundedCornerShape(dimens.space20))
+            .background(bg, RoundedCornerShape(dimens.space20))
             .padding(horizontal = dimens.space8, vertical = dimens.space2),
     )
 }

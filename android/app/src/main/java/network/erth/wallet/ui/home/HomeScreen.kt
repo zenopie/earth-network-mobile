@@ -483,17 +483,6 @@ private fun HomeListPanel(
                         PanelTab("Activity", panel == HomePanel.Activity) { onSelectPanel(HomePanel.Activity) }
                         PanelTab("Portfolio", panel == HomePanel.Portfolio) { onSelectPanel(HomePanel.Portfolio) }
                     }
-                    if (panel == HomePanel.Activity && !activity.isNullOrEmpty()) {
-                        Text(
-                            text = "See all",
-                            style = EarthTypography.textSm,
-                            color = EarthColors.Text.textTertiary,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable(onClick = onSeeAll)
-                                .padding(4.dp),
-                        )
-                    }
                 }
             }
             if (panel == HomePanel.Portfolio) {
@@ -520,7 +509,7 @@ private fun HomeListPanel(
                         CoinRow(coin, balancesVisible) { onCoin(coin.denom) }
                     }
                 }
-                portfolio(stakedUerth, rewardsUerth, unbondingUerth, holdings)
+                portfolio(stakedUerth, rewardsUerth, unbondingUerth, holdings, balancesVisible)
                 return@LazyColumn
             }
 

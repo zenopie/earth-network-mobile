@@ -57,9 +57,9 @@ class AppRefresh(
     fun tab(tab: EarthRoute.Tab): List<Job> = buildList {
         add(wallet.refresh())
         when (tab) {
-            // The portfolio values private stake at the live rates and lists
-            // unbonding, both from the earn read.
-            EarthRoute.Wallet -> { add(earn.refresh()); add(markets.refresh()); add(privacy.refreshPersonal()) }
+            // The portfolio values private stake at the live rates, distinguishes
+            // retiring/retired stake, and lists unbonding.
+            EarthRoute.Wallet -> { add(earn.refresh()); add(markets.refresh()); add(privacy.refresh()) }
             // Earn shows pools now, so it needs the market data too.
             EarthRoute.Earn -> { add(earn.refresh()); add(markets.refresh()); add(privacy.refresh()) }
             EarthRoute.Govern -> { add(allocation.refresh()); add(privacy.refresh()) }

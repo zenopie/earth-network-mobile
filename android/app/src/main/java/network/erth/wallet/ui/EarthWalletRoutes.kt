@@ -1,8 +1,6 @@
 package network.erth.wallet.ui
 
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -15,21 +13,22 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.google.protobuf.ByteString
 import cosmos.base.v1beta1.CoinOuterClass
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import network.erth.earth.proto.shielded.MsgShield
 import network.erth.wallet.Constants
 import network.erth.wallet.R
 import network.erth.wallet.chain.EarthTx
 import network.erth.wallet.chain.NodeConfig
+import network.erth.wallet.privacy.Amounts
 import network.erth.wallet.privacy.PrivacySession
 import network.erth.wallet.privacy.Reminders
 import network.erth.wallet.privacy.Vintages
 import network.erth.wallet.privacy.tx.PrivateMsgs
 import network.erth.wallet.privacy.tx.ShieldMove
+import network.erth.wallet.ui.apps.WebAppPermissions
 import network.erth.wallet.ui.components.LoadingScreen
 import network.erth.wallet.ui.components.formatUerth
+import network.erth.wallet.ui.components.fromBaseUnits
+import network.erth.wallet.ui.earn.longDay
 import network.erth.wallet.ui.explore.ExploreScreen
 import network.erth.wallet.ui.home.HomeScreen
 import network.erth.wallet.ui.navigation.EarthNavController
@@ -39,11 +38,13 @@ import network.erth.wallet.ui.onboarding.ImportWalletScreen
 import network.erth.wallet.ui.privacy.PersonalState
 import network.erth.wallet.ui.privacy.date
 import network.erth.wallet.ui.settings.AboutScreen
+import network.erth.wallet.ui.settings.ConnectionsScreen
 import network.erth.wallet.ui.settings.NetworkScreen
 import network.erth.wallet.ui.settings.NotificationsScreen
 import network.erth.wallet.ui.settings.SecurityScreen
 import network.erth.wallet.ui.settings.SettingsItem
 import network.erth.wallet.ui.settings.SettingsScreen
+import network.erth.wallet.ui.settings.ViewingKeysScreen
 import network.erth.wallet.ui.swap.SwapScreen
 import network.erth.wallet.ui.tx.TxConfirmDetails
 import network.erth.wallet.ui.tx.TxController
@@ -60,6 +61,8 @@ import network.erth.wallet.ui.wallet.TransactionDetailScreen
 import network.erth.wallet.ui.wallet.WalletUiState
 import network.erth.wallet.ui.wallet.WalletsScreen
 import network.erth.wallet.wallet.SecureWalletManager
+import network.erth.wallet.wallet.UnlockMethod
+import java.util.Locale
 
 @Composable
 internal fun EarthWalletRoute(route: EarthRoute, env: EarthRouteEnv) {
@@ -70,10 +73,6 @@ internal fun EarthWalletRoute(route: EarthRoute, env: EarthRouteEnv) {
     val inset = env.inset
     val host = env.host
 
-    // ERTH between the public account and this wallet's own notes. Shield is
-    // MsgShield, signed by the account (the coins are its), its note to our
-    // own shielded address; unshield a private transfer to our own account,
-    // its fee from the same notes.
     fun move(direction: MoveDirection, amount: Long) {
         if (direction == MoveDirection.Shield) {
             tx.request(
@@ -98,8 +97,6 @@ internal fun EarthWalletRoute(route: EarthRoute, env: EarthRouteEnv) {
                 },
             )
         } else {
-            // At Max the fee comes out of the amount: the bundle
-            // releases exactly what the notes hold.
             val feeFromAmount = ShieldMove.feeFromAmount(amount, loaded.unshieldableErthUerth, TxController.feeFor(TxController.PRIVATE_GAS_ESTIMATE))
             tx.requestPrivate(
                 details = TxConfirmDetails(
@@ -118,105 +115,145 @@ internal fun EarthWalletRoute(route: EarthRoute, env: EarthRouteEnv) {
     }
 
     when (route) {
-        EarthRoute.Wallet -> HomeScreen(
-            // Transparent and shielded ERTH together: both are the owner's.
-            // Fees for private actions come from the shielded part only.
-            erthBalance = state?.let { formatUerth(it.balanceUerth + it.shieldedErthUerth) },
-            anmlBalance = state?.let { it.anmlBalance ?: "0" },
-            coins = state?.let { s -> ShieldMove.coins(s.holdings.associate { it.denom to it.amount }, s.shielded) },
-            unshieldableUerth = state?.unshieldableErthUerth ?: 0L,
-            shieldFee = TxController.DEFAULT_FEE_UERTH,
-            unshieldFee = TxController.feeFor(TxController.PRIVATE_GAS_ESTIMATE),
-            onMove = ::move,
-            balancesVisible = env.balancesVisible,
-            activity = env.activity,
-            activityView = env.activityView,
-            onActivity = { host.openActivity = it.id },
-            onReceive = { nav.push(EarthRoute.Receive) },
-            onSend = { nav.push(EarthRoute.Send) },
-            onSwap = {
-                if (env.marketsState == null) env.markets.refresh()
-                nav.push(EarthRoute.Swap)
-            },
-            onClaimAnml = env.onClaimAnml,
-            onRegister = env.onRegister,
-            anmlClaimableAt = state?.anmlClaimableAt,
-            anmlClaimableDays = state?.anmlClaim?.days,
-            registered = state?.registered,
-            stakedUerth = state?.stakedUerth ?: 0L,
-            rewardsUerth = state?.rewardsUerth ?: 0L,
-            unbondingUerth = env.earnState?.unbonding?.sumOf { it.amountUerth } ?: 0L,
-            privateNotice = state?.privacySyncError,
-            // What is due, never done unasked: each reminder opens where it is done.
-            // A node that failed its recheck (or awaits it) leads: Earth's node is in use meanwhile.
-            reminders = listOfNotNull(
-                env.nodeNotice?.let { it to { nav.push(EarthRoute.Network) } },
-                // Never read and the node did not answer: "…" alone would look like loading forever.
-                if (env.unreachable && state == null) "Can't reach the network. Pull down to try again." to { nav.push(EarthRoute.Network) } else null,
-            ) + env.personal?.reminders.orEmpty().mapNotNull { r ->
-                Reminders.text(r, env.now) to when (r) {
-                    // The Claim button already says so.
-                    Reminders.Reminder.AnmlReady -> return@mapNotNull null
-                    is Reminders.Reminder.CaretakerExpiring -> { { nav.push(EarthRoute.Stream(true)) } }
-                    is Reminders.Reminder.CheckInDue -> { { nav.selectTab(EarthRoute.Earn) } }
-                    is Reminders.Reminder.HandleExpiring, is Reminders.Reminder.HandlePaysElsewhere -> { { nav.push(EarthRoute.Handle) } }
-                    is Reminders.Reminder.MoveSuggested -> { { nav.push(EarthRoute.Personhood) } }
-                    // The handle first when it is one of them; the caretaker vote is renewed where it is cast.
-                    is Reminders.Reminder.RenewBeforeLapse -> if (r.handle.isNotEmpty()) { { nav.push(EarthRoute.Handle) } } else { { nav.push(EarthRoute.Stream(true)) } }
-                }
-            },
-            // Private stake (derth) is notes, not bank balances, so it joins
-            // the portfolio here: its ERTH value, the derth amount beneath.
-            // An undelegation waiting for its payout shows from this wallet's
-            // own record until the chain mints the payout to it.
-            holdings = state?.shielded.orEmpty()
-                .filterKeys { it.startsWith("derth/") }
-                .map { (denom, amount) ->
-                    val op = Vintages.parse(denom)?.validator ?: denom.removePrefix("derth/")
-                    Holding(
-                        denom = denom,
-                        symbol = "Staked (private)",
-                        amount = env.derthValue(amount, op),
-                        detail = "${formatUerth(amount)} derth · $op",
-                    )
-                } + state?.unstaking.orEmpty().map { u ->
-                    Holding(
-                        denom = "unstaking/${u.txHash}",
-                        symbol = "Unstaking (private)",
-                        amount = u.value ?: env.derthValue(u.derth, u.validator),
-                        detail = u.dueBy?.let { "Arrives by about ${date(it)}" } ?: "Arrives once the unbonding period ends",
-                    )
+        EarthRoute.Wallet -> {
+            // Group live private stake by validator showing env.monikerOf(op),
+            // and distinguish "Retiring stake" / "Retired stake" rows with withdraw dates
+            // (matching iOS WalletScreen.swift:521-531).
+            val stakeHoldings = env.privacyState?.stake
+            val stakePositionRows: List<Holding> = if (stakeHoldings != null) {
+                val liveByValidator = stakeHoldings
+                    .filter { !it.retired && !it.retiring && it.derth > 0L }
+                    .groupBy { it.validator }
+                    .map { (op, entries) ->
+                        val derth = Amounts.satSum(entries) { it.derth }
+                        Holding(
+                            denom = "live/$op",
+                            symbol = "Staked (private)",
+                            amount = env.derthValue(derth, op),
+                            detail = "${formatUerth(derth)} derth · ${env.monikerOf(op)}",
+                        )
+                    }
+                val retiredRows = stakeHoldings
+                    .filter { (it.retired || it.retiring) && it.derth > 0L }
+                    .map { r ->
+                        Holding(
+                            denom = r.denom,
+                            symbol = if (r.retiring) "Retiring stake" else "Retired stake",
+                            amount = r.retiredValue ?: env.derthValue(r.derth, r.validator),
+                            detail = if (r.retiring) {
+                                if (r.withdrawFrom > 0L) "Withdraw from ${longDay(r.withdrawFrom)}" else "Withdraw soon"
+                            } else {
+                                "Not earning · withdraw on Earn"
+                            },
+                        )
+                    }
+                liveByValidator + retiredRows
+            } else {
+                state?.shielded.orEmpty()
+                    .filterKeys { it.startsWith("derth/") }
+                    .entries
+                    .groupBy { (denom, _) -> Vintages.parse(denom)?.validator ?: denom.removePrefix("derth/") }
+                    .map { (op, entries) ->
+                        val derth = Amounts.satSum(entries) { it.value }
+                        Holding(
+                            denom = "live/$op",
+                            symbol = "Staked (private)",
+                            amount = env.derthValue(derth, op),
+                            detail = "${formatUerth(derth)} derth · ${env.monikerOf(op)}",
+                        )
+                    }
+            }
+
+            val unstakingRows = state?.unstaking.orEmpty().map { u ->
+                Holding(
+                    denom = "unstaking/${u.txHash}",
+                    symbol = "Unstaking (private)",
+                    amount = u.value ?: env.derthValue(u.derth, u.validator),
+                    detail = u.dueBy?.let { "Arrives by about ${date(it)}" } ?: "Arrives once the unbonding period ends",
+                )
+            }
+
+            HomeScreen(
+                erthBalance = state?.let { formatUerth(it.balanceUerth + it.shieldedErthUerth) },
+                anmlBalance = state?.let { it.anmlBalance ?: "0" },
+                coins = state?.let { s -> ShieldMove.coins(s.holdings.associate { it.denom to it.amount }, s.shielded) },
+                unshieldableUerth = state?.unshieldableErthUerth ?: 0L,
+                shieldFee = TxController.DEFAULT_FEE_UERTH,
+                unshieldFee = TxController.feeFor(TxController.PRIVATE_GAS_ESTIMATE),
+                onMove = ::move,
+                balancesVisible = env.balancesVisible,
+                activity = env.activity,
+                activityView = env.activityView,
+                onActivity = { host.openActivity = it.id },
+                onReceive = { nav.push(EarthRoute.Receive) },
+                onSend = { nav.push(EarthRoute.Send) },
+                onSwap = {
+                    if (env.marketsState == null) env.markets.refresh()
+                    nav.push(EarthRoute.Swap)
                 },
-            onSeeAllActivity = { nav.push(EarthRoute.Activity) },
-            modifier = inset,
-            contentPadding = env.padding,
-        )
+                onClaimAnml = env.onClaimAnml,
+                onRegister = env.onRegister,
+                anmlClaimableAt = state?.anmlClaimableAt,
+                anmlClaimableDays = state?.anmlClaim?.days,
+                registered = state?.registered,
+                stakedUerth = state?.stakedUerth ?: 0L,
+                rewardsUerth = state?.rewardsUerth ?: 0L,
+                unbondingUerth = env.earnState?.unbonding?.sumOf { it.amountUerth } ?: 0L,
+                privateNotice = state?.privacySyncError,
+                reminders = listOfNotNull(
+                    env.nodeNotice?.let { it to { nav.push(EarthRoute.Network) } },
+                    if (env.unreachable && state == null) "Can't reach the network. Pull down to try again." to { nav.push(EarthRoute.Network) } else null,
+                ) + env.personal?.reminders.orEmpty().mapNotNull { r ->
+                    Reminders.text(r, env.now) to when (r) {
+                        Reminders.Reminder.AnmlReady -> return@mapNotNull null
+                        is Reminders.Reminder.CaretakerExpiring -> { { nav.push(EarthRoute.Stream(true)) } }
+                        is Reminders.Reminder.CheckInDue -> { { nav.selectTab(EarthRoute.Earn) } }
+                        is Reminders.Reminder.HandleExpiring, is Reminders.Reminder.HandlePaysElsewhere -> { { nav.push(EarthRoute.Handle) } }
+                        is Reminders.Reminder.MoveSuggested -> { { nav.push(EarthRoute.Personhood) } }
+                        is Reminders.Reminder.RenewBeforeLapse -> if (r.handle.isNotEmpty()) { { nav.push(EarthRoute.Handle) } } else { { nav.push(EarthRoute.Stream(true)) } }
+                    }
+                },
+                holdings = stakePositionRows + unstakingRows,
+                onSeeAllActivity = { nav.push(EarthRoute.Activity) },
+                modifier = inset,
+                contentPadding = env.padding,
+            )
+        }
 
         EarthRoute.Swap -> SwapScreen(
-            // ANML exists only as notes and the dex refuses it on every
-            // transparent leg, so the swap is a note swap from shielded
-            // balances both ways.
             erthUerth = state?.shieldedErthUerth,
             anmlUnits = state?.let { it.shielded["uanml"] ?: 0L },
             pools = env.marketsState?.pools,
             swapFeePercent = env.marketsState?.swapFeePercent,
-            onSwap = { denomIn, amountIn, denomOut, minOut, onSuccess ->
+            balancesVisible = env.balancesVisible,
+            onSwap = { sub, onSuccess ->
+                val inSym = sub.denomIn.removePrefix("u").uppercase()
+                val outSym = sub.denomOut.removePrefix("u").uppercase()
+                val estFee = TxController.feeFor(TxController.PRIVATE_GAS_ESTIMATE)
                 tx.requestPrivate(
                     details = TxConfirmDetails(
                         action = "Swap",
                         msgTypeUrl = PrivateMsgs.NOTE_SWAP,
                         balanceUerth = 0L,
                         amountLabel = "You pay",
-                        amountValue = "${formatUerth(amountIn.toLong())} " +
-                            denomIn.removePrefix("u").uppercase(),
-                        minReceived = "${formatUerth(minOut.toLong())} " +
-                            denomOut.removePrefix("u").uppercase(),
+                        amountValue = "${sub.amountIn.fromBaseUnits()} $inSym",
+                        rows = listOf(
+                            "You receive" to "${sub.amountOut.fromBaseUnits()} $outSym",
+                            "Minimum (${sub.slippageLabel} slip)" to "${sub.minOut.fromBaseUnits()} $outSym",
+                            "Price impact" to String.format(Locale.US, "%.2f%%", sub.priceImpact * 100.0),
+                            "Pool fee" to "${sub.feeErth.fromBaseUnits()} ERTH",
+                            "Network fee (estimate)" to "${formatUerth(estFee)} ERTH, shielded",
+                        ),
                     ),
                     shieldedErth = loaded.shieldedErthUerth,
                     onSuccess = onSuccess,
                     run = { ctx ->
-                        // An amount past a note's range is refused, never truncated.
-                        PrivacySession.wallet(ctx).noteSwap(denomIn, amountIn.longValueExact(), denomOut, minOut.longValueExact()).hash
+                        PrivacySession.wallet(ctx).noteSwap(
+                            sub.denomIn,
+                            sub.amountIn.longValueExact(),
+                            sub.denomOut,
+                            sub.minOut.longValueExact(),
+                        ).hash
                     },
                 )
             },
@@ -224,8 +261,6 @@ internal fun EarthWalletRoute(route: EarthRoute, env: EarthRouteEnv) {
         )
 
         EarthRoute.Explore -> {
-            // Pushed rather than a tab now, so it loads on entry instead of on
-            // tab selection.
             LaunchedEffect(Unit) { env.explore.refresh() }
             ExploreScreen(
                 state = env.exploreState,
@@ -234,60 +269,39 @@ internal fun EarthWalletRoute(route: EarthRoute, env: EarthRouteEnv) {
             )
         }
 
-        // Both wait for the wallet's read: an empty QR, or "that leaves
-        // nothing for the fee" against a balance not read yet, is wrong.
         EarthRoute.Receive -> if (state == null) LoadingScreen(inset) else ReceiveScreen(
             state = ReceiveUiState(address = loaded.address, shieldedAddress = loaded.shieldedAddress),
+            onShownAddressChanged = env.onReceiveAddressChanged,
             modifier = inset,
         )
 
         EarthRoute.Send -> if (state == null) LoadingScreen(inset) else SendFlow(
             state = loaded,
             tx = tx,
-            // The send is re-read by AppRefresh once the wallet sees its block.
             onSent = {},
+            scannedRecipient = env.scannedSendRecipient,
+            onScannedConsumed = env.onScannedSendConsumed,
             modifier = inset,
         )
 
         EarthRoute.Activity -> ActivityScreen(rows = env.activity, view = env.activityView, onOpen = { host.openActivity = it.id }, modifier = inset)
 
         EarthRoute.Settings -> {
-            var forgetting by remember { mutableStateOf(false) }
+            LaunchedEffect(Unit) { WebAppPermissions.init(env.context) }
             SettingsScreen(
-                items = settingsItems(nav, state, env.personal) { forgetting = true },
+                items = settingsItems(env.context, nav, state, env.personal),
                 version = env.version,
+                onLock = env.onLock,
                 modifier = inset,
             )
-            if (forgetting) {
-                AlertDialog(
-                    onDismissRequest = { forgetting = false },
-                    title = { Text("Forget private data?") },
-                    text = {
-                        Text(
-                            "Deletes this wallet's shielded notes, registration record and sync data from this phone. " +
-                                "Nothing on chain changes: the next sync finds everything again from the recovery phrase.",
-                        )
-                    },
-                    confirmButton = {
-                        TextButton(onClick = {
-                            forgetting = false
-                            env.onCloseWebApp()
-                            val addr = runCatching { walletAddress(env.context) }.getOrNull().orEmpty()
-                                .ifEmpty { loaded.address }
-                            network.erth.wallet.ui.apps.WebAppPermissions.revokeWallet(env.context, addr)
-                            network.erth.wallet.ui.apps.WebAppPermissions.clearWebViewData()
-                            env.scope.launch {
-                                withContext(Dispatchers.IO) { runCatching { PrivacySession.forgetPrivateData(env.context) } }
-                                env.onRefresh()
-                            }
-                        }) { Text("Forget") }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = { forgetting = false }) { Text("Cancel") }
-                    },
-                )
-            }
         }
+
+        EarthRoute.ViewingKeys -> ViewingKeysScreen(modifier = inset)
+
+        EarthRoute.Connections -> ConnectionsScreen(
+            walletId = loaded.address,
+            modifier = inset,
+        )
 
         EarthRoute.Security -> SecurityScreen(modifier = inset)
 
@@ -305,29 +319,60 @@ internal fun EarthWalletRoute(route: EarthRoute, env: EarthRouteEnv) {
         EarthRoute.Wallets -> {
             LaunchedEffect(Unit) { env.wallets.refresh() }
             var confirmingDelete by remember { mutableStateOf(false) }
+            var confirmingPhrase by remember { mutableStateOf(false) }
+            var revealedPhrase by remember { mutableStateOf<String?>(null) }
+
+            // Clear revealed phrase on background or dispose (mirrors WalletsScreen.swift).
+            @Suppress("DEPRECATION")
+            val owner = LocalLifecycleOwner.current
+            DisposableEffect(owner) {
+                val obs = LifecycleEventObserver { _, e ->
+                    if (e == Lifecycle.Event.ON_STOP) revealedPhrase = null
+                }
+                owner.lifecycle.addObserver(obs)
+                onDispose {
+                    owner.lifecycle.removeObserver(obs)
+                    revealedPhrase = null
+                }
+            }
+
             WalletsScreen(
                 state = env.walletsState,
-                // Switching wallets changes whose balance every other screen
-                // is showing, so the whole app reloads rather than the list
-                // alone. Anything less leaves a stale balance behind a stale
-                // address.
                 onSelect = { index ->
+                    revealedPhrase = null
                     env.onSwitchWallet(index)
                     nav.pop()
                 },
                 onCreate = {
+                    revealedPhrase = null
                     env.wallets.beginCreate()
                     nav.push(EarthRoute.CreateWallet)
                 },
                 onImport = {
+                    revealedPhrase = null
                     env.wallets.clearError()
                     nav.push(EarthRoute.ImportWallet)
                 },
-                onDelete = { confirmingDelete = true },
-                // The top bar's name comes from the wallet read.
+                onDelete = {
+                    revealedPhrase = null
+                    confirmingDelete = true
+                },
                 onRename = { name -> env.walletsState?.selectedIndex?.let { env.wallets.rename(it, name) { env.onRefresh() } } },
+                revealedPhrase = revealedPhrase,
+                onShowPhrase = { confirmingPhrase = true },
+                onHidePhrase = { revealedPhrase = null },
                 modifier = inset,
             )
+            if (confirmingPhrase) {
+                ConfirmUnlockDialog(
+                    onConfirmed = {
+                        confirmingPhrase = false
+                        val idx = env.walletsState?.selectedIndex ?: SecureWalletManager.getSelectedWalletIndex()
+                        revealedPhrase = runCatching { SecureWalletManager.executeWithMnemonicAt(env.context, idx) { it } }.getOrNull()
+                    },
+                    onDismiss = { confirmingPhrase = false },
+                )
+            }
             if (confirmingDelete) {
                 ConfirmUnlockDialog(
                     onConfirmed = {
@@ -347,7 +392,6 @@ internal fun EarthWalletRoute(route: EarthRoute, env: EarthRouteEnv) {
         EarthRoute.DeleteWallet -> {
             val target = host.deleteTarget
             var deleting by remember { mutableStateOf(false) }
-            // The phrase goes when the screen does, and when the app is backgrounded.
             @Suppress("DEPRECATION")
             val owner = LocalLifecycleOwner.current
             DisposableEffect(owner) {
@@ -391,10 +435,7 @@ internal fun EarthWalletRoute(route: EarthRoute, env: EarthRouteEnv) {
                 mnemonic = env.draftMnemonic,
                 onConfirm = { name ->
                     env.wallets.confirmCreate(name) {
-                        // createWallet selects the new wallet, so this is a switch
-                        // and has to invalidate like one.
                         env.onSwitchWallet(-1)
-                        // Started from a move: on to its passport step, for the new wallet.
                         if (host.creatingForMove) {
                             host.creatingForMove = false
                             host.moveTarget = SecureWalletManager.getSelectedWalletIndex()
@@ -402,9 +443,6 @@ internal fun EarthWalletRoute(route: EarthRoute, env: EarthRouteEnv) {
                             nav.pop()
                             return@confirmCreate
                         }
-                        // Back past the phrase, not onto it: the draft is gone
-                        // once stored, and returning to a screen that would show
-                        // it empty is worse than not returning.
                         nav.pop()
                         nav.pop()
                     }
@@ -444,16 +482,30 @@ internal fun EarthActivitySheet(env: EarthRouteEnv) {
     }
 }
 
-private fun settingsItems(nav: EarthNavController, state: WalletUiState?, personal: PersonalState?, onForgetPrivate: () -> Unit): List<SettingsItem> =
-    listOf(
+/**
+ * Exact 10-row Settings list matching iOS `SettingsSheet.swift`.
+ */
+private fun settingsItems(
+    context: Context,
+    nav: EarthNavController,
+    state: WalletUiState?,
+    personal: PersonalState?,
+): List<SettingsItem> {
+    val activeWalletId = state?.address.orEmpty()
+    val connectedCount = WebAppPermissions.grantsFor(activeWalletId).size
+    val connectionsSubtitle = when (connectedCount) {
+        0 -> "No connected apps"
+        1 -> "1 app connected"
+        else -> "$connectedCount apps connected"
+    }
+    val unlockSubtitle = when (UnlockMethod.current(context)) {
+        UnlockMethod.PIN -> "PIN"
+        UnlockMethod.BIOMETRIC -> "Biometrics"
+        UnlockMethod.BOTH -> "Biometrics and PIN"
+    }
+    return listOf(
         SettingsItem(
             title = "Identity",
-            // Null, not "Not registered", while the wallet is still loading.
-            // Falling back to the empty state made this assert a fact about
-            // whichever wallet had just been switched to, before anything had
-            // been read about it.
-            // The handle with it: it is managed from Identity, and only a
-            // verified human holds one.
             subtitle = state?.let {
                 when {
                     !it.registered -> "Not registered"
@@ -471,26 +523,26 @@ private fun settingsItems(nav: EarthNavController, state: WalletUiState?, person
             onClick = { nav.push(EarthRoute.Notes) },
         ),
         SettingsItem(
-            title = "Forget private data",
-            subtitle = "Delete this wallet's shielded data from this phone",
-            icon = R.drawable.ic_lock,
-            onClick = onForgetPrivate,
-        ),
-        SettingsItem(
             title = "Wallets",
             subtitle = state?.name?.takeIf { it.isNotBlank() },
             icon = R.drawable.ic_wallet,
             onClick = { nav.push(EarthRoute.Wallets) },
         ),
         SettingsItem(
-            title = "Explorer",
-            subtitle = "Blocks, validators and registrations",
-            icon = R.drawable.ic_home_explore,
-            onClick = { nav.push(EarthRoute.Explore) },
+            title = "Viewing Keys",
+            subtitle = "Read-only keys & payment proofs",
+            icon = R.drawable.ic_app_bar_balances_show,
+            onClick = { nav.push(EarthRoute.ViewingKeys) },
+        ),
+        SettingsItem(
+            title = "Connections",
+            subtitle = connectionsSubtitle,
+            icon = R.drawable.ic_link,
+            onClick = { nav.push(EarthRoute.Connections) },
         ),
         SettingsItem(
             title = "Unlocking",
-            subtitle = "PIN and biometrics",
+            subtitle = unlockSubtitle,
             icon = R.drawable.ic_lock,
             onClick = { nav.push(EarthRoute.Security) },
         ),
@@ -507,8 +559,15 @@ private fun settingsItems(nav: EarthNavController, state: WalletUiState?, person
             onClick = { nav.push(EarthRoute.Network) },
         ),
         SettingsItem(
+            title = "Explorer",
+            subtitle = "Blocks, validators and registrations",
+            icon = R.drawable.ic_explore,
+            onClick = { nav.push(EarthRoute.Explore) },
+        ),
+        SettingsItem(
             title = "About",
             icon = R.drawable.ic_info,
             onClick = { nav.push(EarthRoute.About) },
         ),
     )
+}

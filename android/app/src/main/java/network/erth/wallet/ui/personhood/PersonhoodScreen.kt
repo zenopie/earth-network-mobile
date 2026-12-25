@@ -88,17 +88,16 @@ fun PersonhoodScreen(
         when {
             registered == null -> Unit
             registered -> {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(dimens.space12)) {
                     PillButton(
                         when {
                             handle == null -> LOADING
                             handle.isNotEmpty() -> "@$handle"
                             else -> "Claim a handle"
                         },
-                        modifier = Modifier.weight(1f),
                         onClick = onHandle,
                     )
-                    PillButton("Move to another wallet", primary = false, modifier = Modifier.weight(1f), onClick = onSwitch)
+                    PillButton("Move to another wallet", primary = false, onClick = onSwitch)
                 }
                 if (moveOffer != null && moveOffer.anything) {
                     Spacer(Modifier.height(dimens.space24))

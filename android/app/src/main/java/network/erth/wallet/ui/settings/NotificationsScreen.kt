@@ -1,8 +1,12 @@
 package network.erth.wallet.ui.settings
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -29,10 +33,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import kotlin.concurrent.thread
 import network.erth.wallet.notify.Notifications
+import network.erth.wallet.ui.components.brandButtonColors
 import network.erth.wallet.ui.designsystem.component.EarthButton
 import network.erth.wallet.ui.designsystem.component.EarthButtonDefaults
 import network.erth.wallet.ui.designsystem.theme.colors.EarthColors
@@ -52,6 +58,18 @@ fun NotificationsScreen(modifier: Modifier = Modifier) {
     var allowed by remember { mutableStateOf(Notifications.systemAllowed(context)) }
     var anml by remember { mutableStateOf(Notifications.anmlEnabled(context)) }
     var proposals by remember { mutableStateOf(Notifications.proposalsEnabled(context)) }
+    var askedInSession by remember { mutableStateOf(false) }
+
+    val needsRuntimePermission = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+
+    val requestPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        askedInSession = true
+        allowed = granted || Notifications.systemAllowed(context)
+        if (allowed && anml) {
+            thread(isDaemon = true, name = "anml-alarms") { runCatching { Notifications.setAnmlEnabled(context, true) } }
+        }
+    }
 
     // Coming back from system settings is a resume.
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -73,45 +91,55 @@ fun NotificationsScreen(modifier: Modifier = Modifier) {
             network.erth.wallet.ui.components.HeroIcon(network.erth.wallet.R.drawable.ic_notifications, muted = !allowed)
             network.erth.wallet.ui.components.HeroGap()
             network.erth.wallet.ui.components.HeroTitle("Notifications")
-            network.erth.wallet.ui.components.HeroLine(if (allowed) "Only from this phone" else "Off")
+            network.erth.wallet.ui.components.HeroLine(if (allowed) "Only from this phone" else if (needsRuntimePermission && !askedInSession) "Not allowed yet" else "Off")
         }
         Spacer(Modifier.height(dimens.space24))
         if (!allowed) {
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(EarthAccent.warnTint)
-                    .padding(16.dp),
-            ) {
-                Text(
-                    "Notifications are off for Earth Wallet in system settings.",
-                    style = EarthTypography.textSm,
-                    color = EarthAccent.warnInk,
-                )
-                Spacer(Modifier.height(dimens.space12))
+            if (needsRuntimePermission && !askedInSession) {
                 EarthButton(
-                    text = "Open settings",
-                    onClick = {
-                        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-                        } else {
-                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", context.packageName, null))
-                        }
-                        runCatching { context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-                    },
+                    text = "Allow notifications",
+                    onClick = { requestPermission.launch(Manifest.permission.POST_NOTIFICATIONS) },
                     modifier = Modifier.fillMaxWidth(),
-                    colors = EarthButtonDefaults.secondaryColors(borderColor = androidx.compose.ui.graphics.Color.Unspecified),
+                    colors = brandButtonColors(),
                 )
+                Spacer(Modifier.height(dimens.space16))
+            } else {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(EarthAccent.warnTint)
+                        .padding(16.dp),
+                ) {
+                    Text(
+                        "Notifications are off for Earth Wallet in system settings.",
+                        style = EarthTypography.textSm,
+                        color = EarthAccent.warnInk,
+                    )
+                    Spacer(Modifier.height(dimens.space12))
+                    EarthButton(
+                        text = "Open Settings",
+                        onClick = {
+                            val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                            } else {
+                                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", context.packageName, null))
+                            }
+                            runCatching { context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = EarthButtonDefaults.secondaryColors(borderColor = androidx.compose.ui.graphics.Color.Unspecified),
+                    )
+                }
+                Spacer(Modifier.height(dimens.space16))
             }
-            Spacer(Modifier.height(dimens.space16))
         }
-        ToggleRow("ANML ready", "When the day's claim opens", anml, allowed) { on ->
+        ToggleRow("ANML ready", "Daily claim opens", anml, allowed) { on ->
             anml = on
             // Re-enabling opens the private wallet for its claim time.
             thread(isDaemon = true, name = "anml-alarms") { runCatching { Notifications.setAnmlEnabled(context, on) } }
         }
-        ToggleRow("New proposals", "When a proposal opens for voting", proposals, allowed) { on ->
+        ToggleRow("New proposals", "Voting opens", proposals, allowed) { on ->
             proposals = on
             Notifications.setProposalsEnabled(context, on)
         }

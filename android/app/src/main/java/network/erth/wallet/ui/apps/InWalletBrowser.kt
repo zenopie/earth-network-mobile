@@ -5,8 +5,10 @@ import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
+import android.view.MotionEvent
 import android.view.ViewGroup
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -20,7 +22,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -61,8 +65,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -78,12 +84,16 @@ import androidx.webkit.ScriptHandler
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import kotlinx.coroutines.delay
+import network.erth.wallet.R
+import network.erth.wallet.ui.components.EarthDetailRow
+import network.erth.wallet.ui.components.formatUerth
 import network.erth.wallet.ui.designsystem.theme.colors.EarthColors
 import network.erth.wallet.ui.privacy.PersonalState
 import network.erth.wallet.ui.theme.EarthAccent
 import network.erth.wallet.ui.tx.TxController
 import network.erth.wallet.ui.wallet.WalletUiState
 import network.erth.wallet.wallet.SessionManager
+import kotlin.math.abs
 
 /**
  * Full-canvas in-wallet browser for Earth Network web apps.
@@ -383,6 +393,45 @@ fun InWalletBrowserOverlay(
                                 }
                             }
 
+                            // Non-consuming touch listener mirroring iOS simultaneous pan gesture:
+                            // detects downward pull at scrollY <= 4 to reveal whisperTopBar even on
+                            // fixed-viewport 100vh non-scrolling web apps, and upward drag to hide it.
+                            val density = ctx.resources.displayMetrics.density
+                            val revealThreshold = 32f * density
+                            val hideThreshold = 28f * density
+                            var downX = 0f
+                            var downY = 0f
+                            var gestureTriggered = false
+                            setOnTouchListener { v, ev ->
+                                when (ev.actionMasked) {
+                                    MotionEvent.ACTION_DOWN -> {
+                                        downX = ev.rawX
+                                        downY = ev.rawY
+                                        gestureTriggered = false
+                                    }
+                                    MotionEvent.ACTION_MOVE -> {
+                                        if (!gestureTriggered) {
+                                            val dx = ev.rawX - downX
+                                            val dy = ev.rawY - downY
+                                            if (abs(dy) > abs(dx) * 1.4f) {
+                                                if (dy > revealThreshold && v.scrollY <= 4) {
+                                                    gestureTriggered = true
+                                                    isBarVisible = true
+                                                    autoHideTick++
+                                                } else if (dy < -hideThreshold && isBarVisible && !isLoading && loadError == null) {
+                                                    gestureTriggered = true
+                                                    isBarVisible = false
+                                                }
+                                            }
+                                        }
+                                    }
+                                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                                        gestureTriggered = false
+                                    }
+                                }
+                                false
+                            }
+
                             webChromeClient = object : WebChromeClient() {
                                 override fun onProgressChanged(view: WebView?, newProgress: Int) {
                                     progress = (newProgress / 100f).coerceIn(0.05f, 1f)
@@ -467,6 +516,7 @@ fun InWalletBrowserOverlay(
                             }
                         }
                         bridge.detach()
+                        wv.setOnTouchListener(null)
                         wv.setOnScrollChangeListener(null)
                         wv.webChromeClient = null
                         wv.webViewClient = WebViewClient()
@@ -506,6 +556,7 @@ fun InWalletBrowserOverlay(
 
                 // Offline error card
                 if (isVisible && loadError != null) {
+                    val closeBg = if (prefersDarkChrome) Color(0xFF14181C).copy(alpha = 0.78f) else EarthColors.Surfaces.bgSecondary
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
@@ -515,7 +566,7 @@ fun InWalletBrowserOverlay(
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Text(
-                            text = "Couldn't load page",
+                            text = "Couldn't open $displayHost",
                             fontSize = 18.sp,
                             fontWeight = FontWeight.Bold,
                             color = chromeFg,
@@ -528,17 +579,28 @@ fun InWalletBrowserOverlay(
                             textAlign = TextAlign.Center,
                         )
                         Spacer(Modifier.height(20.dp))
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(EarthAccent.green)
-                                .clickable {
-                                    loadError = null
-                                    webViewRef?.reload()
-                                }
-                                .padding(horizontal = 24.dp, vertical = 12.dp),
-                        ) {
-                            Text("Try again", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(EarthAccent.green)
+                                    .clickable {
+                                        loadError = null
+                                        webViewRef?.reload()
+                                    }
+                                    .padding(horizontal = 22.dp, vertical = 10.dp),
+                            ) {
+                                Text("Retry", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(closeBg)
+                                    .clickable(onClick = onClose)
+                                    .padding(horizontal = 18.dp, vertical = 10.dp),
+                            ) {
+                                Text("Close", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = chromeFg)
+                            }
                         }
                     }
                 }
@@ -546,12 +608,15 @@ fun InWalletBrowserOverlay(
         }
     }
 
-    // Option C: Arc Compact Deck Browser Controls Sheet
+    // Option C: Arc Compact Deck Browser Controls Sheet (mirrors InWalletBrowserView.swift:415-527)
     if (isVisible && showMenuSheet) {
-        val sheetBg = if (prefersDarkChrome) Color(0xFF14161A) else EarthColors.Surfaces.bgPrimary
-        val tileBg = if (prefersDarkChrome) Color.White.copy(alpha = 0.08f) else EarthColors.Surfaces.bgSecondary
+        val sheetBg = if (prefersDarkChrome) Color(0xFF0F1115) else EarthColors.Surfaces.bgPrimary
+        val pillBg = if (prefersDarkChrome) Color(0xFF1C2026) else EarthColors.Surfaces.bgSecondary
+        val sheetBorder = if (prefersDarkChrome) Color.White.copy(alpha = 0.10f) else EarthColors.Surfaces.strokeSecondary
         val sheetFg = if (prefersDarkChrome) Color.White else EarthColors.Text.textPrimary
         val sheetMuted = if (prefersDarkChrome) Color.White.copy(alpha = 0.55f) else EarthColors.Text.textTertiary
+        val sheetRed = if (prefersDarkChrome) Color(0xFFF2666E) else EarthColors.Text.textError
+        val sheetRedBg = if (prefersDarkChrome) Color(0xFF381A1F) else EarthColors.Utility.ErrorRed.utilityError50
 
         ModalBottomSheet(
             onDismissRequest = {
@@ -565,24 +630,31 @@ fun InWalletBrowserOverlay(
                 modifier = Modifier
                     .fillMaxWidth()
                     .windowInsetsPadding(WindowInsets.navigationBars)
-                    .padding(horizontal = 20.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                    .padding(bottom = 8.dp),
             ) {
-                // Editable URL bar
+                // Capsule URL bar with lock/globe icon + Linked pill
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(tileBg)
-                        .padding(horizontal = 14.dp, vertical = 11.dp),
+                        .padding(horizontal = 20.dp)
+                        .height(44.dp)
+                        .clip(CircleShape)
+                        .background(pillBg)
+                        .border(0.8.dp, sheetBorder, CircleShape)
+                        .padding(horizontal = 15.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(9.dp),
                 ) {
+                    Text(
+                        text = if (currentUrl.startsWith("https://", ignoreCase = true)) "🔒" else "🌐",
+                        fontSize = 11.5.sp,
+                        color = if (isConnected) walletAccent else sheetMuted,
+                    )
                     BasicTextField(
                         value = draftUrl,
                         onValueChange = { draftUrl = it },
                         singleLine = true,
-                        textStyle = TextStyle(fontSize = 14.sp, color = sheetFg),
+                        textStyle = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Medium, color = sheetFg),
                         cursorBrush = SolidColor(walletAccent),
                         keyboardOptions = KeyboardOptions(
                             keyboardType = KeyboardType.Uri,
@@ -599,111 +671,159 @@ fun InWalletBrowserOverlay(
                         }),
                         modifier = Modifier.weight(1f),
                     )
-                    Text(
-                        text = "Go",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = walletAccent,
-                        modifier = Modifier
-                            .clickable {
-                                val norm = WebAppPermissions.normalizeUrl(draftUrl)
-                                if (norm != null) {
-                                    showMenuSheet = false
-                                    loadError = null
-                                    webViewRef?.loadUrl(norm)
-                                }
-                            }
-                            .padding(4.dp),
-                    )
+                    if (isConnected) {
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(if (prefersDarkChrome) Color(0xFF17382B) else EarthAccent.tint)
+                                .padding(horizontal = 9.dp, vertical = 4.dp),
+                        ) {
+                            Text(
+                                text = "Linked",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = walletAccent,
+                            )
+                        }
+                    }
                 }
 
-                // 4-column Arc Compact Deck
+                Spacer(Modifier.height(22.dp))
+
+                // 4 mathematically centered circular 52dp icon actions
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
                 ) {
-                    DeckTile(
+                    DeckCircleAction(
                         glyph = "‹",
                         label = "Back",
                         enabled = canGoBack,
-                        bg = tileBg,
+                        destructive = false,
+                        bg = pillBg,
+                        redBg = sheetRedBg,
                         fg = sheetFg,
                         muted = sheetMuted,
+                        red = sheetRed,
                         modifier = Modifier.weight(1f),
                     ) {
                         showMenuSheet = false
                         webViewRef?.goBack()
                     }
-                    DeckTile(
-                        glyph = "↻",
-                        label = "Reload",
+                    DeckCircleAction(
+                        iconRes = R.drawable.ic_public,
+                        label = "Browser",
                         enabled = true,
-                        bg = tileBg,
+                        destructive = false,
+                        bg = pillBg,
+                        redBg = sheetRedBg,
                         fg = sheetFg,
                         muted = sheetMuted,
+                        red = sheetRed,
                         modifier = Modifier.weight(1f),
                     ) {
                         showMenuSheet = false
-                        loadError = null
-                        webViewRef?.reload()
+                        runCatching {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(currentUrl)))
+                        }
                     }
-                    DeckTile(
-                        glyph = "⧉",
+                    DeckCircleAction(
+                        iconRes = R.drawable.ic_copy,
                         label = "Copy",
                         enabled = true,
-                        bg = tileBg,
+                        destructive = false,
+                        bg = pillBg,
+                        redBg = sheetRedBg,
                         fg = sheetFg,
                         muted = sheetMuted,
+                        red = sheetRed,
                         modifier = Modifier.weight(1f),
                     ) {
                         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                         cm?.setPrimaryClip(ClipData.newPlainText("URL", currentUrl))
                         showMenuSheet = false
                     }
-                    DeckTile(
-                        glyph = "✕",
-                        label = "Close",
-                        enabled = true,
-                        bg = tileBg,
-                        fg = EarthColors.Text.textError,
-                        muted = sheetMuted,
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        showMenuSheet = false
-                        onClose()
+                    if (isConnected && origin != null) {
+                        DeckCircleAction(
+                            iconRes = R.drawable.ic_link,
+                            label = "Unlink",
+                            enabled = true,
+                            destructive = true,
+                            bg = pillBg,
+                            redBg = sheetRedBg,
+                            fg = sheetFg,
+                            muted = sheetMuted,
+                            red = sheetRed,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            WebAppPermissions.revoke(context, walletId, origin)
+                            showMenuSheet = false
+                        }
+                    } else {
+                        DeckCircleAction(
+                            glyph = "↻",
+                            label = "Reload",
+                            enabled = true,
+                            destructive = false,
+                            bg = pillBg,
+                            redBg = sheetRedBg,
+                            fg = sheetFg,
+                            muted = sheetMuted,
+                            red = sheetRed,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            loadError = null
+                            showMenuSheet = false
+                            webViewRef?.reload()
+                        }
                     }
                 }
 
-                if (isConnected && origin != null) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(tileBg)
-                            .clickable {
-                                WebAppPermissions.revoke(context, walletId, origin)
-                                showMenuSheet = false
-                            }
-                            .padding(vertical = 12.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = "Disconnect $displayHost",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = EarthColors.Text.textError,
-                        )
-                    }
-                }
+                Spacer(Modifier.height(20.dp))
 
-                Spacer(Modifier.height(8.dp))
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp)
+                        .height(0.7.dp)
+                        .background(sheetBorder),
+                )
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                        .clickable {
+                            showMenuSheet = false
+                            onClose()
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "Close App",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = sheetRed,
+                    )
+                }
             }
         }
     }
 
-    // window.earth.connect() approval sheet
+    // window.earth.connect() approval sheet (mirrors InWalletBrowserView.swift:591-670)
     if (isVisible) {
         connectPrompt?.let { prompt ->
+            val promptHost = runCatching { Uri.parse(prompt.origin).host }.getOrNull() ?: prompt.origin
+            val wState = walletState()
+            val pState = personalState()
+            val handle = pState?.handle.orEmpty()
+            val identityValue = when {
+                handle.isNotEmpty() -> "@$handle"
+                wState?.registered == true -> "Verified Human"
+                else -> "Unregistered"
+            }
+            val showBalances = prompt.scope == WebScope.IVK || prompt.scope == WebScope.FVK
+
             ModalBottomSheet(
                 onDismissRequest = {
                     val p = connectPrompt
@@ -718,54 +838,80 @@ fun InWalletBrowserOverlay(
                         .fillMaxWidth()
                         .windowInsetsPadding(WindowInsets.navigationBars)
                         .padding(horizontal = 24.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                    Text(
-                        text = "Connect to ${prompt.siteTitle}",
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = EarthColors.Text.textPrimary,
-                    )
-                    Text(
-                        text = prompt.origin,
-                        fontSize = 13.sp,
-                        color = EarthColors.Text.textTertiary,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .background(EarthAccent.tint, CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Image(
+                                painter = painterResource(R.drawable.ic_shield_check),
+                                contentDescription = null,
+                                colorFilter = ColorFilter.tint(EarthAccent.ink),
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "Connect to $promptHost",
+                                fontSize = 19.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = EarthColors.Text.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = prompt.siteTitle,
+                                fontSize = 13.sp,
+                                color = EarthColors.Text.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(16.dp))
                             .background(EarthColors.Surfaces.bgSecondary)
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
                     ) {
-                        Text(
-                            text = prompt.scope.label,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = EarthColors.Text.textPrimary,
-                        )
-                        Text(
-                            text = prompt.scope.detail,
-                            fontSize = 13.sp,
-                            color = EarthColors.Text.textSecondary,
-                        )
-                        Text(
-                            text = "Your spending keys never leave Earth Wallet. Every transaction still asks for confirmation.",
-                            fontSize = 12.sp,
-                            color = EarthColors.Text.textTertiary,
-                            modifier = Modifier.padding(top = 4.dp),
-                        )
+                        EarthDetailRow(label = "Permission", value = prompt.scope.label)
+                        EarthDetailRow(label = "Identity", value = identityValue)
+                        if (showBalances) {
+                            EarthDetailRow(
+                                label = "Shielded ANML",
+                                value = "${formatUerth(wState?.shielded?.get("uanml") ?: 0L)} ANML",
+                            )
+                            EarthDetailRow(
+                                label = "Shielded ERTH",
+                                value = "${formatUerth(wState?.shieldedErthUerth ?: 0L)} ERTH",
+                            )
+                        }
                     }
+
+                    Text(
+                        text = "Read-only viewing access. $promptHost cannot spend funds or generate proofs without your confirmation.",
+                        fontSize = 13.sp,
+                        color = EarthColors.Text.textTertiary,
+                    )
+
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Box(
                             modifier = Modifier
                                 .weight(1f)
                                 .height(50.dp)
-                                .clip(CircleShape)
+                                .clip(RoundedCornerShape(14.dp))
                                 .background(EarthColors.Surfaces.bgSecondary)
                                 .clickable {
                                     val p = connectPrompt
@@ -780,7 +926,7 @@ fun InWalletBrowserOverlay(
                             modifier = Modifier
                                 .weight(1f)
                                 .height(50.dp)
-                                .clip(CircleShape)
+                                .clip(RoundedCornerShape(14.dp))
                                 .background(EarthAccent.green)
                                 .clickable {
                                     val p = connectPrompt
@@ -800,37 +946,66 @@ fun InWalletBrowserOverlay(
 }
 
 @Composable
-private fun DeckTile(
-    glyph: String,
+private fun DeckCircleAction(
     label: String,
     enabled: Boolean,
+    destructive: Boolean,
     bg: Color,
+    redBg: Color,
     fg: Color,
     muted: Color,
+    red: Color,
     modifier: Modifier = Modifier,
+    glyph: String? = null,
+    iconRes: Int? = null,
     onClick: () -> Unit,
 ) {
+    val contentTint = when {
+        destructive -> red
+        !enabled -> muted.copy(alpha = 0.45f)
+        else -> fg
+    }
     Column(
         modifier = modifier
-            .height(66.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(bg)
-            .clickable(enabled = enabled, onClick = onClick),
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text(
-            text = glyph,
-            fontSize = 18.sp,
-            fontWeight = FontWeight.Bold,
-            color = if (enabled) fg else muted.copy(alpha = 0.4f),
-        )
-        Spacer(Modifier.height(3.dp))
+        Box(
+            modifier = Modifier
+                .size(52.dp)
+                .clip(CircleShape)
+                .background(if (destructive) redBg else bg),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (iconRes != null) {
+                Image(
+                    painter = painterResource(iconRes),
+                    contentDescription = label,
+                    colorFilter = ColorFilter.tint(contentTint),
+                    modifier = Modifier.size(20.dp),
+                )
+            } else if (glyph != null) {
+                Text(
+                    text = glyph,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = contentTint,
+                )
+            }
+        }
         Text(
             text = label,
             fontSize = 11.5.sp,
             fontWeight = FontWeight.Medium,
-            color = if (enabled) muted else muted.copy(alpha = 0.4f),
+            color = when {
+                destructive -> red
+                !enabled -> muted.copy(alpha = 0.45f)
+                else -> fg.copy(alpha = 0.88f)
+            },
+            maxLines = 1,
         )
     }
 }

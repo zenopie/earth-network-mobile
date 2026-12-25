@@ -89,6 +89,7 @@ fun NotesScreen(
     shielded: Map<String, Long>,
     onMerge: (denom: String) -> Unit,
     modifier: Modifier = Modifier,
+    syncError: String? = null,
 ) = Page(modifier) {
     val dimens = EarthTheme.dimens
     val total = state?.mergeable?.values?.sum() ?: 0
@@ -98,7 +99,15 @@ fun NotesScreen(
             style = EarthTypography.header2.copy(fontWeight = FontWeight.SemiBold),
             color = EarthColors.Text.textPrimary,
         )
-        HeroLine(if (total > 0) "Notes to merge" else "Nothing to merge")
+        HeroLine(if (state == null || total > 0) "Notes to merge" else "Nothing to merge")
+    }
+    if (!syncError.isNullOrBlank()) {
+        Spacer(Modifier.height(dimens.space12))
+        Text(
+            text = "Sync: $syncError",
+            style = EarthTypography.textSm,
+            color = EarthColors.Text.textError,
+        )
     }
     Spacer(Modifier.height(dimens.space24))
     shielded.filterValues { it > 0 }.toSortedMap().forEach { (denom, amount) ->
@@ -124,5 +133,6 @@ private fun String.label(): String = when {
     startsWith("derth/") -> network.erth.wallet.privacy.Vintages.parse(this).let { p ->
         "Staked ERTH · ${(p?.validator ?: removePrefix("derth/")).take(20)}…" + (p?.month?.takeIf { it > 0 }?.let { " · ${it / 100}-${"%02d".format(it % 100)}" } ?: "")
     }
+    startsWith("dexlp/") -> "LP shares · pool ${removePrefix("dexlp/")}"
     else -> this
 }

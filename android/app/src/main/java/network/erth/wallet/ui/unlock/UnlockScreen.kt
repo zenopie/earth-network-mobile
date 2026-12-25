@@ -21,7 +21,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -74,6 +76,8 @@ fun UnlockScreen(
     modifier: Modifier = Modifier,
     /** What to say when nothing has gone wrong yet. */
     prompt: String = "Enter your PIN to continue",
+    biometricsInvalidated: Boolean = false,
+    onRestoreFromPhrase: (() -> Unit)? = null,
 ) {
     // Four digits are short enough to read off a shoulder-surfed screenshot.
     SecureScreen()
@@ -91,7 +95,7 @@ fun UnlockScreen(
         }
     }
 
-    val locked = lockoutMessage != null
+    val locked = lockoutMessage != null || biometricsInvalidated
     // The digits that tripped the backoff are not the start of the next try.
     LaunchedEffect(locked) { if (locked) pin = "" }
 
@@ -129,11 +133,17 @@ fun UnlockScreen(
             color = EarthColors.Text.textPrimary,
         )
         Spacer(Modifier.height(dimens.space4))
+        val invalidMsg = if (biometricsInvalidated) {
+            "Biometric unlock was cleared, probably by a new fingerprint or face. " +
+                "Restore this wallet from its recovery phrase."
+        } else {
+            null
+        }
         Text(
-            text = lockoutMessage ?: error ?: prompt,
+            text = invalidMsg ?: lockoutMessage ?: error ?: prompt,
             style = EarthTypography.textSm,
             color = when {
-                lockoutMessage != null || error != null ->
+                invalidMsg != null || lockoutMessage != null || error != null ->
                     EarthColors.Utility.ErrorRed.utilityError700
                 else -> EarthColors.Text.textTertiary
             },
@@ -149,6 +159,19 @@ fun UnlockScreen(
             onDigit = ::press,
             onBackspace = { pin = pin.dropLast(1) },
         )
+
+        if (biometricsInvalidated && onRestoreFromPhrase != null) {
+            Spacer(Modifier.height(dimens.space16))
+            Text(
+                text = "Restore from recovery phrase",
+                style = EarthTypography.textMd,
+                fontWeight = FontWeight.SemiBold,
+                color = EarthAccent.ink,
+                modifier = Modifier
+                    .clickable(onClick = onRestoreFromPhrase)
+                    .padding(vertical = 8.dp, horizontal = 12.dp),
+            )
+        }
 
         Spacer(Modifier.height(dimens.space32))
     }
@@ -357,25 +380,52 @@ fun UnlockGate(
     error: String?,
     lockoutMessage: String?,
     modifier: Modifier = Modifier,
+    onForgetVault: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val activity = context as? FragmentActivity
+    var biometricsInvalidated by remember(method) {
+        mutableStateOf(method.usesBiometric && !BiometricVault.isEnrolled(context))
+    }
+    var confirmingRestore by remember { mutableStateOf(false) }
+
+    if (confirmingRestore) {
+        AlertDialog(
+            onDismissRequest = { confirmingRestore = false },
+            title = { Text("Remove this wallet from the device?") },
+            text = {
+                Text("It can no longer be opened here. You will need its recovery phrase to restore it.")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmingRestore = false
+                    onForgetVault()
+                }) {
+                    Text("Remove and restore", color = EarthColors.Utility.ErrorRed.utilityError700)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmingRestore = false }) { Text("Cancel") }
+            },
+        )
+    }
 
     fun withHalf(reason: String, then: (String) -> Unit) {
         val host = activity ?: return onFailure("Biometrics are not available here.")
         BiometricVault.retrieve(host, reason) { half ->
             when (half) {
-                null -> onFailure(
-                    if (BiometricVault.isEnrolled(host)) {
-                        "Biometric unlock was cancelled."
-                    } else {
-                        // The key is gone, so the wallet cannot be opened this
-                        // way again — say so plainly rather than leaving the
-                        // prompt failing forever.
-                        "Biometric unlock was cleared, probably by a new fingerprint or face. " +
-                            "Restore this wallet from its recovery phrase."
-                    },
-                )
+                null -> {
+                    val enrolled = BiometricVault.isEnrolled(host)
+                    if (!enrolled) biometricsInvalidated = true
+                    onFailure(
+                        if (enrolled) {
+                            "Biometric unlock was cancelled."
+                        } else {
+                            "Biometric unlock was cleared, probably by a new fingerprint or face. " +
+                                "Restore this wallet from its recovery phrase."
+                        },
+                    )
+                }
                 else -> then(half)
             }
         }
@@ -398,6 +448,8 @@ fun UnlockGate(
             error = error,
             lockoutMessage = lockoutMessage,
             prompt = "Enter your PIN, then confirm",
+            biometricsInvalidated = biometricsInvalidated,
+            onRestoreFromPhrase = { confirmingRestore = true },
             modifier = modifier,
         )
 
@@ -405,6 +457,8 @@ fun UnlockGate(
             onUnlock = { withHalf("Confirm to unlock", onSecret) },
             error = error,
             lockoutMessage = lockoutMessage,
+            biometricsInvalidated = biometricsInvalidated,
+            onRestoreFromPhrase = { confirmingRestore = true },
             modifier = modifier,
         )
     }
@@ -422,13 +476,14 @@ private fun BiometricUnlockScreen(
     onUnlock: () -> Unit,
     error: String?,
     lockoutMessage: String?,
+    biometricsInvalidated: Boolean = false,
+    onRestoreFromPhrase: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val dimens = EarthTheme.dimens
-    val locked = lockoutMessage != null
+    val locked = lockoutMessage != null || biometricsInvalidated
 
-    // Not while the backoff is running: raising a prompt that cannot lead
-    // anywhere teaches the wrong thing about why the wallet will not open.
+    // Not while the backoff is running or biometrics are invalidated.
     LaunchedEffect(locked) { if (!locked) onUnlock() }
 
     Column(
@@ -452,8 +507,14 @@ private fun BiometricUnlockScreen(
             color = EarthColors.Text.textPrimary,
         )
         Spacer(Modifier.height(dimens.space4))
+        val invalidMsg = if (biometricsInvalidated) {
+            "Biometric unlock was cleared, probably by a new fingerprint or face. " +
+                "Restore this wallet from its recovery phrase."
+        } else {
+            null
+        }
         Text(
-            text = lockoutMessage ?: error ?: "Confirm it is you to continue",
+            text = invalidMsg ?: lockoutMessage ?: error ?: "Confirm it is you to continue",
             style = EarthTypography.textSm,
             color = if (locked || error != null) {
                 EarthColors.Utility.ErrorRed.utilityError700
@@ -464,12 +525,24 @@ private fun BiometricUnlockScreen(
         )
 
         Spacer(Modifier.weight(1f))
-        EarthButton(
-            onClick = onUnlock,
-            enabled = !locked,
-            text = "Unlock",
-            modifier = Modifier.fillMaxWidth(),
-        )
+        if (biometricsInvalidated) {
+            Text(
+                text = "Restore from recovery phrase",
+                style = EarthTypography.textMd,
+                fontWeight = FontWeight.SemiBold,
+                color = EarthAccent.ink,
+                modifier = Modifier
+                    .clickable(onClick = onRestoreFromPhrase)
+                    .padding(vertical = 8.dp, horizontal = 12.dp),
+            )
+        } else {
+            EarthButton(
+                onClick = onUnlock,
+                enabled = !locked,
+                text = "Unlock",
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
         Spacer(Modifier.height(dimens.space32))
     }
 }

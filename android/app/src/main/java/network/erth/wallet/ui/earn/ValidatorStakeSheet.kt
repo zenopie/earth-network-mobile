@@ -39,6 +39,8 @@ internal fun ValidatorStakeSheet(
     onUnstake: () -> Unit,
     onMerge: () -> Unit,
     onDismiss: () -> Unit,
+    retired: List<PrivateStakeRow> = emptyList(),
+    onWithdraw: (String) -> Unit = {},
 ) {
     EarthSheet(onDismiss = onDismiss) {
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -88,6 +90,31 @@ internal fun ValidatorStakeSheet(
                     fontWeight = FontWeight.SemiBold,
                     color = EarthAccent.ink,
                     modifier = Modifier.clickable(onClick = onMerge).padding(4.dp),
+                )
+            }
+            if (p.checkInDue(view.now)) {
+                Text(
+                    text = "Expiring · check in by ${longDay(p.retiresAt)}",
+                    style = EarthTypography.textSm,
+                    color = EarthAccent.warnInk,
+                    modifier = Modifier.padding(vertical = 2.dp),
+                )
+            }
+            retired.forEach { r ->
+                val withdrawable = !r.retiring
+                val label = if (r.retiring) {
+                    if (r.withdrawFrom > 0) "Retiring · withdraw from ${longDay(r.withdrawFrom)}" else "Retiring · withdraw soon"
+                } else {
+                    "Not earning since ${longDay(r.retiresAt)} · Withdraw"
+                }
+                Text(
+                    text = label,
+                    style = EarthTypography.textSm,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (withdrawable) EarthAccent.ink else EarthColors.Text.textTertiary,
+                    modifier = Modifier
+                        .clickable(enabled = withdrawable) { onWithdraw(r.denom) }
+                        .padding(vertical = 4.dp),
                 )
             }
             Spacer(Modifier.height(32.dp))

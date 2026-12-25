@@ -2,11 +2,24 @@ package network.erth.wallet.ui
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.pullToRefresh
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
@@ -22,8 +35,15 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -36,6 +56,8 @@ import kotlinx.coroutines.withContext
 import network.erth.wallet.R
 import network.erth.wallet.notify.Notifications
 import network.erth.wallet.privacy.PrivacySession
+import network.erth.wallet.ui.apps.WebAppPermissions
+import network.erth.wallet.ui.components.rememberAddressScanner
 import network.erth.wallet.ui.privacy.PrivacyActionsViewModel
 import network.erth.wallet.privacy.tx.PrivateMsgs
 import network.erth.wallet.ui.designsystem.component.BlankBgScaffold
@@ -47,6 +69,8 @@ import network.erth.wallet.ui.navigation.EarthDetailTopBar
 import network.erth.wallet.ui.navigation.EarthMainTopBar
 import network.erth.wallet.ui.navigation.EarthRoute
 import network.erth.wallet.ui.navigation.EarthTabBar
+import network.erth.wallet.ui.navigation.LiveSyncStatus
+import network.erth.wallet.ui.navigation.TabAction
 import network.erth.wallet.ui.navigation.rememberEarthNavController
 import network.erth.wallet.ui.registration.RegistrationActivity
 import network.erth.wallet.ui.swap.MarketsViewModel
@@ -57,6 +81,7 @@ import network.erth.wallet.ui.tx.TxSheets
 import network.erth.wallet.ui.wallet.WalletViewModel
 import network.erth.wallet.ui.wallet.WalletsViewModel
 import network.erth.wallet.wallet.SecureWalletManager
+import network.erth.wallet.wallet.SessionManager
 
 /**
  * The app shell.
@@ -81,6 +106,11 @@ fun EarthApp(
     var activeWebAppTitle by remember { mutableStateOf<String?>(null) }
     var webAppVisible by remember { mutableStateOf(false) }
     var webAppSessionId by remember { mutableIntStateOf(0) }
+    var scannedSendRecipient by remember { mutableStateOf<String?>(null) }
+    var receiveShownAddress by remember { mutableStateOf("") }
+    val sendQrScanner = rememberAddressScanner { scannedSendRecipient = it }
+
+    LaunchedEffect(Unit) { WebAppPermissions.init(context) }
 
     /**
      * Bumped whenever the selected wallet changes.
@@ -184,14 +214,24 @@ fun EarthApp(
      * balance behind it and nothing you could see.
      */
     val refreshCurrent: () -> List<Job> = {
-        if (nav.current == EarthRoute.Explore) {
-            listOf(explore.refresh())
-        } else {
-            refresh.tab(nav.currentTab)
+        when (nav.current) {
+            EarthRoute.Explore -> listOf(explore.refresh())
+            EarthRoute.Notes -> listOf(wallet.refresh(), privacy.refresh())
+            else -> refresh.tab(nav.currentTab)
         }
     }
 
     val refreshAll = { refreshCurrent(); Unit }
+
+    val lockSession: () -> Unit = {
+        tx.cancel()
+        tx.dismissResult()
+        webAppVisible = false
+        activeWebAppUrl = null
+        activeWebAppTitle = null
+        webAppSessionId++
+        SessionManager.endSession()
+    }
 
     /**
      * Switch to another wallet, or re-key after creating one.
@@ -292,6 +332,16 @@ fun EarthApp(
         }
     }
 
+    val currentWalletState = state
+    val currentTip = currentWalletState?.tipHeight
+    val liveStatus = when {
+        tx.submitting -> LiveSyncStatus.Updating
+        unreachable -> LiveSyncStatus.Offline
+        currentWalletState == null -> LiveSyncStatus.Syncing
+        currentTip != null && (currentWalletState.syncedHeight ?: 0L) + 3L < currentTip -> LiveSyncStatus.Syncing
+        else -> LiveSyncStatus.Synced
+    }
+
     Box(modifier = modifier.fillMaxSize()) {
     BlankBgScaffold(
         modifier = Modifier.fillMaxSize(),
@@ -322,8 +372,38 @@ fun EarthApp(
                     tabAction = null,
                     syncedHeight = state?.syncedHeight.takeIf { route == EarthRoute.Wallet },
                     tipHeight = state?.tipHeight,
+                    liveStatus = liveStatus,
                 )
-                else -> EarthDetailTopBar(title = route.title(), onBack = { nav.pop() })
+                else -> {
+                    val detailAction = when (route) {
+                        EarthRoute.Send -> TabAction(
+                            icon = R.drawable.ic_qr_code,
+                            label = "Scan QR code",
+                            onClick = sendQrScanner,
+                        )
+                        EarthRoute.Receive -> TabAction(
+                            icon = R.drawable.ic_share,
+                            label = "Share address",
+                            onClick = {
+                                val text = receiveShownAddress.ifEmpty {
+                                    state?.shieldedAddress?.ifEmpty { state?.address } ?: ""
+                                }
+                                if (text.isNotEmpty()) {
+                                    val send = Intent(Intent.ACTION_SEND)
+                                        .setType("text/plain")
+                                        .putExtra(Intent.EXTRA_TEXT, text)
+                                    runCatching { context.startActivity(Intent.createChooser(send, null)) }
+                                }
+                            },
+                        )
+                        else -> null
+                    }
+                    EarthDetailTopBar(
+                        title = route.title(),
+                        onBack = { nav.pop() },
+                        action = detailAction,
+                    )
+                }
             }
         },
         bottomBar = {
@@ -331,23 +411,40 @@ fun EarthApp(
             // — leaving it there invites a tap that discards whatever is
             // half-entered on the screen above it.
             if (nav.current is EarthRoute.Tab) {
-                EarthTabBar(current = nav.currentTab, onSelect = nav::selectTab)
+                Column(modifier = Modifier.fillMaxWidth().background(EarthColors.Surfaces.bgPrimary)) {
+                    val minimizedUrl = activeWebAppUrl
+                    if (minimizedUrl != null && !webAppVisible) {
+                        val host = (runCatching { Uri.parse(minimizedUrl).host }.getOrNull() ?: minimizedUrl)
+                            .removePrefix("www.")
+                        MinimizedWebAppBar(
+                            title = activeWebAppTitle.orEmpty(),
+                            host = host,
+                            onResume = { webAppVisible = true },
+                            onClose = {
+                                webAppVisible = false
+                                activeWebAppUrl = null
+                                activeWebAppTitle = null
+                                webAppSessionId++
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp)
+                                .padding(bottom = 8.dp),
+                        )
+                    }
+                    EarthTabBar(current = nav.currentTab, onSelect = nav::selectTab)
+                }
             }
         },
     ) { padding ->
         // Pull down to re-read the chain. iOS carries `.refreshable` on every
         // screen that reads from the chain, and these are the same screens:
-        // the four tabs, the activity list, and the explorer. The rest show
-        // what is already on the device and have nothing to re-read.
-        //
-        // One box either way, with the gesture disabled where it has no
-        // meaning, rather than a box that comes and goes — the screens below
-        // keep their own modifiers and nothing about the layout moves as you
-        // navigate.
+        // the tabs (except Apps), activity, explorer, and merge notes.
         val route = nav.current
         val pullable = (route is EarthRoute.Tab && route != EarthRoute.Apps) ||
             route == EarthRoute.Activity ||
-            route == EarthRoute.Explore
+            route == EarthRoute.Explore ||
+            route == EarthRoute.Notes
 
         // Only a pull spins this. The app also re-reads on resume and on a tab
         // switch, and an indicator dropping down by itself for those reads
@@ -422,6 +519,10 @@ fun EarthApp(
                     activeWebAppTitle = null
                     webAppSessionId++
                 },
+                onLock = lockSession,
+                scannedSendRecipient = scannedSendRecipient,
+                onScannedSendConsumed = { scannedSendRecipient = null },
+                onReceiveAddressChanged = { receiveShownAddress = it },
                 onRefresh = refreshAll,
                 refreshVersion = refresh.version,
                 unreachable = unreachable,
@@ -509,6 +610,84 @@ internal fun walletAddress(ctx: Context): String =
  * What is left once the tabs took the chain: the things about *this install* —
  * who it says you are, what it remembers, and what it is.
  */
+/**
+ * Compact floating dark obsidian dock shown above [EarthTabBar] across ALL tabs
+ * when a web app is minimized. Mirrors iOS `MinimizedWebAppBar` (`RootView.swift:540-594`).
+ */
+@Composable
+private fun MinimizedWebAppBar(
+    title: String,
+    host: String,
+    onResume: () -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .shadow(elevation = 10.dp, shape = CircleShape, ambientColor = Color.Black.copy(alpha = 0.22f))
+            .clip(CircleShape)
+            .background(Color(0xFF111315))
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .clickable(onClick = onResume),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(Modifier.size(7.dp).background(EarthAccent.green, CircleShape))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title.ifBlank { host },
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "Tap to return · $host",
+                    fontSize = 11.sp,
+                    color = Color.White.copy(alpha = 0.62f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Text(
+                text = "⤢",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = EarthAccent.green,
+            )
+        }
+
+        Box(
+            Modifier
+                .width(0.8.dp)
+                .height(22.dp)
+                .background(Color.White.copy(alpha = 0.14f)),
+        )
+
+        Box(
+            modifier = Modifier
+                .size(28.dp)
+                .clip(CircleShape)
+                .clickable(onClick = onClose),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = "✕",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color.White.copy(alpha = 0.70f),
+            )
+        }
+    }
+}
+
 private fun EarthRoute.title(): String = when (this) {
     is EarthRoute.Tab -> label
     EarthRoute.Swap -> "Swap"
@@ -516,6 +695,8 @@ private fun EarthRoute.title(): String = when (this) {
     EarthRoute.Receive -> "Receive"
     EarthRoute.Activity -> "Activity"
     EarthRoute.Settings -> "Settings"
+    EarthRoute.ViewingKeys -> "Viewing Keys"
+    EarthRoute.Connections -> "Connections"
     EarthRoute.Security -> "Unlocking"
     EarthRoute.Notifications -> "Notifications"
     EarthRoute.Network -> "Network"

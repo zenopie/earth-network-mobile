@@ -9,16 +9,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
@@ -48,21 +46,27 @@ import network.erth.wallet.ui.theme.EarthTheme
 
 /**
  * Cash App-inspired borderless Send screen: giant centered amount hero,
- * compact token pills, borderless soft-tonal recipient input, and bottom CTA.
+ * available + Max pill, compact token pills + Private/Public source toggle,
+ * borderless soft-tonal recipient input with clear button, and bottom CTA.
+ * Mirrors iOS `SendSheet.swift`.
  */
 @Composable
 fun SendScreen(
     recipient: String,
     onRecipientChange: (String) -> Unit,
-    onScan: () -> Unit,
     amount: String,
     onAmountChange: (String) -> Unit,
     balanceLabel: String,
+    onMax: () -> Unit,
     selected: Holding,
     holdings: List<Holding>,
     onSelectToken: (Holding) -> Unit,
+    toShielded: Boolean,
+    sourceIsShielded: Boolean,
+    onToggleSource: () -> Unit,
     onSend: () -> Unit,
     modifier: Modifier = Modifier,
+    canSubmit: Boolean? = null,
     recipientError: String? = null,
     amountError: String? = null,
     sending: Boolean = false,
@@ -75,40 +79,15 @@ fun SendScreen(
         capitalization = KeyboardCapitalization.None,
     )
     val amountKeys = doneKeyboard(keyboardType = KeyboardType.Decimal)
-    val ready = recipient.isNotBlank() && amount.isNotBlank() &&
-        recipientError == null && amountError == null
+    val ready = canSubmit ?: (recipient.isNotBlank() && amount.isNotBlank() &&
+        recipientError == null && amountError == null)
 
     Column(
         modifier = modifier
             .fillMaxSize()
             .background(EarthColors.Surfaces.bgPrimary)
-            .dismissKeyboardOnTap()
-            .windowInsetsPadding(WindowInsets.systemBars),
+            .dismissKeyboardOnTap(),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = dimens.gutter, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "Send",
-                style = EarthTypography.header5.copy(fontWeight = FontWeight.Bold),
-                color = EarthColors.Text.textPrimary,
-                modifier = Modifier.weight(1f),
-            )
-            Image(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .clickable(onClick = onScan)
-                    .padding(8.dp)
-                    .size(22.dp),
-                painter = painterResource(R.drawable.ic_qr_code),
-                colorFilter = ColorFilter.tint(EarthColors.Text.textPrimary),
-                contentDescription = "Scan a QR code",
-            )
-        }
-
         Column(
             modifier = Modifier
                 .weight(1f)
@@ -116,14 +95,14 @@ fun SendScreen(
                 .padding(horizontal = dimens.gutter),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(12.dp))
 
             BasicTextField(
                 value = amount,
                 onValueChange = onAmountChange,
                 singleLine = true,
                 textStyle = EarthTypography.header2.copy(
-                    fontSize = 54.sp,
+                    fontSize = 56.sp,
                     fontWeight = FontWeight.Bold,
                     color = EarthColors.Text.textPrimary,
                     textAlign = TextAlign.Center,
@@ -132,12 +111,12 @@ fun SendScreen(
                 keyboardOptions = amountKeys.first,
                 keyboardActions = amountKeys.second,
                 decorationBox = { inner ->
-                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
                         if (amount.isEmpty()) {
                             Text(
                                 text = "0",
                                 style = EarthTypography.header2.copy(
-                                    fontSize = 54.sp,
+                                    fontSize = 56.sp,
                                     fontWeight = FontWeight.Bold,
                                 ),
                                 color = EarthColors.Text.textDisabled,
@@ -148,12 +127,34 @@ fun SendScreen(
                 },
             )
 
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = balanceLabel,
-                style = EarthTypography.textSm.copy(fontWeight = FontWeight.Medium),
-                color = if (amountError != null) EarthColors.Text.textError else EarthColors.Text.textTertiary,
-            )
+            Spacer(Modifier.height(6.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = balanceLabel,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = if (amountError != null) EarthColors.Text.textError else EarthColors.Text.textTertiary,
+                )
+                Box(
+                    modifier = Modifier
+                        .height(24.dp)
+                        .clip(CircleShape)
+                        .background(EarthAccent.tint)
+                        .clickable(onClick = onMax)
+                        .padding(horizontal = 10.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "Max",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = EarthAccent.ink,
+                    )
+                }
+            }
             if (amountError != null) {
                 Spacer(Modifier.height(4.dp))
                 Text(
@@ -163,38 +164,88 @@ fun SendScreen(
                 )
             }
 
-            if (holdings.isNotEmpty()) {
-                Spacer(Modifier.height(18.dp))
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    holdings.forEach { h ->
-                        val isSelected = h.denom == selected.denom
-                        Row(
-                            Modifier
-                                .height(36.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(
-                                    if (isSelected) EarthColors.Text.textPrimary else EarthColors.Surfaces.bgSecondary,
-                                )
-                                .clickable { onSelectToken(h) }
-                                .padding(horizontal = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Image(
-                                modifier = Modifier.size(18.dp),
-                                painter = painterResource(h.icon),
-                                contentDescription = null,
+            Spacer(Modifier.height(20.dp))
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                holdings.forEach { h ->
+                    val isSelected = h.denom == selected.denom
+                    Row(
+                        Modifier
+                            .height(36.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (isSelected) EarthColors.Text.textPrimary else EarthColors.Surfaces.bgSecondary,
                             )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = h.symbol,
-                                style = EarthTypography.textSm.copy(fontWeight = FontWeight.SemiBold),
-                                color = if (isSelected) EarthColors.Surfaces.bgPrimary else EarthColors.Text.textPrimary,
-                            )
-                        }
+                            .clickable { onSelectToken(h) }
+                            .padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Image(
+                            modifier = Modifier.size(18.dp),
+                            painter = painterResource(h.icon),
+                            contentDescription = null,
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = h.symbol,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (isSelected) EarthColors.Surfaces.bgPrimary else EarthColors.Text.textPrimary,
+                        )
                     }
+                }
+
+                if (!toShielded) {
+                    Spacer(Modifier.width(4.dp))
+                    Row(
+                        modifier = Modifier
+                            .height(36.dp)
+                            .clip(CircleShape)
+                            .background(if (sourceIsShielded) EarthAccent.tint else EarthColors.Surfaces.bgSecondary)
+                            .clickable(onClick = onToggleSource)
+                            .padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Image(
+                            painter = painterResource(if (sourceIsShielded) R.drawable.ic_lock else R.drawable.ic_public),
+                            contentDescription = null,
+                            colorFilter = ColorFilter.tint(
+                                if (sourceIsShielded) EarthAccent.ink else EarthColors.Text.textSecondary,
+                            ),
+                            modifier = Modifier.size(13.dp),
+                        )
+                        Text(
+                            text = if (sourceIsShielded) "Private" else "Public",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (sourceIsShielded) EarthAccent.ink else EarthColors.Text.textSecondary,
+                        )
+                    }
+                }
+            }
+
+            if (toShielded) {
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Image(
+                        painter = painterResource(R.drawable.ic_lock),
+                        contentDescription = null,
+                        colorFilter = ColorFilter.tint(EarthAccent.ink),
+                        modifier = Modifier.size(12.dp),
+                    )
+                    Text(
+                        text = "Private transfer — nothing public",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = EarthAccent.ink,
+                    )
                 }
             }
 
@@ -210,7 +261,8 @@ fun SendScreen(
             ) {
                 Text(
                     text = "To",
-                    style = EarthTypography.textSm.copy(fontWeight = FontWeight.SemiBold),
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
                     color = EarthColors.Text.textTertiary,
                 )
                 Spacer(Modifier.width(12.dp))
@@ -233,6 +285,24 @@ fun SendScreen(
                         inner()
                     },
                 )
+                if (recipient.isNotEmpty()) {
+                    Spacer(Modifier.width(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .background(EarthColors.Surfaces.bgTertiary)
+                            .clickable { onRecipientChange("") },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "✕",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = EarthColors.Text.textTertiary,
+                        )
+                    }
+                }
             }
 
             if (recipientError != null) {

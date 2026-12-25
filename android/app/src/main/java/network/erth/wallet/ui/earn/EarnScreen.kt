@@ -438,6 +438,8 @@ fun EarnScreen(
             onUnstake = { opened = null; onUnstake(p.denom) },
             onMerge = { opened = null; onMerge(p.denom) },
             onDismiss = { opened = null },
+            retired = rows.filter { it.validator == p.validator && (it.retired || it.retiring) },
+            onWithdraw = { denom -> opened = null; onWithdraw(denom) },
         )
     }
 }
@@ -649,7 +651,7 @@ internal val PrivateStakeRow.status: StakeStatus
 private fun PrivateStakeRow.ledgerDetail(view: StakeView): Pair<String, Boolean> = when {
     retiring -> (if (withdrawFrom > 0) "Retiring · withdraw from ${longDay(withdrawFrom)}" else "Retiring · withdraw soon") to false
     retired -> "Not earning since ${longDay(retiresAt)} · Withdraw" to false
-    checkInDue(view.now) -> "Check in by ${longDay(retiresAt)}" to true
+    checkInDue(view.now) -> "Expiring · check in by ${longDay(retiresAt)}" to true
     standing?.earns == false -> standing.label to false
     else -> {
         val rate = view.apr(this)

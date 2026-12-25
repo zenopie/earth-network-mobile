@@ -1,5 +1,6 @@
 package network.erth.wallet.ui.wallet
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -26,10 +27,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import network.erth.wallet.R
 import network.erth.wallet.privacy.handles.Handles
+import network.erth.wallet.ui.components.EarthLabel
 import network.erth.wallet.ui.components.HeroColumn
 import network.erth.wallet.ui.components.HeroGap
 import network.erth.wallet.ui.components.HeroInitial
@@ -62,7 +68,13 @@ fun WalletsScreen(
     modifier: Modifier = Modifier,
     onDelete: () -> Unit = {},
     onRename: (String) -> Unit = {},
+    revealedPhrase: String? = null,
+    onShowPhrase: () -> Unit = {},
+    onHidePhrase: () -> Unit = {},
 ) {
+    if (revealedPhrase != null) {
+        SecureScreen()
+    }
     val dimens = EarthTheme.dimens
     val current = state?.wallets?.getOrNull(state.selectedIndex)
     var renaming by remember { mutableStateOf(false) }
@@ -103,29 +115,83 @@ fun WalletsScreen(
             PillButton("Import", primary = false, modifier = Modifier.weight(1f), onClick = onImport)
         }
         Spacer(Modifier.height(dimens.space24))
-        state?.wallets?.filter { it.index != state.selectedIndex }?.forEach { wallet ->
+        state?.wallets?.forEach { wallet ->
+            val selected = wallet.index == state.selectedIndex
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .clickable { onSelect(wallet.index) }
+                    .clickable { if (!selected) onSelect(wallet.index) }
                     .padding(vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(Modifier.size(44.dp).background(EarthColors.Surfaces.bgTertiary, CircleShape), contentAlignment = Alignment.Center) {
-                    Text(wallet.name.take(1).uppercase(), style = EarthTypography.textMd, fontWeight = FontWeight.Bold,
-                        color = EarthColors.Text.textTertiary)
+                Box(
+                    Modifier
+                        .size(44.dp)
+                        .background(if (selected) EarthAccent.tint else EarthColors.Surfaces.bgTertiary, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        wallet.name.take(1).uppercase(),
+                        style = EarthTypography.textMd,
+                        fontWeight = FontWeight.Bold,
+                        color = if (selected) EarthAccent.ink else EarthColors.Text.textTertiary,
+                    )
                 }
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(wallet.name, style = EarthTypography.textMd, fontWeight = FontWeight.SemiBold,
-                        color = EarthColors.Text.textPrimary, maxLines = 1)
-                    Text(Handles.truncate(wallet.address, 10, 6), style = EarthTypography.textXs,
-                        color = EarthColors.Text.textTertiary, maxLines = 1)
+                    Text(
+                        wallet.name,
+                        style = EarthTypography.textMd,
+                        fontWeight = FontWeight.SemiBold,
+                        color = EarthColors.Text.textPrimary,
+                        maxLines = 1,
+                    )
+                    Text(
+                        Handles.truncate(wallet.address, 10, 6),
+                        style = EarthTypography.textXs,
+                        color = EarthColors.Text.textTertiary,
+                        maxLines = 1,
+                    )
+                }
+                if (selected) {
+                    Spacer(Modifier.width(8.dp))
+                    Box(
+                        Modifier
+                            .size(22.dp)
+                            .background(EarthAccent.ink, CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Image(
+                            painter = painterResource(R.drawable.ic_check),
+                            contentDescription = "Selected",
+                            colorFilter = ColorFilter.tint(Color.White),
+                            modifier = Modifier.size(13.dp),
+                        )
+                    }
                 }
             }
         }
         if (current != null) {
-            Spacer(Modifier.height(dimens.space32))
+            Spacer(Modifier.height(dimens.space24))
+            EarthLabel("Recovery phrase")
+            Spacer(Modifier.height(dimens.space8))
+            if (revealedPhrase != null) {
+                SeedGrid(revealedPhrase.trim().split(Regex("\\s+")))
+            } else {
+                Text(
+                    text = "Anyone with this phrase can take your funds.",
+                    style = EarthTypography.textSm,
+                    color = EarthColors.Text.textTertiary,
+                )
+            }
+            Spacer(Modifier.height(dimens.space12))
+            if (revealedPhrase != null) {
+                PillButton("Hide", primary = false, onClick = onHidePhrase)
+            } else {
+                PillButton("Show phrase", primary = false, onClick = onShowPhrase)
+            }
+
+            Spacer(Modifier.height(dimens.space24))
             Text(
                 "Delete wallet",
                 style = EarthTypography.textMd,

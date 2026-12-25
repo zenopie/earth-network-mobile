@@ -67,16 +67,11 @@ private val ECOSYSTEM_APPS = listOf(
 
 /**
  * The Apps tab inside Earth Wallet — mirrors iOS AppsScreen:
- * compact URL bar, Earth Ecosystem directory, Recent sites, Connected sites,
- * and one-tap Resume when a web app session is live in the background.
+ * compact URL bar, Earth Ecosystem directory, Recent sites, and Connected sites.
  */
 @Composable
 fun AppsScreen(
     walletId: String,
-    activeUrl: String?,
-    activeTitle: String?,
-    onResumeActive: () -> Unit,
-    onCloseActive: () -> Unit,
     onOpenUrl: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -167,50 +162,6 @@ fun AppsScreen(
                         .clip(CircleShape)
                         .clickable { urlInput = "" }
                         .padding(4.dp),
-                )
-            }
-        }
-
-        // Active minimized session banner (matches persistent live WebView on iOS)
-        if (!activeUrl.isNullOrEmpty()) {
-            Spacer(Modifier.height(16.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(EarthAccent.tint)
-                    .clickable(onClick = onResumeActive)
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Box(Modifier.size(8.dp).background(EarthAccent.live, CircleShape))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = activeTitle?.takeIf { it.isNotBlank() } ?: "Active Web App",
-                        fontSize = 14.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = EarthColors.Text.textPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = "Tap to resume · $activeUrl",
-                        fontSize = 12.sp,
-                        color = EarthAccent.ink,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Text(
-                    text = "✕",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = EarthAccent.ink,
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .clickable(onClick = onCloseActive)
-                        .padding(6.dp),
                 )
             }
         }

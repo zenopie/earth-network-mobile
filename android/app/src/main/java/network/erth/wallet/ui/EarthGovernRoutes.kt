@@ -4,6 +4,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import cosmos.gov.v1.WeightedVoteOption
 import kotlinx.coroutines.Dispatchers
@@ -181,103 +185,104 @@ internal fun EarthGovernRoute(route: EarthRoute, env: EarthRouteEnv) {
             onOpen = { nav.push(EarthRoute.ProposalDetail(it.id)) },
         )
 
-        is EarthRoute.ProposalDetail -> ProposalDetailScreen(
-            // Read from the list already loaded rather than fetched again:
-            // the tally on it is the live one, and refetching one proposal
-            // would put a spinner in front of data that is already here.
-            proposal = allocationState?.proposals?.firstOrNull { it.id == route.id },
-            modifier = inset,
-            // The stake house weighs bonded ERTH and nothing else, so being a
-            // verified human buys no say in it — and vice versa below. The two
-            // are separate standings and a wallet can hold either, both or
-            // neither.
-            // The stake house: private stake votes. Every derth note in the
-            // tree and unspent when voting opened proves so against that
-            // snapshot without being spent (its weight rounded down to three
-            // significant figures). Final:
-            // a note votes once per proposal, and on every open proposal.
-            eligibility = if (env.privateStake <= 0) "No private stake" else null,
-            // The stake held now; only what was held when voting opened counts.
-            stakeWeight = Amounts.satSum(env.derthHeld.entries.toList()) { (d, v) -> env.derthValue(v, d) }
-                .takeIf { it > 0 }?.let { "${formatUerth(it)} ERTH" },
-            onVote = { proposal, vote ->
-                env.scope.launch {
-                    // Bundle every eligible stake vote (across all validators,
-                    // vintages, and multi-note parts) under one confirm sheet.
-                    val prep = withContext(Dispatchers.IO) {
-                        runCatching {
-                            val w = PrivacySession.wallet(env.context)
-                            val items = w.stakeVoteItems(proposal.id)
-                            val weight = if (items.isNotEmpty()) runCatching { w.stakeVoteWeight(proposal.id) }.getOrNull() else null
-                            items to weight
-                        }
+        is EarthRoute.ProposalDetail -> {
+            val proposal = allocationState?.proposals?.firstOrNull { it.id == route.id }
+            var snapshotWeight by remember(route.id) { mutableStateOf<PrivacyWallet.VotePreview?>(null) }
+            LaunchedEffect(route.id, proposal?.isVoting, env.refreshVersion) {
+                snapshotWeight = if (proposal?.isVoting == true && env.privateStake > 0) {
+                    withContext(Dispatchers.IO) {
+                        runCatching { PrivacySession.wallet(env.context).stakeVoteWeight(route.id) }.getOrNull()
                     }
-                    prep.onSuccess { (items, preview) ->
-                        if (items.isEmpty()) {
-                            tx.showFailure("Vote with stake", IllegalStateException("No stake left to vote"))
-                            return@onSuccess
-                        }
-                        val totalParts = items.sumOf {
-                            when (it) {
-                                is PrivacyWallet.StakeVoteItem.Validator -> it.parts.coerceAtLeast(1)
+                } else {
+                    null
+                }
+            }
+            val loadedWeight = snapshotWeight
+            val stakeEligibility = when {
+                env.privateStake <= 0 -> "No private stake"
+                loadedWeight != null && loadedWeight.uerth <= 0L -> "No stake left to vote"
+                else -> null
+            }
+            val stakeWeightText = loadedWeight?.takeIf { it.uerth > 0L }?.let { w ->
+                val notesPart = if (w.notes > 0) " (${w.notes} note${if (w.notes == 1) "" else "s"})" else ""
+                "${formatUerth(w.uerth)} ERTH$notesPart"
+            }
+            ProposalDetailScreen(
+                proposal = proposal,
+                modifier = inset,
+                eligibility = stakeEligibility,
+                stakeWeight = stakeWeightText,
+                stakeVoteDisabled = env.privateStake <= 0 || loadedWeight?.uerth == 0L,
+                onVote = { prop, vote ->
+                    env.scope.launch {
+                        val prep = withContext(Dispatchers.IO) {
+                            runCatching {
+                                val w = PrivacySession.wallet(env.context)
+                                val items = w.stakeVoteItems(prop.id)
+                                val weight = if (items.isNotEmpty()) runCatching { w.stakeVoteWeight(prop.id) }.getOrNull() else null
+                                items to weight
                             }
                         }
-                        val opts = listOf(WeightedVoteOption.newBuilder().setOption(vote.proto).setWeight("1").build())
-                        tx.requestPrivate(
-                            details = TxConfirmDetails(
-                                action = "Vote ${vote.label} with stake on #${proposal.id} (final)",
-                                msgTypeUrl = PrivateMsgs.STAKE_VOTE,
-                                balanceUerth = 0L,
-                                amountLabel = "Weight",
-                                amountValue = preview?.let { p ->
-                                    "${formatUerth(p.uerth)} ERTH" + if (p.notes > 0) " (${p.notes} note${if (p.notes == 1) "" else "s"})" else ""
-                                } ?: "Private stake from before voting opened",
-                                recipient = if (totalParts > 1) "$totalParts private votes (sent automatically)" else null,
-                                recipientLabel = "Transactions",
-                            ),
-                            estimatedFee = TxController.feeFor(TxController.PRIVATE_GAS_ESTIMATE) * totalParts,
-                            shieldedErth = loaded.shieldedErthUerth,
-                            run = { ctx ->
-                                val w = PrivacySession.wallet(ctx)
-                                w.castAllStakeVotes(proposal.id, opts) { step, total ->
-                                    if (total > 1) {
-                                        env.scope.launch { tx.progressText = "Vote $step of $total" }
-                                    }
-                                }.last().hash
-                            },
-                        )
-                    }.onFailure { tx.showFailure("Vote with stake", it) }
-                }
-            },
-            // Absent on a chain without an assembly, which hides the whole
-            // second house rather than explaining one that is not there yet.
-            assembly = allocationState?.assemblyTallies?.get(route.id),
-            assemblyEligibility = when {
-                state == null -> LOADING
-                !loaded.registered -> "Not registered"
-                else -> null
-            },
-            onAssemblyVote = { proposal, vote ->
-                // Private: a membership proof in this ballot's scope; who voted
-                // is never known, and a second vote replaces the first.
-                tx.requestPrivate(
-                    details = TxConfirmDetails(
-                        // Says which house, because the stake vote on the same
-                        // proposal produces an otherwise identical confirmation
-                        // and the two are genuinely different actions.
-                        action = "Vote ${vote.label} as a person on #${proposal.id}",
-                        msgTypeUrl = Assembly.MSG_VOTE_PROPOSAL_TYPE_URL,
-                        balanceUerth = 0L,
-                        amountLabel = "Weight",
-                        amountValue = "1 person",
-                    ),
-                    shieldedErth = loaded.shieldedErthUerth,
-                    run = { ctx ->
-                        PrivacySession.wallet(ctx).voteProposal(proposal.id, vote == Assembly.Vote.Yes).hash
-                    },
-                )
-            },
-        )
+                        prep.onSuccess { (items, preview) ->
+                            if (items.isEmpty()) {
+                                tx.showFailure("Vote with stake", IllegalStateException("No stake left to vote"))
+                                return@onSuccess
+                            }
+                            val totalParts = items.sumOf {
+                                when (it) {
+                                    is PrivacyWallet.StakeVoteItem.Validator -> it.parts.coerceAtLeast(1)
+                                }
+                            }
+                            val opts = listOf(WeightedVoteOption.newBuilder().setOption(vote.proto).setWeight("1").build())
+                            tx.requestPrivate(
+                                details = TxConfirmDetails(
+                                    action = "Vote ${vote.label} with stake on #${prop.id} (final)",
+                                    msgTypeUrl = PrivateMsgs.STAKE_VOTE,
+                                    balanceUerth = 0L,
+                                    amountLabel = "Weight",
+                                    amountValue = preview?.let { p ->
+                                        "${formatUerth(p.uerth)} ERTH" + if (p.notes > 0) " (${p.notes} note${if (p.notes == 1) "" else "s"})" else ""
+                                    } ?: "Private stake from before voting opened",
+                                    recipient = if (totalParts > 1) "$totalParts private votes (sent automatically)" else null,
+                                    recipientLabel = "Transactions",
+                                ),
+                                estimatedFee = TxController.feeFor(TxController.PRIVATE_GAS_ESTIMATE) * totalParts,
+                                shieldedErth = loaded.shieldedErthUerth,
+                                run = { ctx ->
+                                    val w = PrivacySession.wallet(ctx)
+                                    w.castAllStakeVotes(prop.id, opts) { step, total ->
+                                        if (total > 1) {
+                                            env.scope.launch { tx.progressText = "Vote $step of $total" }
+                                        }
+                                    }.last().hash
+                                },
+                            )
+                        }.onFailure { tx.showFailure("Vote with stake", it) }
+                    }
+                },
+                assembly = allocationState?.assemblyTallies?.get(route.id),
+                assemblyEligibility = when {
+                    state == null -> LOADING
+                    !loaded.registered -> "Not registered"
+                    else -> null
+                },
+                onAssemblyVote = { prop, vote ->
+                    tx.requestPrivate(
+                        details = TxConfirmDetails(
+                            action = "Vote ${vote.label} as a person on #${prop.id}",
+                            msgTypeUrl = Assembly.MSG_VOTE_PROPOSAL_TYPE_URL,
+                            balanceUerth = 0L,
+                            amountLabel = "Weight",
+                            amountValue = "1 person",
+                        ),
+                        shieldedErth = loaded.shieldedErthUerth,
+                        run = { ctx ->
+                            PrivacySession.wallet(ctx).voteProposal(prop.id, vote == Assembly.Vote.Yes).hash
+                        },
+                    )
+                },
+            )
+        }
 
         else -> Unit
     }
@@ -313,14 +318,22 @@ internal fun EarthGovernSheets(env: EarthRouteEnv) {
                         // The split is public, who cast it is not, and it
                         // lapses after R (a year) unless its owner casts again:
                         // nothing refreshes it on its own; a reminder comes first.
+                        val split = weights.filterValues { it > 0 }
+                        val splitRows = split.entries
+                            .sortedBy { it.key }
+                            .map { (optId, pct) ->
+                                val label = streamState.options.firstOrNull { it.id == optId }?.name ?: "Option $optId"
+                                label to "$pct%"
+                            }
                         tx.requestPrivate(
                             details = TxConfirmDetails(
                                 action = "Set caretaker split",
                                 msgTypeUrl = PrivateMsgs.SET_CARETAKER,
                                 balanceUerth = 0L,
+                                rows = splitRows,
                             ),
                             shieldedErth = loaded.shieldedErthUerth,
-                            run = { ctx -> PrivacySession.wallet(ctx).setCaretaker(weights.filterValues { it > 0 }).hash },
+                            run = { ctx -> PrivacySession.wallet(ctx).setCaretaker(split).hash },
                         )
                     }
                 },

@@ -22,6 +22,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -33,6 +34,7 @@ import network.erth.wallet.chain.math.AprMath
 import network.erth.wallet.ui.components.brandButtonColors
 import network.erth.wallet.ui.components.formatUerth
 import network.erth.wallet.ui.designsystem.component.EarthButton
+import network.erth.wallet.ui.designsystem.component.EarthHorizontalDivider
 import network.erth.wallet.ui.designsystem.component.ShimmerCircle
 import network.erth.wallet.ui.designsystem.component.ShimmerRectangle
 import network.erth.wallet.ui.designsystem.component.rememberEarthShimmer
@@ -40,6 +42,8 @@ import network.erth.wallet.ui.designsystem.theme.colors.EarthColors
 import network.erth.wallet.ui.designsystem.theme.typography.EarthTypography
 import network.erth.wallet.ui.theme.EarthAccent
 import network.erth.wallet.ui.theme.EarthTheme
+import java.text.DateFormat
+import java.util.Date
 
 /**
  * Cash App-style unified Liquidity screen: centered optimistic hero matching
@@ -162,7 +166,8 @@ fun PoolList(
             return@Column
         }
 
-        pools.forEach { pool ->
+        pools.forEachIndexed { idx, pool ->
+            if (idx > 0) EarthHorizontalDivider()
             val token = pool.tokenDenom.removePrefix("u").uppercase()
             val apr = fee?.let { AprMath.aprFor(pool, pools, lpOptionShare, it) }
             val mine = shares?.get(pool.id) ?: 0L
@@ -260,38 +265,69 @@ fun PoolList(
                         color = EarthColors.Text.textTertiary,
                     )
                 }
+
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "›",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = EarthColors.Text.textDisabled,
+                )
             }
         }
 
         if (unbondings.isNotEmpty()) {
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(20.dp))
             Text(
-                text = "Withdrawing",
-                style = EarthTypography.textSm.copy(fontWeight = FontWeight.SemiBold),
+                text = "WITHDRAWING",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 1.0.sp,
                 color = EarthColors.Text.textTertiary,
-                modifier = Modifier.padding(bottom = 8.dp),
+                modifier = Modifier.padding(bottom = 6.dp),
             )
-            unbondings.forEach { u ->
+            unbondings.forEachIndexed { idx, u ->
+                if (idx > 0) EarthHorizontalDivider()
+                val sym = pools.firstOrNull { it.id == u.poolId }?.tokenDenom?.removePrefix("u")?.uppercase()
+                    ?: "#${u.poolId}"
+                val returnDate = DateFormat.getDateInstance(DateFormat.MEDIUM)
+                    .format(Date(u.completionTime.coerceIn(0L, 253_402_300_799L) * 1000L))
                 Row(
-                    Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                    Modifier.fillMaxWidth().padding(vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Column(Modifier.weight(1f)) {
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .background(EarthColors.Surfaces.bgSecondary, CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Image(
+                            painter = painterResource(R.drawable.ic_clock),
+                            contentDescription = null,
+                            colorFilter = ColorFilter.tint(EarthColors.Text.textTertiary),
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = "${formatUerth(u.shares.toLongOrNull() ?: 0)} shares",
-                            style = EarthTypography.textMd.copy(fontWeight = FontWeight.SemiBold),
+                            text = "ERTH / $sym",
+                            fontSize = 15.5.sp,
+                            fontWeight = FontWeight.SemiBold,
                             color = EarthColors.Text.textPrimary,
                         )
                         Text(
-                            text = "Pool ${u.poolId}",
-                            style = EarthTypography.textXs,
+                            text = "Returns $returnDate",
+                            fontSize = 13.sp,
                             color = EarthColors.Text.textTertiary,
                         )
                     }
                     Text(
-                        text = u.completionTime.asRemaining(),
-                        style = EarthTypography.textSm.copy(fontWeight = FontWeight.Medium),
-                        color = EarthAccent.ink,
+                        text = "${formatUerth(u.shares.toLongOrNull() ?: 0)} shares",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = EarthColors.Text.textSecondary,
                     )
                 }
             }

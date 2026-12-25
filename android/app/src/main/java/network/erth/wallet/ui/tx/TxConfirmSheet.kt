@@ -11,14 +11,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import network.erth.wallet.ui.components.EarthCodeBlock
 import network.erth.wallet.ui.components.EarthDetailRow
 import network.erth.wallet.ui.components.EarthSheet
 import network.erth.wallet.ui.components.brandButtonColors
-import network.erth.wallet.ui.components.destructiveButtonColors
 import network.erth.wallet.ui.components.formatErth
 import network.erth.wallet.ui.designsystem.component.EarthButton
+import network.erth.wallet.ui.designsystem.component.EarthButtonDefaults
 import network.erth.wallet.ui.designsystem.theme.colors.EarthColors
 import network.erth.wallet.ui.designsystem.theme.typography.EarthTypography
 import network.erth.wallet.ui.theme.EarthAccent
@@ -113,13 +114,6 @@ fun TxConfirmSheet(
             style = EarthTypography.header5,
             color = EarthColors.Text.textPrimary,
             textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Text(
-            text = details.msgTypeUrl,
-            style = EarthTypography.textSm,
-            color = EarthColors.Text.textTertiary,
-            textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth().padding(bottom = dimens.space8),
         )
 
@@ -155,7 +149,10 @@ fun TxConfirmSheet(
                 modifier = Modifier.fillMaxWidth().padding(vertical = dimens.space4),
             )
         }
-        EarthDetailRow(if (details.shielded) "Network fee (about)" else "Network fee", formatErth(details.feeUerth))
+        val hasNetworkFeeRow = details.rows.any { it.first.startsWith("Network fee", ignoreCase = true) }
+        if (!hasNetworkFeeRow) {
+            EarthDetailRow(if (details.shielded) "Network fee (about)" else "Network fee", formatErth(details.feeUerth))
+        }
         EarthDetailRow(if (details.shielded) "Shielded balance" else "Balance", formatErth(details.balanceUerth))
 
         if (!funded) {
@@ -207,7 +204,7 @@ fun TxConfirmSheet(
                 text = "Cancel",
                 onClick = onDismiss,
                 modifier = Modifier.weight(1f),
-                colors = destructiveButtonColors(),
+                colors = EarthButtonDefaults.secondaryColors(borderColor = Color.Unspecified),
             )
             // Confirm stays shut until the balance covers the fee: letting it
             // through would only fail in the ante handler.

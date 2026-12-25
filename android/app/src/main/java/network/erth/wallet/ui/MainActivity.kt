@@ -85,6 +85,10 @@ class MainActivity : FragmentActivity() {
                             onFailure = unlock::reportFailure,
                             error = error,
                             lockoutMessage = lockout,
+                            onForgetVault = {
+                                SessionManager.eraseLocked(this@MainActivity)
+                                onboarding.recheckSetup()
+                            },
                             modifier = inset,
                         )
                     }

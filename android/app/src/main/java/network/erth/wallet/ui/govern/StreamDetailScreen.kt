@@ -109,7 +109,6 @@ fun StreamDetailScreen(
         }
 
         val slices = if (lens == Lens.Actual) stream.actualSlices else stream.slices
-        val allocated = slices.sumOf { it.percent }
 
         Spacer(Modifier.height(dimens.space24))
         Column(
@@ -118,10 +117,8 @@ fun StreamDetailScreen(
         ) {
             PieChart(
                 slices = slices,
-                // The hole states what the ring cannot: a stream nobody has
-                // voted in draws as an empty circle, which is indistinguishable
-                // from one that failed to load.
-                centreLabel = if (slices.isEmpty()) "none" else "$allocated%",
+                // Only when there is nothing to draw; leave populated ring center empty like iOS.
+                centreLabel = if (slices.isEmpty()) "none" else null,
             )
         }
 

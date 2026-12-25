@@ -59,6 +59,8 @@ sealed interface EarthRoute {
     data object Receive : EarthRoute
     data object Activity : EarthRoute
     data object Settings : EarthRoute
+    data object ViewingKeys : EarthRoute
+    data object Connections : EarthRoute
     data object About : EarthRoute
     data object Security : EarthRoute
     data object Notifications : EarthRoute

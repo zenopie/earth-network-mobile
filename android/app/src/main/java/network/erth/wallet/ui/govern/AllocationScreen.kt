@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.valentinilk.shimmer.shimmer
 import network.erth.earth.proto.allocation.StreamId
+import network.erth.wallet.ui.components.chartSeriesColor
 import network.erth.wallet.ui.designsystem.component.ShimmerRectangle
 import network.erth.wallet.ui.designsystem.component.rememberEarthShimmer
 import network.erth.wallet.ui.designsystem.theme.colors.EarthColors
@@ -143,16 +144,6 @@ private fun StreamUiState?.statusFor(eligible: Boolean, blocked: String): String
     else -> slices.joinToString(" · ") { "${it.name} ${it.percent}%" }
 }
 
-private val SERIES_COLORS = listOf(
-    Color(0xFF00D632),
-    Color(0xFF2B7FFF),
-    Color(0xFFF59E0B),
-    Color(0xFFA855F7),
-    Color(0xFFEC4899),
-    Color(0xFF14B8A6),
-    Color(0xFFEF4444),
-    Color(0xFF6366F1),
-)
 
 @Composable
 private fun MiniDonutChart(
@@ -193,7 +184,7 @@ private fun MiniDonutChart(
                 val sweep = 360f * slice.percent / total.toFloat()
                 val drawn = if (sweep > gapDeg) sweep - gapDeg else sweep
                 drawArc(
-                    color = SERIES_COLORS[idx % SERIES_COLORS.size],
+                    color = chartSeriesColor(idx),
                     startAngle = start,
                     sweepAngle = drawn,
                     useCenter = false,

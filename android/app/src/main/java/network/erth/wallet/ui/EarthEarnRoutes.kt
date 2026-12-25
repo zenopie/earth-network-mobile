@@ -28,6 +28,7 @@ import network.erth.wallet.ui.earn.stakeAmount
 import network.erth.wallet.ui.earn.validatorDetail
 import network.erth.wallet.ui.swap.LiquidityAction
 import network.erth.wallet.ui.swap.LiquiditySheet
+import network.erth.wallet.ui.swap.unbondingWaitDescription
 import network.erth.wallet.ui.tx.TxConfirmDetails
 import network.erth.wallet.ui.tx.TxController
 import java.math.BigDecimal
@@ -221,6 +222,7 @@ internal fun EarthEarnSheets(env: EarthRouteEnv) {
             MoveStakeSheet(
                 initial = host.stakingFor,
                 sourceDetail = { "${stakeAmount(env.derthValue(it.amountUerth, it.validatorOperator))} ERTH" },
+                destinationDetail = { validatorDetail(earnState?.totalBondedUerth ?: 0L, it.commission) },
                 sources = derthRows,
                 destinations = earnState?.validators.orEmpty(),
                 onDismiss = { host.staking = null },
@@ -365,9 +367,11 @@ internal fun EarthEarnSheets(env: EarthRouteEnv) {
             balancesKnown = state != null,
             unbondingSeconds = marketsState?.lpUnbondingSeconds ?: 0L,
             onDismiss = { host.liquidity = null },
-            onConfirm = { erthIn, tokenIn, sharesOut ->
+            onConfirm = { chosenAction, erthIn, tokenIn, sharesOut ->
                 host.liquidity = null
-                val adding = action == LiquidityAction.Add
+                val adding = chosenAction == LiquidityAction.Add
+                val tokenSym = pool.tokenDenom.removePrefix("u").uppercase()
+                val waitDesc = unbondingWaitDescription(marketsState?.lpUnbondingSeconds ?: 0L)
                 if (adding && pool.tokenDenom == Dex.SHIELDED_ONLY) {
                     tx.requestPrivate(
                         details = TxConfirmDetails(
@@ -375,7 +379,7 @@ internal fun EarthEarnSheets(env: EarthRouteEnv) {
                             msgTypeUrl = PrivateMsgs.ADD_LIQUIDITY_SHIELDED,
                             balanceUerth = 0L,
                             amountLabel = "Deposit",
-                            amountValue = "${formatUerth(erthIn.toLong())} ERTH + ${formatUerth(tokenIn.toLong())} ANML",
+                            amountValue = "${formatUerth(erthIn.toLong())} ERTH + ${formatUerth(tokenIn.toLong())} $tokenSym",
                             recipient = "your private balance",
                             recipientLabel = "LP shares to",
                         ),
@@ -399,6 +403,10 @@ internal fun EarthEarnSheets(env: EarthRouteEnv) {
                             balanceUerth = 0L,
                             amountLabel = "Shares",
                             amountValue = formatUerth(sharesOut.toLong()),
+                            rows = listOf(
+                                "Pool" to "ERTH / $tokenSym",
+                                "Wait" to waitDesc,
+                            ),
                             recipient = "your private balance",
                             recipientLabel = "Paid to",
                         ),
@@ -426,10 +434,17 @@ internal fun EarthEarnSheets(env: EarthRouteEnv) {
                         amountLabel = if (adding) "Deposit" else "Shares",
                         amountValue = if (adding) {
                             "${formatUerth(erthIn.toLong())} ERTH + " +
-                                "${formatUerth(tokenIn.toLong())} " +
-                                pool.tokenDenom.removePrefix("u").uppercase()
+                                "${formatUerth(tokenIn.toLong())} $tokenSym"
                         } else {
                             formatUerth(sharesOut.toLong())
+                        },
+                        rows = if (adding) {
+                            listOf("Pool" to "ERTH / $tokenSym")
+                        } else {
+                            listOf(
+                                "Pool" to "ERTH / $tokenSym",
+                                "Wait" to waitDesc,
+                            )
                         },
                     ),
                     build = { ctx ->
